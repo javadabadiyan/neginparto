@@ -1,4 +1,10 @@
 import { UserPermissions } from '../types';
+import {
+  DISPATCHING_UNIT_NAME,
+  WORKSHOP_UNIT_NAME,
+  getFirstAccessibleUnitTab,
+  isCatalogUnitAllowed,
+} from './unitCatalog';
 
 export function getFullAdminPermissions(): UserPermissions {
   return {
@@ -696,11 +702,11 @@ export function getUnitSupervisorPermissions(allowedUnits: string[] = []): UserP
 }
 
 export function getDispatchingOfficerPermissions(): UserPermissions {
-  return getUnitSupervisorPermissions(['واحد دیسپچینگ و کنترل تولید', 'استخراج و معدن‌کاری', 'حمل‌ونقل و ترابری معدنی']);
+  return getUnitSupervisorPermissions([DISPATCHING_UNIT_NAME]);
 }
 
 export function getWorkshopOfficerPermissions(): UserPermissions {
-  return getUnitSupervisorPermissions(['تعمیرگاه و ماشین‌آلات سنگین', 'نگهداری و تعمیرات (نت) و تاسیسات']);
+  return getUnitSupervisorPermissions([WORKSHOP_UNIT_NAME]);
 }
 
 export function getUnitKaranehManagerPermissions(allowedUnits: string[] = []): UserPermissions {
@@ -731,22 +737,21 @@ export function canUserAccessMiningUnit(
   isAdmin: boolean,
   unitName: string
 ): boolean {
-  if (isAdmin || perms?.ceoDashboard?.view) return true;
-  if (!perms?.unitOperations?.view) return false;
-  const allowed = perms.unitOperations.allowedUnits || [];
-  if (allowed.length === 0) return true;
-  const norm = (s: string) =>
-    String(s || '')
-      .replace(/\u200c/g, ' ')
-      .replace(/[يی]/g, 'ی')
-      .replace(/[كک]/g, 'ک')
-      .trim()
-      .toLowerCase();
-  const target = norm(unitName);
-  return allowed.some((u) => {
-    const nu = norm(u);
-    return nu === target || target.includes(nu) || nu.includes(target);
-  });
+  return isCatalogUnitAllowed(perms, isAdmin, unitName);
+}
+
+export function canUserAccessDispatching(
+  perms: UserPermissions | undefined,
+  isAdmin: boolean
+): boolean {
+  return isCatalogUnitAllowed(perms, isAdmin, DISPATCHING_UNIT_NAME);
+}
+
+export function canUserAccessWorkshop(
+  perms: UserPermissions | undefined,
+  isAdmin: boolean
+): boolean {
+  return isCatalogUnitAllowed(perms, isAdmin, WORKSHOP_UNIT_NAME);
 }
 
 export function isCeoExecutiveUser(user: { role?: string; username?: string; permissions?: UserPermissions; isActive?: boolean } | null | undefined): boolean {
@@ -1109,7 +1114,7 @@ export function countActivePermissions(perms: UserPermissions): { active: number
 export function getFirstAccessibleTab(perms: UserPermissions, isAdmin: boolean): string {
   if (isAdmin || perms.system?.dashboardStats) return 'dashboard';
   if (perms.ceoDashboard?.view) return 'ceo-dashboard';
-  if (perms.unitOperations?.view) return 'unit-operations';
+  if (perms.unitOperations?.view) return getFirstAccessibleUnitTab(perms, isAdmin);
   if (perms.smartDashboard?.view) return 'smart-dashboard';
   if (perms.personnel?.view) return 'personnel';
   if (perms.karaneh?.view) return 'karaneh';
