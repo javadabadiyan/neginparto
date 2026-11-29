@@ -600,9 +600,16 @@ export interface DatabaseStatus {
   schemaVersion?: string;
 }
 
+export interface CeoProfileInfo {
+  fullName: string;
+  role: string;
+}
+
 export interface ApiResponse<T = any> {
   success: boolean;
   data?: T;
+  ceoProfile?: CeoProfileInfo | null;
   message?: string;
   error?: string;
 }
+

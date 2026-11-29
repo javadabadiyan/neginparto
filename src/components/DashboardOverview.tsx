@@ -114,7 +114,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const accessibleModules = [
     { key: 'smart-dashboard', allowed: isAdmin || canViewSmartDashboard, title: 'گزارش‌گیری هوشمند پرسنل', desc: 'مشاهده نمودارهای تحلیلی و گزارش‌های چاپی', icon: BarChart3, color: 'bg-sky-50 text-sky-700 border-sky-200' },
     { key: 'ceo-dashboard', allowed: isAdmin || canViewCeoDashboard, title: 'داشبورد راهبردی مدیر عامل', desc: 'پایش جامع واحدهای معدن، ماشین‌آلات و منابع انسانی', icon: Crown, color: 'bg-slate-900 text-amber-300 border-slate-700' },
-    { key: 'unit-operations', allowed: isAdmin || canViewUnitOperations, title: 'عملیات واحدها و دیسپچینگ', desc: 'ثبت گزارش واحدها، آمار تولید و وضعیت ماشین‌آلات', icon: Layers, color: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+    { key: 'unit-operations', allowed: isAdmin || canViewUnitOperations, title: 'عملیات واحدها', desc: 'بخش مجزای دیسپچینگ، تعمیرگاه و زیرشاخه اختصاصی هر واحد عملیاتی', icon: Layers, color: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
     { key: 'personnel', allowed: allowPersonnel, title: 'پرونده پرسنلی و بستگان', desc: 'مشاهده و مدیریت سوابق کارگزینی و مدارک', icon: Users, color: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
     { key: 'commitments', allowed: allowCommitments, title: 'تعهدات و تضامین پرسنلی', desc: 'پیگیری سفته‌ها، تعهدات حسابداری و بایگانی', icon: FileCheck, color: 'bg-amber-50 text-amber-700 border-amber-200' },
     { key: 'job-groups', allowed: allowJobGroups, title: 'گروه‌های شغلی و طبقه‌بندی', desc: 'جدول ۱۸ ستونی طبقه‌بندی مشاغل و رتبه‌ها', icon: Award, color: 'bg-purple-50 text-purple-700 border-purple-200' },
@@ -189,7 +189,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 className="flex items-center gap-2 px-3.5 py-2.5 bg-emerald-600/90 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
               >
                 <Layers className="w-4 h-4" />
-                <span>عملیات واحدها و دیسپچینگ</span>
+                <span>عملیات واحدها</span>
               </button>
             )}
             {(isAdmin || (allowPersonnel && canCreatePersonnel)) && (

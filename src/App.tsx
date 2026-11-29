@@ -31,13 +31,14 @@ import {
   MiningVolumeRecord,
   MiningMachineryRecord,
   UnitOperationalReport,
-  DatabaseStatus
+  DatabaseStatus,
+  CeoProfileInfo
 } from './types';
 import { normalizePermissions, getFullAdminPermissions, getFirstAccessibleTab } from './utils/permissions';
 import { buildEditorStamp } from './utils/audit';
 import { toEnglishDigits } from './utils/persian';
 import { parseYearMonthToPeriod } from './utils/payrollColumns';
-import { CheckCircle2, AlertCircle, X } from 'lucide-react';
+import { CheckCircle2, AlertCircle, X, KeyRound, Lock, Eye, EyeOff } from 'lucide-react';
 import { onAuthStateChanged, signOut, signInWithPopup, User as FirebaseUser } from 'firebase/auth';
 import { auth, googleProvider } from './firebase';
 import {
@@ -82,6 +83,17 @@ export default function App() {
   const [miningMachinery, setMiningMachinery] = useState<MiningMachineryRecord[]>([]);
   const [unitReports, setUnitReports] = useState<UnitOperationalReport[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  const [ceoProfile, setCeoProfile] = useState<CeoProfileInfo | null>(null);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
+  const [pwdForm, setPwdForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+    showCur: false,
+    showNew: false,
+    loading: false,
+    error: '',
+  });
   const [dbStatus, setDbStatus] = useState<DatabaseStatus | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firebaseSyncing, setFirebaseSyncing] = useState<boolean>(false);
@@ -333,6 +345,8 @@ export default function App() {
     setMiningMachinery([]);
     setUnitReports([]);
     setUsers([]);
+    setCeoProfile(null);
+    setIsChangePasswordOpen(false);
     setDbStatus(null);
   };
 
@@ -371,6 +385,9 @@ export default function App() {
             if (res && res.success && res.data) {
               setCurrentUser(res.data);
               localStorage.setItem('hr_current_user', JSON.stringify(res.data));
+              if ((res as any).ceoProfile) {
+                setCeoProfile((res as any).ceoProfile);
+              }
             } else if (res && (res.status === 401 || res.status === 403)) {
               forceSessionExpire((res as any)?.message);
             }
@@ -463,6 +480,9 @@ export default function App() {
     setMiningMachinery(bundle.miningMachinery || []);
     setUnitReports(bundle.unitReports || []);
     setUsers(bundle.users || []);
+    if ((bundle as any).ceoProfile) {
+      setCeoProfile((bundle as any).ceoProfile);
+    }
     setDbStatus(bundle.dbStatus || null);
 
     const nextSync = bundle.syncVersion || (bundle.dbStatus as any)?.syncVersion;
@@ -2700,6 +2720,18 @@ export default function App() {
         onSelectTab={setActiveTab}
         onLogout={handleLogout}
         onOpenDatabaseModal={() => setActiveTab('database')}
+        onOpenChangePassword={() => {
+          setPwdForm({
+            currentPassword: '',
+            newPassword: '',
+            confirmPassword: '',
+            showCur: false,
+            showNew: false,
+            loading: false,
+            error: '',
+          });
+          setIsChangePasswordOpen(true);
+        }}
       />
 
       {/* Responsive Toast Notification */}
@@ -2812,6 +2844,8 @@ export default function App() {
               (isSuperAdmin || userPerms.ceoDashboard?.view) ? (
                 <CeoDashboardModule
                   users={users}
+                  currentUser={currentUser}
+                  ceoProfile={ceoProfile}
                   personnel={personnelList}
                   karanehList={karanehList}
                   payrollList={payrollList}
@@ -3081,6 +3115,162 @@ export default function App() {
           طراحی و کد نویسی جواد آبادیان
         </div>
       </footer>
+
+      {/* Self-Service Change Password Modal */}
+      {isChangePasswordOpen && currentUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 no-print">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-amber-400" />
+                <div>
+                  <h3 className="text-sm font-bold">تغییر رمز عبور شخصی</h3>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    حساب کاربری: {currentUser.fullName} ({currentUser.username})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsChangePasswordOpen(false)}
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const cur = pwdForm.currentPassword;
+                const next = pwdForm.newPassword;
+                const conf = pwdForm.confirmPassword;
+                if (!cur.trim()) {
+                  setPwdForm((p) => ({ ...p, error: 'لطفاً رمز عبور فعلی خود را وارد کنید.' }));
+                  return;
+                }
+                if (next.length < 6) {
+                  setPwdForm((p) => ({ ...p, error: 'رمز عبور جدید باید حداقل ۶ کاراکتر باشد.' }));
+                  return;
+                }
+                if (next !== conf) {
+                  setPwdForm((p) => ({ ...p, error: 'رمز عبور جدید و تکرار آن یکسان نیستند.' }));
+                  return;
+                }
+                if (cur === next) {
+                  setPwdForm((p) => ({ ...p, error: 'رمز عبور جدید باید با رمز عبور فعلی متفاوت باشد.' }));
+                  return;
+                }
+                setPwdForm((p) => ({ ...p, loading: true, error: '' }));
+                try {
+                  const res = await api.changeOwnPassword(cur, next);
+                  if (res && res.success) {
+                    setIsChangePasswordOpen(false);
+                    showNotification('رمز عبور شما با موفقیت تغییر یافت و در پایگاه داده ثبت شد.');
+                  } else {
+                    setPwdForm((p) => ({
+                      ...p,
+                      loading: false,
+                      error: res?.message || 'خطا در تغییر رمز عبور. رمز عبور فعلی را بررسی کنید.',
+                    }));
+                  }
+                } catch (err: any) {
+                  setPwdForm((p) => ({
+                    ...p,
+                    loading: false,
+                    error: err?.message || 'خطا در برقراری ارتباط با سرور برای تغییر رمز عبور.',
+                  }));
+                }
+              }}
+              className="p-5 space-y-4 text-right"
+            >
+              {pwdForm.error && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                  <span>{pwdForm.error}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">رمز عبور فعلی</label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={pwdForm.showCur ? 'text' : 'password'}
+                    value={pwdForm.currentPassword}
+                    onChange={(e) => setPwdForm((p) => ({ ...p, currentPassword: e.target.value, error: '' }))}
+                    placeholder="رمز عبور فعلی خود را وارد کنید"
+                    className="w-full pr-9 pl-9 py-2.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                    autoComplete="current-password"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPwdForm((p) => ({ ...p, showCur: !p.showCur }))}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {pwdForm.showCur ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">رمز عبور جدید (حداقل ۶ کاراکتر)</label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={pwdForm.showNew ? 'text' : 'password'}
+                    value={pwdForm.newPassword}
+                    onChange={(e) => setPwdForm((p) => ({ ...p, newPassword: e.target.value, error: '' }))}
+                    placeholder="رمز عبور جدید"
+                    className="w-full pr-9 pl-9 py-2.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPwdForm((p) => ({ ...p, showNew: !p.showNew }))}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {pwdForm.showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">تکرار رمز عبور جدید</label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={pwdForm.showNew ? 'text' : 'password'}
+                    value={pwdForm.confirmPassword}
+                    onChange={(e) => setPwdForm((p) => ({ ...p, confirmPassword: e.target.value, error: '' }))}
+                    placeholder="تکرار رمز عبور جدید"
+                    className="w-full pr-9 pl-3 py-2.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                    autoComplete="new-password"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsChangePasswordOpen(false)}
+                  disabled={pwdForm.loading}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwdForm.loading}
+                  className="px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+                >
+                  {pwdForm.loading ? 'در حال ذخیره...' : 'ذخیره رمز عبور جدید'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
     </div>
   );

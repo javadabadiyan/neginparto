@@ -138,6 +138,17 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
     );
   }, [unitReports, miningVolumes, normalizedUserPerms, isSuperAdmin]);
 
+  const specializedUnitSet = useMemo(
+    () => new Set(['واحد دیسپچینگ و کنترل تولید', 'تعمیرگاه و ماشین‌آلات سنگین']),
+    []
+  );
+
+  // Separate individual mining/support units (Dispatching & Workshop have their own dedicated modules)
+  const individualUnitNames = useMemo(
+    () => accessibleUnitNames.filter((u) => !specializedUnitSet.has(u)),
+    [accessibleUnitNames, specializedUnitSet]
+  );
+
   const canAccessDispatching = useMemo(
     () =>
       isSuperAdmin ||
@@ -160,13 +171,17 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
     [isSuperAdmin, normalizedUserPerms.ceoDashboard?.view, accessibleUnitNames]
   );
 
-  const defaultTab: 'dispatching' | 'workshop' | 'units' = useMemo(() => {
-    if (!canAccessDispatching && canAccessWorkshop) return 'workshop';
-    if (!canAccessDispatching && !canAccessWorkshop) return 'units';
-    return 'dispatching';
-  }, [canAccessDispatching, canAccessWorkshop]);
+  const defaultTab: string = useMemo(() => {
+    if (canAccessDispatching) return 'dispatching';
+    if (canAccessWorkshop) return 'workshop';
+    if (individualUnitNames.length === 1) return `unit:${individualUnitNames[0]}`;
+    if (individualUnitNames.length > 1) return `unit:${individualUnitNames[0]}`;
+    return 'all-units';
+  }, [canAccessDispatching, canAccessWorkshop, individualUnitNames]);
 
-  const [activeSubTab, setActiveSubTab] = useState<'dispatching' | 'workshop' | 'units'>(defaultTab);
+  const [activeSubTab, setActiveSubTab] = useState<string>(defaultTab);
+  const isUnitBranchView = activeSubTab === 'all-units' || activeSubTab.startsWith('unit:');
+  const selectedUnit = activeSubTab.startsWith('unit:') ? activeSubTab.slice(5) : 'ALL';
 
   // Scoped datasets for volumes, machinery, and unit reports
   const accessibleVolumes = useMemo(() => {
@@ -213,7 +228,6 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
     return Array.from(set).sort((a, b) => b.localeCompare(a));
   }, [accessibleUnitReports]);
 
-  const [selectedUnit, setSelectedUnit] = useState<string>('ALL');
   const [currentPeriod, setCurrentPeriod] = useState<string>(availablePeriods[0] || '1403-08');
   const [previousPeriod, setPreviousPeriod] = useState<string>(
     availablePeriods[1] || getPreviousPeriodId(availablePeriods[0] || '1403-08')
@@ -225,6 +239,11 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const activeUnitCatalogInfo = useMemo(() => {
+    if (selectedUnit === 'ALL') return null;
+    return MINING_UNITS_CATALOG.find((u) => u.unitName === selectedUnit) || null;
+  }, [selectedUnit]);
 
   const unitFilteredReports = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -340,7 +359,10 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
   const handleOpenNewReport = () => {
     setEditingReport({
       period: currentPeriod || '1403-08',
-      unitName: selectedUnit !== 'ALL' ? selectedUnit : (accessibleUnitNames[0] || 'کارخانه فرآوری و سنگ‌شکن'),
+      unitName:
+        selectedUnit !== 'ALL'
+          ? selectedUnit
+          : (individualUnitNames[0] || accessibleUnitNames[0] || 'کارخانه فرآوری و سنگ‌شکن'),
       reportCategory: 'عملکرد تولید و عملیات',
       metricName: '',
       actualValue: 0,
@@ -371,11 +393,13 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
   const handleSmartImportReports = async (rows: Record<string, any>[]) => {
     if (!rows || rows.length === 0) return;
     const defaultUnit =
-      selectedUnit !== 'ALL' ? selectedUnit : (accessibleUnitNames[0] || 'استخراج و معدن‌کاری');
+      selectedUnit !== 'ALL'
+        ? selectedUnit
+        : (individualUnitNames[0] || accessibleUnitNames[0] || 'استخراج و معدن‌کاری');
     const prepared = rows.map((r) => ({
       ...r,
       period: r.period || currentPeriod || '1403-08',
-      unitName: r.unitName || defaultUnit,
+      unitName: selectedUnit !== 'ALL' ? selectedUnit : (r.unitName || defaultUnit),
       submittedBy: r.submittedBy || currentUser?.fullName || '',
     }));
     const res = await onBatchImportUnitReports(prepared);
@@ -401,10 +425,10 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
             </div>
             <div>
               <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
-                پنل یکپارچه عملیات واحدهای معدن، دیسپچینگ و تعمیرگاه
+                عملیات واحدهای معدن و پشتیبانی
               </h2>
               <p className="text-xs text-slate-300 mt-1 max-w-3xl leading-relaxed">
-                هر واحد عملیاتی شرکت نگین پرتو نصر (دیسپچینگ، تعمیرگاه، استخراج، فرآوری، حفاری، حمل‌ونقل، نت، زمین‌شناسی، HSE، انبار، حراست و ستاد) اطلاعات و اکسل خود را اینجا بارگذاری می‌کند و داده‌ها به‌صورت یکپارچه ثبت و پایش می‌شوند.
+                بخش مجزای دیسپچینگ، بخش مجزای تعمیرگاه و زیرشاخه اختصاصی هر یک از واحدهای عملیاتی و ستادی شرکت نگین پرتو نصر جهت بارگذاری مستقیم اطلاعات و گزارش‌های ماهانه.
               </p>
             </div>
           </div>
@@ -424,59 +448,112 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
           </div>
         </div>
 
-        {/* Sub-module Tab Switcher */}
-        <div className="pt-3 border-t border-slate-800 flex flex-wrap gap-2 text-xs">
-          {canAccessDispatching && (
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('dispatching')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all cursor-pointer persian-num ${
-                activeSubTab === 'dispatching'
-                  ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
-              }`}
-            >
-              <Mountain className="w-4 h-4" />
-              <span>واحد دیسپچینگ و کنترل تولید (آمار حجم عملیات)</span>
-              <span className="px-2 py-0.5 rounded-lg text-[10px] bg-black/15 font-extrabold">
-                {toPersianDigits(accessibleVolumes.length)} رکورد
-              </span>
-            </button>
-          )}
+        {/* Tier 1: Specialized Independent Units (Dispatching & Workshop) */}
+        <div className="pt-3 border-t border-slate-800 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            {canAccessDispatching && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSubTab('dispatching');
+                  setSelectedIds([]);
+                }}
+                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all cursor-pointer persian-num ${
+                  activeSubTab === 'dispatching'
+                    ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
+                }`}
+              >
+                <Mountain className="w-4 h-4" />
+                <span>واحد دیسپچینگ و کنترل تولید</span>
+                <span className="px-2 py-0.5 rounded-lg text-[10px] bg-black/15 font-extrabold">
+                  {toPersianDigits(accessibleVolumes.length)} رکورد
+                </span>
+              </button>
+            )}
 
-          {canAccessWorkshop && (
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('workshop')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all cursor-pointer persian-num ${
-                activeSubTab === 'workshop'
-                  ? 'bg-amber-400 text-slate-950 shadow-sm'
-                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
-              }`}
-            >
-              <Wrench className="w-4 h-4" />
-              <span>واحد تعمیرگاه و ماشین‌آلات سنگین</span>
-              <span className="px-2 py-0.5 rounded-lg text-[10px] bg-black/15 font-extrabold">
-                {toPersianDigits(workshopStats.ready)} آماده / {toPersianDigits(workshopStats.broken)} خراب
-              </span>
-            </button>
-          )}
+            {canAccessWorkshop && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSubTab('workshop');
+                  setSelectedIds([]);
+                }}
+                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all cursor-pointer persian-num ${
+                  activeSubTab === 'workshop'
+                    ? 'bg-amber-400 text-slate-950 shadow-sm'
+                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
+                }`}
+              >
+                <Wrench className="w-4 h-4" />
+                <span>واحد تعمیرگاه و ماشین‌آلات سنگین</span>
+                <span className="px-2 py-0.5 rounded-lg text-[10px] bg-black/15 font-extrabold">
+                  {toPersianDigits(workshopStats.ready)} آماده / {toPersianDigits(workshopStats.broken)} خراب
+                </span>
+              </button>
+            )}
 
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('units')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all cursor-pointer persian-num ${
-              activeSubTab === 'units'
-                ? 'bg-indigo-500 text-white shadow-sm'
-                : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
-            }`}
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>آپلود اکسل و گزارش‌های سایر واحدهای معدن</span>
-            <span className="px-2 py-0.5 rounded-lg text-[10px] bg-black/20 font-extrabold">
-              {toPersianDigits(accessibleUnitReports.length)} گزارش
-            </span>
-          </button>
+            {individualUnitNames.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSubTab('all-units');
+                  setSelectedIds([]);
+                }}
+                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all cursor-pointer persian-num ${
+                  activeSubTab === 'all-units'
+                    ? 'bg-indigo-500 text-white shadow-sm'
+                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
+                }`}
+              >
+                <Layers className="w-4 h-4" />
+                <span>تجمیع همه واحدهای عملیاتی مجاز</span>
+                <span className="px-2 py-0.5 rounded-lg text-[10px] bg-black/20 font-extrabold">
+                  {toPersianDigits(accessibleUnitReports.length)} گزارش
+                </span>
+              </button>
+            )}
+          </div>
+
+          {/* Tier 2: Dedicated Sub-branch for Each Mining & Support Unit */}
+          {individualUnitNames.length > 0 && (
+            <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+              <div className="text-[11px] font-bold text-slate-400">
+                زیرشاخه واحدهای عملیاتی و پشتیبانی:
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {individualUnitNames.map((unitName) => {
+                  const tabId = `unit:${unitName}`;
+                  const isActive = activeSubTab === tabId;
+                  const cnt = accessibleUnitReports.filter((r) => r.unitName === unitName).length;
+                  return (
+                    <button
+                      key={tabId}
+                      type="button"
+                      onClick={() => {
+                        setActiveSubTab(tabId);
+                        setSelectedIds([]);
+                      }}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer persian-num ${
+                        isActive
+                          ? 'bg-indigo-600 text-white shadow-sm ring-1 ring-indigo-300'
+                          : 'bg-slate-800/80 text-slate-200 hover:bg-slate-700 border border-slate-700/80'
+                      }`}
+                    >
+                      <span>{unitName}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${
+                          isActive ? 'bg-white/20 text-white' : 'bg-slate-900/70 text-slate-300'
+                        }`}
+                      >
+                        {toPersianDigits(cnt)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -592,8 +669,8 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
         </div>
       )}
 
-      {/* ================= TAB 3: PER-UNIT EXCEL & OPERATIONAL REPORTS ================= */}
-      {activeSubTab === 'units' && (
+      {/* ================= TAB 3: DEDICATED UNIT SUB-BRANCH / AGGREGATED UNITS ================= */}
+      {isUnitBranchView && (
         <div className="space-y-5">
           {feedback && (
             <div
@@ -610,15 +687,25 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
             </div>
           )}
 
-          {/* Unit Selection Strip + Actions */}
+          {/* Unit Sub-branch Info + Actions */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-              <div>
-                <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-                  درگاه بارگذاری اکسل و گزارش‌های عملکردی واحدهای معدن
-                </h3>
-                <p className="text-[11px] text-slate-600 mt-0.5">
-                  واحد مورد نظر خود را انتخاب کرده، فایل اکسل گزارش دوره را با تطبیق هوشمند وارد کنید؛ تمام ستون‌های اضافه فایل اکسل نیز حفظ و در داشبورد مدیرعامل تجمیع می‌شوند.
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                    {selectedUnit !== 'ALL'
+                      ? `پنل اختصاصی ${selectedUnit}`
+                      : 'گزارش تجمیعی زیرشاخه واحدهای عملیاتی و پشتیبانی'}
+                  </h3>
+                  {activeUnitCatalogInfo?.category && (
+                    <span className="px-2.5 py-0.5 rounded-lg text-[10.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      {activeUnitCatalogInfo.category}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  {activeUnitCatalogInfo?.description ||
+                    'فایل اکسل گزارش دوره را با تطبیق هوشمند وارد کنید یا به صورت دستی ثبت نمایید؛ تمام ستون‌های اضافه اکسل نیز حفظ و در داشبورد مدیرعامل تجمیع می‌شوند.'}
                 </p>
               </div>
 
@@ -631,7 +718,9 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                   className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>دانلود نمونه اکسل واحدها</span>
+                  <span>
+                    {selectedUnit !== 'ALL' ? `دانلود نمونه اکسل ${selectedUnit}` : 'دانلود نمونه اکسل واحدها'}
+                  </span>
                 </button>
 
                 {canImportExcel && (
@@ -641,7 +730,9 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                     className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>آپلود هوشمند اکسل واحد</span>
+                    <span>
+                      {selectedUnit !== 'ALL' ? `آپلود اکسل ${selectedUnit}` : 'آپلود هوشمند اکسل واحد'}
+                    </span>
                   </button>
                 )}
 
@@ -659,7 +750,12 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                 {canExportExcel && unitFilteredReports.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => exportUnitReportsToExcel(unitFilteredReports)}
+                    onClick={() =>
+                      exportUnitReportsToExcel(
+                        unitFilteredReports,
+                        selectedUnit !== 'ALL' ? `گزارش_${selectedUnit.replace(/\s+/g, '_')}.xlsx` : undefined
+                      )
+                    }
                     className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold border border-emerald-200 cursor-pointer"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -667,38 +763,6 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                   </button>
                 )}
               </div>
-            </div>
-
-            {/* Mining Unit Chips */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSelectedUnit('ALL')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer persian-num ${
-                  selectedUnit === 'ALL'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                همه واحدهای مجاز ({toPersianDigits(accessibleUnitNames.length)})
-              </button>
-              {accessibleUnitNames.map((unitName) => {
-                const cnt = accessibleUnitReports.filter((r) => r.unitName === unitName).length;
-                return (
-                  <button
-                    key={unitName}
-                    type="button"
-                    onClick={() => setSelectedUnit(unitName)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer persian-num ${
-                      selectedUnit === unitName
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    {unitName} ({toPersianDigits(cnt)})
-                  </button>
-                );
-              })}
             </div>
 
             {/* Period Comparison & Search Controls */}

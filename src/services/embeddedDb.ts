@@ -851,6 +851,28 @@ function parseYearMonth(rawYm: any, fallbackPeriod: string): string {
   return fallbackPeriod;
 }
 
+function resolveCeoProfileEmb(usersList: any[]): { fullName: string; role: string } | null {
+  const candidates = (usersList || []).filter((u: any) => u && u.isActive !== false);
+  const isCeoRole = (role?: string) => {
+    const r = String(role || '').replace(/\u200c/g, ' ').toLowerCase();
+    return r.includes('مدیر عامل') || r.includes('مدیرعامل') || r === 'ceo';
+  };
+  const byRoleNonAdmin = candidates.find((u: any) => !isSuperAdmin(u) && isCeoRole(u.role));
+  const byRoleAny = candidates.find((u: any) => isCeoRole(u.role));
+  const byPermission = candidates.find(
+    (u: any) =>
+      u.username !== 'javadabadiyan' &&
+      !isSuperAdmin(u) &&
+      Boolean(u.permissions?.ceoDashboard?.view)
+  );
+  const matched = byRoleNonAdmin || byRoleAny || byPermission;
+  if (!matched?.fullName?.trim()) return null;
+  return {
+    fullName: String(matched.fullName).trim(),
+    role: String(matched.role || '').trim() || 'مدیر عامل شرکت نگین پرتو نصر',
+  };
+}
+
 export const embeddedDb = {
   async login(username: string, password: string) {
     const db = await loadEmbeddedDb();
@@ -871,7 +893,12 @@ export const embeddedDb = {
     await saveEmbeddedDb(db);
     return {
       success: true,
-      data: { user: stripPass(user), token: await createToken(user), expiresAt: Date.now() + TOKEN_TTL_MS },
+      data: {
+        user: stripPass(user),
+        token: await createToken(user),
+        expiresAt: Date.now() + TOKEN_TTL_MS,
+        ceoProfile: resolveCeoProfileEmb(db.users),
+      },
     };
   },
 
@@ -911,7 +938,12 @@ export const embeddedDb = {
     await saveEmbeddedDb(db);
     return {
       success: true,
-      data: { user: stripPass(user), token: await createToken(user), expiresAt: Date.now() + TOKEN_TTL_MS },
+      data: {
+        user: stripPass(user),
+        token: await createToken(user),
+        expiresAt: Date.now() + TOKEN_TTL_MS,
+        ceoProfile: resolveCeoProfileEmb(db.users),
+      },
     };
   },
 
@@ -922,7 +954,49 @@ export const embeddedDb = {
       window.dispatchEvent(new CustomEvent('hr:unauthorized'));
       return { success: false, message: 'نشست منقضی شده است.' };
     }
-    return { success: true, data: stripPass(user) };
+    return { success: true, data: stripPass(user), ceoProfile: resolveCeoProfileEmb(db.users) };
+  },
+
+  async getCeoProfile() {
+    const db = await loadEmbeddedDb();
+    return resolveCeoProfileEmb(db.users);
+  },
+
+  async changeOwnPassword(currentPassword: string, newPassword: string) {
+    const cur = typeof currentPassword === 'string' ? currentPassword : '';
+    const nextPwd = typeof newPassword === 'string' ? newPassword : '';
+    if (!cur || !nextPwd) {
+      return { success: false, message: 'رمز عبور فعلی و رمز عبور جدید الزامی هستند.' };
+    }
+    if (nextPwd.length < 6 || nextPwd.length > 128) {
+      return { success: false, message: 'رمز عبور جدید باید حداقل ۶ و حداکثر ۱۲۸ کاراکتر باشد.' };
+    }
+    if (cur === nextPwd) {
+      return { success: false, message: 'رمز عبور جدید نباید با رمز عبور فعلی یکسان باشد.' };
+    }
+    const db = await loadEmbeddedDb();
+    const auth = await getCurrentAuthUser(db);
+    if (!auth) return { success: false, message: 'نشست کاربری معتبر نیست.' };
+    const idx = db.users.findIndex((u) => u.id === auth.id);
+    if (idx < 0) return { success: false, message: 'کاربر یافت نشد.' };
+    const check = verifyPasswordClient(cur, String(db.users[idx].password || ''));
+    if (!check.valid) return { success: false, message: 'رمز عبور فعلی اشتباه است.' };
+    const stamp = buildEditorStamp(auth);
+    db.users[idx] = {
+      ...db.users[idx],
+      password: hashPasswordClient(nextPwd),
+      ...stamp,
+    };
+    recordAuditLogEmb(db, auth, {
+      module: 'auth',
+      action: 'update',
+      targetId: auth.id,
+      targetLabel: `${auth.fullName} (${auth.username})`,
+      summary: `تغییر رمز عبور شخصی توسط «${auth.fullName}»`,
+      changes: [{ field: 'password', label: 'رمز عبور', oldValue: '••••••', newValue: 'تغییر یافت' }],
+    });
+    await saveEmbeddedDb(db);
+    return { success: true, message: 'رمز عبور شما با موفقیت تغییر یافت.' };
   },
 
   async getUsers(): Promise<User[]> {

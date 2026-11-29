@@ -7,9 +7,11 @@ import { toPersianDigits } from '../utils/persian';
 import {
   downloadCeoMachineryTemplate,
   exportCeoMachineryToExcel,
+  exportCeoSectionToExcel,
 } from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
 import { EditorStampCell } from './EditorStampCell';
+import { CeoPrintModal, CeoPrintSectionPayload, SectionActionButtons } from './CeoPrintModal';
 import {
   ResponsiveContainer,
   PieChart,
@@ -50,6 +52,8 @@ interface CeoMachineryPanelProps {
   canDeleteAll?: boolean;
   canImportExcel?: boolean;
   canExportExcel?: boolean;
+  canPrint?: boolean;
+  onOpenPrintModal?: (payload: CeoPrintSectionPayload) => void;
   onSave?: (record: Partial<MiningMachineryRecord>) => Promise<{ success: boolean; message?: string }>;
   onBatchImport?: (items: any[]) => Promise<{ success: boolean; message?: string }>;
   onDelete?: (id: string) => Promise<void>;
@@ -81,6 +85,8 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
   canDeleteAll = false,
   canImportExcel = false,
   canExportExcel = true,
+  canPrint = true,
+  onOpenPrintModal,
   onSave,
   onBatchImport,
   onDelete,
@@ -92,6 +98,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
   const effectiveCanDelete = !readOnly && canDelete && Boolean(onDelete);
   const effectiveCanDeleteAll = !readOnly && canDeleteAll && Boolean(onDeleteAll);
   const effectiveCanImportExcel = !readOnly && canImportExcel && Boolean(onBatchImport);
+  const [localPrintPayload, setLocalPrintPayload] = useState<CeoPrintSectionPayload | null>(null);
   const [statusFilter, setStatusFilter] = useState<'ALL' | MiningMachineryStatus>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [showSmartImport, setShowSmartImport] = useState(false);
@@ -183,6 +190,81 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const emitPrint = (payload: CeoPrintSectionPayload) => {
+    if (onOpenPrintModal) onOpenPrintModal(payload);
+    else setLocalPrintPayload(payload);
+  };
+
+  const buildFleetTablePrintPayload = (autoPrint: boolean): CeoPrintSectionPayload => ({
+    title: 'گزارش وضعیت ناوگان ماشین‌آلات سنگین و تعمیرگاه',
+    subtitle: `فیلتر وضعیت: ${statusFilter === 'ALL' ? 'همه تجهیزات' : statusFilter}`,
+    kpis: [
+      { label: 'کل ناوگان ثبت‌شده', value: `${toPersianDigits(stats.total)} دستگاه` },
+      { label: 'آماده به کار', value: `${toPersianDigits(stats.readyCount)} دستگاه` },
+      { label: 'خراب / در تعمیرگاه', value: `${toPersianDigits(stats.brokenCount)} دستگاه` },
+      { label: 'ضریب آماده‌به‌کاری', value: `${toPersianDigits(stats.availabilityPct.toFixed(1))}٪` },
+    ],
+    tables: [
+      {
+        heading: 'فهرست وضعیت ماشین‌آلات و تعمیرات',
+        columns: ['کد دستگاه', 'نام تجهیز', 'واحد', 'وضعیت', 'شرح خرابی / سرویس', 'توقف / تحویل', 'مسئول'],
+        rows: filteredRecords.map((m) => [
+          toPersianDigits(m.machineCode),
+          `${m.machineName} (${m.machineType || '-'})`,
+          m.unitName,
+          m.status,
+          m.issueDescription || '-',
+          `${toPersianDigits(m.stoppedSince || '-')} ← ${toPersianDigits(m.estimatedReadyDate || '-')}`,
+          m.operatorName || '-',
+        ]),
+      },
+    ],
+    fileNameBase: 'گزارش_وضعیت_ناوگان_و_تعمیرگاه',
+    triggerAutoPrint: autoPrint,
+    onExportExcel: canExportExcel ? () => exportCeoMachineryToExcel(filteredRecords) : undefined,
+  });
+
+  const buildUnitReadinessPrintPayload = (autoPrint: boolean): CeoPrintSectionPayload => ({
+    title: 'گزارش آماده‌به‌کاری ماشین‌آلات به تفکیک واحدها',
+    subtitle: 'پراکندگی تجهیزات آماده به کار در برابر متوقف / در تعمیرگاه',
+    tables: [
+      {
+        heading: 'خلاصه آماده‌به‌کاری واحدهای بهره‌بردار',
+        columns: ['نام واحد', 'آماده به کار', 'متوقف / در تعمیرگاه', 'جمع کل', 'درصد آماده‌به‌کاری'],
+        rows: unitChartData.map((u) => {
+          const sum = u.ready + u.stopped;
+          return [
+            u.unit,
+            toPersianDigits(u.ready),
+            toPersianDigits(u.stopped),
+            toPersianDigits(sum),
+            sum > 0 ? `${toPersianDigits(((u.ready / sum) * 100).toFixed(1))}٪` : '-',
+          ];
+        }),
+      },
+    ],
+    fileNameBase: 'گزارش_آماده_به_کاری_واحدها',
+    triggerAutoPrint: autoPrint,
+    onExportExcel: canExportExcel
+      ? () =>
+          exportCeoSectionToExcel(
+            'آماده_به_کاری_واحدها',
+            unitChartData.map((u, i) => {
+              const sum = u.ready + u.stopped;
+              return {
+                'ردیف': i + 1,
+                'نام واحد': u.unit,
+                'آماده به کار': u.ready,
+                'متوقف / در تعمیرگاه': u.stopped,
+                'جمع کل': sum,
+                'درصد آماده‌به‌کاری': sum > 0 ? `${((u.ready / sum) * 100).toFixed(1)}%` : '-',
+              };
+            }),
+            'آماده_به_کاری_ماشین_آلات_واحدها.xlsx'
+          )
+      : undefined,
+  });
+
   return (
     <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 md:p-6 space-y-6">
       {/* Header */}
@@ -218,8 +300,8 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
       </div>
 
       {/* Action Buttons */}
-      {(effectiveCanCreate || effectiveCanImportExcel || canExportExcel || (effectiveCanDelete && selectedIds.length > 0) || (effectiveCanDeleteAll && records.length > 0)) && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {(effectiveCanCreate || effectiveCanImportExcel || canExportExcel || canPrint || (effectiveCanDelete && selectedIds.length > 0) || (effectiveCanDeleteAll && records.length > 0)) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 no-print">
           <div className="flex flex-wrap items-center gap-2">
             {effectiveCanCreate && (
               <button
@@ -273,6 +355,14 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
                 خروجی اکسل ماشین‌آلات
               </button>
             )}
+
+            <SectionActionButtons
+              canPrint={canPrint}
+              canExportExcel={false}
+              compact={false}
+              onPrint={() => emitPrint(buildFleetTablePrintPayload(false))}
+              onPdf={() => emitPrint(buildFleetTablePrintPayload(true))}
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -442,7 +532,59 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-slate-50/60 rounded-2xl border border-slate-200 p-4">
-          <h4 className="text-sm font-bold text-slate-800 mb-3">ترکیب وضعیت ماشین‌آلات (آماده به کار در برابر تعمیرگاه)</h4>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h4 className="text-sm font-bold text-slate-800">ترکیب وضعیت ماشین‌آلات (آماده به کار در برابر تعمیرگاه)</h4>
+            <SectionActionButtons
+              canPrint={canPrint}
+              canExportExcel={canExportExcel}
+              onPrint={() => emitPrint({
+                title: 'ترکیب وضعیت ماشین‌آلات و ناوگان',
+                subtitle: 'توزیع دستگاه‌های آماده به کار، خراب، در انتظار قطعه و سرویس دوره‌ای',
+                tables: [
+                  {
+                    heading: 'خلاصه وضعیت ناوگان',
+                    columns: ['وضعیت دستگاه', 'تعداد دستگاه', 'سهم درصدی'],
+                    rows: stats.pieData.map((d) => [
+                      d.name,
+                      toPersianDigits(d.value),
+                      stats.total > 0 ? `${toPersianDigits(((d.value / stats.total) * 100).toFixed(1))}٪` : '-',
+                    ]),
+                  },
+                ],
+                fileNameBase: 'ترکیب_وضعیت_ناوگان',
+                triggerAutoPrint: false,
+              })}
+              onPdf={() => emitPrint({
+                title: 'ترکیب وضعیت ماشین‌آلات و ناوگان',
+                subtitle: 'توزیع دستگاه‌های آماده به کار، خراب، در انتظار قطعه و سرویس دوره‌ای',
+                tables: [
+                  {
+                    heading: 'خلاصه وضعیت ناوگان',
+                    columns: ['وضعیت دستگاه', 'تعداد دستگاه', 'سهم درصدی'],
+                    rows: stats.pieData.map((d) => [
+                      d.name,
+                      toPersianDigits(d.value),
+                      stats.total > 0 ? `${toPersianDigits(((d.value / stats.total) * 100).toFixed(1))}٪` : '-',
+                    ]),
+                  },
+                ],
+                fileNameBase: 'ترکیب_وضعیت_ناوگان',
+                triggerAutoPrint: true,
+              })}
+              onExcel={() =>
+                exportCeoSectionToExcel(
+                  'ترکیب_وضعیت_ناوگان',
+                  stats.pieData.map((d, i) => ({
+                    'ردیف': i + 1,
+                    'وضعیت': d.name,
+                    'تعداد دستگاه': d.value,
+                    'سهم درصدی': stats.total > 0 ? `${((d.value / stats.total) * 100).toFixed(1)}%` : '-',
+                  })),
+                  'ترکیب_وضعیت_ناوگان.xlsx'
+                )
+              }
+            />
+          </div>
           <div className="h-64 w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
@@ -471,7 +613,32 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
         </div>
 
         <div className="bg-slate-50/60 rounded-2xl border border-slate-200 p-4">
-          <h4 className="text-sm font-bold text-slate-800 mb-3">پراکندگی تجهیزات آماده و متوقف به تفکیک واحدها</h4>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h4 className="text-sm font-bold text-slate-800">پراکندگی تجهیزات آماده و متوقف به تفکیک واحدها</h4>
+            <SectionActionButtons
+              canPrint={canPrint}
+              canExportExcel={canExportExcel}
+              onPrint={() => emitPrint(buildUnitReadinessPrintPayload(false))}
+              onPdf={() => emitPrint(buildUnitReadinessPrintPayload(true))}
+              onExcel={() =>
+                exportCeoSectionToExcel(
+                  'آماده_به_کاری_واحدها',
+                  unitChartData.map((u, i) => {
+                    const sum = u.ready + u.stopped;
+                    return {
+                      'ردیف': i + 1,
+                      'نام واحد': u.unit,
+                      'آماده به کار': u.ready,
+                      'متوقف / در تعمیرگاه': u.stopped,
+                      'جمع کل': sum,
+                      'درصد آماده‌به‌کاری': sum > 0 ? `${((u.ready / sum) * 100).toFixed(1)}%` : '-',
+                    };
+                  }),
+                  'آماده_به_کاری_ماشین_آلات_واحدها.xlsx'
+                )
+              }
+            />
+          </div>
           <div className="h-64 w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={unitChartData} margin={{ top: 10, right: 16, left: 0, bottom: 16 }}>
@@ -493,6 +660,18 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
 
       {/* Table */}
       <div className="overflow-x-auto rounded-2xl border border-slate-200">
+        <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-800 persian-num">
+            جدول وضعیت تجهیزات و تعمیرگاه ({toPersianDigits(filteredRecords.length)} دستگاه)
+          </span>
+          <SectionActionButtons
+            canPrint={canPrint}
+            canExportExcel={canExportExcel}
+            onPrint={() => emitPrint(buildFleetTablePrintPayload(false))}
+            onPdf={() => emitPrint(buildFleetTablePrintPayload(true))}
+            onExcel={() => exportCeoMachineryToExcel(filteredRecords)}
+          />
+        </div>
         <table className="w-full text-right text-xs">
           <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
             <tr>
@@ -805,6 +984,13 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
             </div>
           </form>
         </div>
+      )}
+      {/* Local Print Modal when used standalone */}
+      {!onOpenPrintModal && (
+        <CeoPrintModal
+          payload={localPrintPayload}
+          onClose={() => setLocalPrintPayload(null)}
+        />
       )}
     </div>
   );

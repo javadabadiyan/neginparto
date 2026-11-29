@@ -12,9 +12,11 @@ import {
 import {
   downloadCeoVolumesTemplate,
   exportCeoVolumesToExcel,
+  exportCeoSectionToExcel,
 } from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
 import { EditorStampCell } from './EditorStampCell';
+import { CeoPrintModal, CeoPrintSectionPayload, SectionActionButtons } from './CeoPrintModal';
 import {
   ResponsiveContainer,
   BarChart,
@@ -55,6 +57,8 @@ interface CeoVolumesPanelProps {
   canDeleteAll?: boolean;
   canImportExcel?: boolean;
   canExportExcel?: boolean;
+  canPrint?: boolean;
+  onOpenPrintModal?: (payload: CeoPrintSectionPayload) => void;
   onSave?: (record: Partial<MiningVolumeRecord>) => Promise<{ success: boolean; message?: string }>;
   onBatchImport?: (items: any[]) => Promise<{ success: boolean; message?: string }>;
   onDelete?: (id: string) => Promise<void>;
@@ -72,6 +76,8 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
   canDeleteAll = false,
   canImportExcel = false,
   canExportExcel = true,
+  canPrint = true,
+  onOpenPrintModal,
   onSave,
   onBatchImport,
   onDelete,
@@ -83,6 +89,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
   const effectiveCanDelete = !readOnly && canDelete && Boolean(onDelete);
   const effectiveCanDeleteAll = !readOnly && canDeleteAll && Boolean(onDeleteAll);
   const effectiveCanImportExcel = !readOnly && canImportExcel && Boolean(onBatchImport);
+  const [localPrintPayload, setLocalPrintPayload] = useState<CeoPrintSectionPayload | null>(null);
   const availablePeriods = useMemo(() => {
     const set = new Set<string>(records.map((r) => r.period).filter(Boolean));
     if (set.size === 0) {
@@ -278,6 +285,74 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
 
   const realRowIds = comparisonRows.filter((r) => !r.id.startsWith('prev-only-')).map((r) => r.id);
 
+  const emitPrint = (payload: CeoPrintSectionPayload) => {
+    if (onOpenPrintModal) onOpenPrintModal(payload);
+    else setLocalPrintPayload(payload);
+  };
+
+  const buildComparisonPrintPayload = (autoPrint: boolean): CeoPrintSectionPayload => ({
+    title: 'گزارش تحلیلی مقایسه حجم عملیات معدن (ماه جاری در برابر ماه قبل)',
+    subtitle: `دوره جاری: ${getPeriodLabel(effectiveCurrentPeriod)} در برابر ${getPeriodLabel(effectivePrevPeriod)} | واحد: ${unitFilter === 'ALL' ? 'همه واحدها' : unitFilter}`,
+    kpis: [
+      { label: 'حجم کل ماه جاری', value: toPersianDigits(totals.totalCurrent.toLocaleString('en-US')) },
+      { label: 'حجم کل ماه مقایسه', value: toPersianDigits(totals.totalPrev.toLocaleString('en-US')) },
+      { label: 'تغییر درصدی ماهانه', value: formatPercent(totals.diffPercent) },
+      { label: 'تحقق برنامه هدف', value: `${toPersianDigits(totals.achievementPct.toFixed(1))}٪` },
+    ],
+    tables: [
+      {
+        heading: 'جدول مقایسه‌ای شاخص‌های حجم عملیات',
+        columns: ['واحد معدن', 'شرح شاخص', 'حجم ماه قبل', 'حجم ماه جاری', 'رشد / کاهش', 'هدف مصوب', 'درصد تحقق'],
+        rows: comparisonRows.map((r) => [
+          r.unitName,
+          r.metricTitle || r.activityType,
+          `${toPersianDigits(r.prevVolume.toLocaleString('en-US'))} ${r.unitLabel || ''}`,
+          `${toPersianDigits(r.volumeValue.toLocaleString('en-US'))} ${r.unitLabel || ''}`,
+          formatPercent(r.diffPercent),
+          `${toPersianDigits(Number(r.targetVolume || 0).toLocaleString('en-US'))} ${r.unitLabel || ''}`,
+          r.targetVolume > 0 ? `${toPersianDigits(r.achievementPct.toFixed(1))}٪` : '-',
+        ]),
+      },
+    ],
+    fileNameBase: `گزارش_حجم_عملیات_${effectiveCurrentPeriod}`,
+    triggerAutoPrint: autoPrint,
+    onExportExcel: canExportExcel ? () => exportCeoVolumesToExcel(records) : undefined,
+  });
+
+  const buildTrendPrintPayload = (autoPrint: boolean): CeoPrintSectionPayload => ({
+    title: 'گزارش روند ماهانه حجم عملیات معدن در ادوار ثبت‌شده',
+    subtitle: `فیلتر واحد: ${unitFilter === 'ALL' ? 'همه واحدها' : unitFilter}`,
+    tables: [
+      {
+        heading: 'روند تاریخی عملکرد و برنامه هدف ماهانه',
+        columns: ['دوره', 'تعداد سرفصل', 'حجم محقق‌شده', 'برنامه مصوب', 'نرخ تحقق (%)'],
+        rows: monthlyHistoryData.map((h) => [
+          h.label,
+          toPersianDigits(h.itemsCount),
+          toPersianDigits(h.volumeValue.toLocaleString('en-US')),
+          toPersianDigits(h.targetVolume.toLocaleString('en-US')),
+          h.targetVolume > 0 ? `${toPersianDigits(((h.volumeValue / h.targetVolume) * 100).toFixed(1))}٪` : '-',
+        ]),
+      },
+    ],
+    fileNameBase: 'روند_ماهانه_حجم_عملیات',
+    triggerAutoPrint: autoPrint,
+    onExportExcel: canExportExcel
+      ? () =>
+          exportCeoSectionToExcel(
+            'روند_ماهانه_حجم',
+            monthlyHistoryData.map((h) => ({
+              'دوره': h.label,
+              'تعداد شاخص': h.itemsCount,
+              'حجم محقق‌شده': h.volumeValue,
+              'برنامه مصوب': h.targetVolume,
+              'درصد تحقق': h.targetVolume > 0 ? `${((h.volumeValue / h.targetVolume) * 100).toFixed(1)}%` : '-',
+            })),
+            'روند_ماهانه_حجم_عملیات.xlsx'
+          )
+      : undefined,
+  });
+
   return (
     <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 md:p-6 space-y-6">
       {/* Header & Controls */}
@@ -344,8 +419,8 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
       </div>
 
       {/* Action Buttons Row */}
-      {(effectiveCanCreate || effectiveCanImportExcel || canExportExcel || (effectiveCanDelete && selectedIds.length > 0) || (effectiveCanDeleteAll && records.length > 0)) && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {(effectiveCanCreate || effectiveCanImportExcel || canExportExcel || canPrint || (effectiveCanDelete && selectedIds.length > 0) || (effectiveCanDeleteAll && records.length > 0)) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 no-print">
           <div className="flex flex-wrap items-center gap-2">
             {effectiveCanCreate && (
               <button
@@ -398,6 +473,14 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
                 خروجی اکسل حجم
               </button>
             )}
+
+            <SectionActionButtons
+              canPrint={canPrint}
+              canExportExcel={false}
+              compact={false}
+              onPrint={() => emitPrint(buildComparisonPrintPayload(false))}
+              onPdf={() => emitPrint(buildComparisonPrintPayload(true))}
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -555,11 +638,34 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Month-over-Month Bar Comparison */}
         <div className="bg-slate-50/60 rounded-2xl border border-slate-200 p-4">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <BarChart3 className="w-4 h-4 text-indigo-600" />
-              مقایسه حجم این ماه با ماه قبل و برنامه هدف (کلیک روی ردیف برای جزئیات)
+              مقایسه حجم این ماه با ماه قبل و برنامه هدف
             </h4>
+            <SectionActionButtons
+              canPrint={canPrint}
+              canExportExcel={canExportExcel}
+              onPrint={() => emitPrint(buildComparisonPrintPayload(false))}
+              onPdf={() => emitPrint(buildComparisonPrintPayload(true))}
+              onExcel={() =>
+                exportCeoSectionToExcel(
+                  'مقایسه_حجم_ماهانه',
+                  comparisonRows.map((r, i) => ({
+                    'ردیف': i + 1,
+                    'واحد معدن': r.unitName,
+                    'عنوان شاخص': r.metricTitle || r.activityType,
+                    'حجم ماه قبل': r.prevVolume,
+                    'حجم ماه جاری': r.volumeValue,
+                    'تغییر درصدی': `${r.diffPercent.toFixed(1)}%`,
+                    'برنامه هدف': r.targetVolume,
+                    'درصد تحقق': r.targetVolume > 0 ? `${r.achievementPct.toFixed(1)}%` : '-',
+                    'واحد سنجش': r.unitLabel || '',
+                  })),
+                  `مقایسه_حجم_عملیات_${effectiveCurrentPeriod}.xlsx`
+                )
+              }
+            />
           </div>
           <div className="h-72 w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
@@ -609,11 +715,31 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
 
         {/* Multi-Month Trend Chart */}
         <div className="bg-slate-50/60 rounded-2xl border border-slate-200 p-4">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-emerald-600" />
               روند مقایسه آمار کل حجم عملیات در تمام ماه‌های ثبت‌شده
             </h4>
+            <SectionActionButtons
+              canPrint={canPrint}
+              canExportExcel={canExportExcel}
+              onPrint={() => emitPrint(buildTrendPrintPayload(false))}
+              onPdf={() => emitPrint(buildTrendPrintPayload(true))}
+              onExcel={() =>
+                exportCeoSectionToExcel(
+                  'روند_ماهانه_حجم',
+                  monthlyHistoryData.map((h, i) => ({
+                    'ردیف': i + 1,
+                    'دوره': h.label,
+                    'تعداد شاخص': h.itemsCount,
+                    'حجم محقق‌شده': h.volumeValue,
+                    'برنامه مصوب': h.targetVolume,
+                    'درصد تحقق': h.targetVolume > 0 ? `${((h.volumeValue / h.targetVolume) * 100).toFixed(1)}%` : '-',
+                  })),
+                  'روند_ماهانه_حجم_عملیات.xlsx'
+                )
+              }
+            />
           </div>
           <div className="h-72 w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
@@ -651,6 +777,18 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
 
       {/* Interactive Detailed Comparison Table */}
       <div className="overflow-x-auto rounded-2xl border border-slate-200">
+        <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-800 persian-num">
+            جدول تفصیلی مقایسه حجم عملیات ({toPersianDigits(comparisonRows.length)} سرفصل)
+          </span>
+          <SectionActionButtons
+            canPrint={canPrint}
+            canExportExcel={canExportExcel}
+            onPrint={() => emitPrint(buildComparisonPrintPayload(false))}
+            onPdf={() => emitPrint(buildComparisonPrintPayload(true))}
+            onExcel={() => exportCeoVolumesToExcel(records)}
+          />
+        </div>
         <table className="w-full text-right text-xs">
           <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
             <tr>
@@ -1005,6 +1143,13 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
             </div>
           </form>
         </div>
+      )}
+      {/* Local Print Modal when used standalone outside CEO Dashboard */}
+      {!onOpenPrintModal && (
+        <CeoPrintModal
+          payload={localPrintPayload}
+          onClose={() => setLocalPrintPayload(null)}
+        />
       )}
     </div>
   );

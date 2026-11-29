@@ -533,6 +533,55 @@ function sanitizeUser(user: any) {
   };
 }
 
+function resolveCeoProfileFromUsers(usersList: any[]): { fullName: string; role: string } | null {
+  const candidates = (usersList || []).filter((u: any) => u && u.isActive !== false);
+  const isCeoRole = (role?: string) => {
+    const r = String(role || '').replace(/\u200c/g, ' ').toLowerCase();
+    return r.includes('مدیر عامل') || r.includes('مدیرعامل') || r === 'ceo';
+  };
+  const byRoleNonAdmin = candidates.find((u: any) => !isSuperAdminUser(u) && isCeoRole(u.role));
+  const byRoleAny = candidates.find((u: any) => isCeoRole(u.role));
+  const byPermission = candidates.find(
+    (u: any) =>
+      u.username !== 'javadabadiyan' &&
+      !isSuperAdminUser(u) &&
+      Boolean(u.permissions?.ceoDashboard?.view)
+  );
+  const matched = byRoleNonAdmin || byRoleAny || byPermission;
+  if (!matched?.fullName?.trim()) return null;
+  return {
+    fullName: String(matched.fullName).trim(),
+    role: String(matched.role || '').trim() || 'مدیر عامل شرکت نگین پرتو نصر',
+  };
+}
+
+async function getCeoProfileFromDb(db: D1Database): Promise<{ fullName: string; role: string } | null> {
+  try {
+    const { results } = await db
+      .prepare('SELECT id, username, full_name, role, permissions_json, is_active FROM users WHERE is_active != 0')
+      .all<any>();
+    const mapped = (results || []).map((row: any) => {
+      let permissions = {};
+      try {
+        permissions = JSON.parse(row.permissions_json || '{}');
+      } catch {
+        permissions = {};
+      }
+      return {
+        id: row.id,
+        username: row.username,
+        fullName: row.full_name,
+        role: row.role,
+        permissions,
+        isActive: row.is_active !== 0,
+      };
+    });
+    return resolveCeoProfileFromUsers(mapped);
+  } catch {
+    return null;
+  }
+}
+
 function checkPermission(user: any, section: string, action: string): boolean {
   if (!user || !user.isActive) return false;
   if (isSuperAdminUser(user)) return true;
@@ -2059,9 +2108,10 @@ export default {
           summary: `ورود موفق کاربر «${user.fullName || user.username}» به سامانه`,
         });
         const token = await createAuthToken(user, env);
+        const ceoProfile = await getCeoProfileFromDb(env.DB);
         return jsonRes(request, env, {
           success: true,
-          data: { user: sanitizeUser(user), token, expiresAt: Date.now() + TOKEN_TTL_MS },
+          data: { user: sanitizeUser(user), token, expiresAt: Date.now() + TOKEN_TTL_MS, ceoProfile },
         });
       }
 
@@ -2071,7 +2121,44 @@ export default {
 
       // 3. Session Verify
       if (method === 'GET' && path === '/auth/me') {
-        return jsonRes(request, env, { success: true, data: sanitizeUser(authUser) });
+        const ceoProfile = await getCeoProfileFromDb(env.DB);
+        return jsonRes(request, env, { success: true, data: sanitizeUser(authUser), ceoProfile });
+      }
+
+      // 3b. Self-Service Password Change (available to every signed-in user)
+      if ((method === 'POST' || method === 'PUT') && path === '/auth/change-password') {
+        const body: any = await request.json().catch(() => ({}));
+        const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+        const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+        if (!currentPassword || !newPassword) {
+          return jsonRes(request, env, { success: false, message: 'رمز عبور فعلی و رمز عبور جدید الزامی هستند.' }, 400);
+        }
+        if (newPassword.length < 6 || newPassword.length > 128) {
+          return jsonRes(request, env, { success: false, message: 'رمز عبور جدید باید حداقل ۶ و حداکثر ۱۲۸ کاراکتر باشد.' }, 400);
+        }
+        if (currentPassword === newPassword) {
+          return jsonRes(request, env, { success: false, message: 'رمز عبور جدید نباید با رمز عبور فعلی یکسان باشد.' }, 400);
+        }
+        const check = await verifyPassword(currentPassword, String(authUser.password || ''));
+        if (!check.valid) {
+          return jsonRes(request, env, { success: false, message: 'رمز عبور فعلی اشتباه است.' }, 400);
+        }
+        const updatedUser = {
+          ...authUser,
+          password: await hashPassword(newPassword),
+          ...buildEditorMeta(authUser),
+        };
+        await upsertUser(env.DB, updatedUser);
+        await recordAuditLog(env.DB, authUser, {
+          module: 'auth',
+          action: 'update',
+          targetId: authUser.id,
+          targetLabel: `${authUser.fullName || authUser.username} (${authUser.username})`,
+          summary: `تغییر رمز عبور شخصی توسط «${authUser.fullName || authUser.username}»`,
+          changes: [{ field: 'password', label: 'رمز عبور', oldValue: '••••••', newValue: 'تغییر یافت' }],
+        });
+        await touchLastSaved(env.DB);
+        return jsonRes(request, env, { success: true, message: 'رمز عبور شما با موفقیت تغییر یافت.' });
       }
 
       // 4. Lightweight Sync Version Polling (for cross-browser real-time updates)
@@ -2140,6 +2227,7 @@ export default {
           rawMachineryResult,
           rawReportsResult,
           rawUsers,
+          ceoProfileRes,
           dbStatus,
         ] = await Promise.all([
           !canPers
@@ -2213,8 +2301,11 @@ export default {
                 getRawJsonArrayString(env.DB, 'unit_reports', urFilter.clause, urFilter.binds, 'data_json', urLimit, 0),
               ]).then(([cnt, json]) => ({ json, total: Number(cnt?.total || 0) })),
           canUsers ? getAllUsers(env.DB) : Promise.resolve([]),
+          canUsers ? Promise.resolve(null) : getCeoProfileFromDb(env.DB),
           computeDatabaseStatus(env.DB, authUser, isLite),
         ]);
+
+        const resolvedCeoProfile = canUsers ? resolveCeoProfileFromUsers(rawUsers) : ceoProfileRes;
 
         const resolvedKarTotal =
           !canAnyKar
@@ -2245,6 +2336,7 @@ export default {
           `"miningMachinery":${rawMachineryResult},` +
           `"unitReports":${rawReportsResult.json},` +
           `"users":${JSON.stringify(rawUsers.map(sanitizeUser))},` +
+          `"ceoProfile":${JSON.stringify(resolvedCeoProfile)},` +
           `"dbStatus":${JSON.stringify(dbStatus)},` +
           `"syncVersion":${JSON.stringify(dbStatus.syncVersion)},` +
           `"lite":${isLite},` +

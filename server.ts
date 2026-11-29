@@ -1411,6 +1411,28 @@ function buildCreatedByMetaServer(authUser: any, existing?: any) {
   };
 }
 
+function resolveCeoProfileServer(usersList: any[]): { fullName: string; role: string } | null {
+  const candidates = (usersList || []).filter((u: any) => u && u.isActive !== false);
+  const isCeoRole = (role?: string) => {
+    const r = String(role || '').replace(/\u200c/g, ' ').toLowerCase();
+    return r.includes('مدیر عامل') || r.includes('مدیرعامل') || r === 'ceo';
+  };
+  const byRoleNonAdmin = candidates.find((u: any) => !isSuperAdminUser(u) && isCeoRole(u.role));
+  const byRoleAny = candidates.find((u: any) => isCeoRole(u.role));
+  const byPermission = candidates.find(
+    (u: any) =>
+      u.username !== 'javadabadiyan' &&
+      !isSuperAdminUser(u) &&
+      Boolean(u.permissions?.ceoDashboard?.view)
+  );
+  const matched = byRoleNonAdmin || byRoleAny || byPermission;
+  if (!matched?.fullName?.trim()) return null;
+  return {
+    fullName: String(matched.fullName).trim(),
+    role: String(matched.role || '').trim() || 'مدیر عامل شرکت نگین پرتو نصر',
+  };
+}
+
 async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -1512,6 +1534,7 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
         user: sanitizeUserServer(user),
         token: createAuthToken(user),
         expiresAt: Date.now() + TOKEN_TTL_MS,
+        ceoProfile: resolveCeoProfileServer(db.users),
       }
     });
   } catch (error) {
@@ -1586,6 +1609,7 @@ app.post('/api/auth/firebase-login', async (req: Request, res: Response) => {
         user: sanitizeUserServer(user),
         token: createAuthToken(user),
         expiresAt: Date.now() + TOKEN_TTL_MS,
+        ceoProfile: resolveCeoProfileServer(db.users),
       },
     });
   } catch (err) {
@@ -1595,8 +1619,62 @@ app.post('/api/auth/firebase-login', async (req: Request, res: Response) => {
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  res.json({ success: true, data: sanitizeUserServer(req.authUser) });
+  const db = loadDatabase();
+  res.json({
+    success: true,
+    data: sanitizeUserServer(req.authUser),
+    ceoProfile: resolveCeoProfileServer(db.users),
+  });
 });
+
+const handleChangeOwnPasswordServer = async (req: AuthenticatedRequest, res: Response) => {
+  const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+  const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({ success: false, message: 'رمز عبور فعلی و رمز عبور جدید الزامی هستند.' });
+  }
+  if (newPassword.length < 6 || newPassword.length > 128) {
+    return res.status(400).json({ success: false, message: 'رمز عبور جدید باید حداقل ۶ و حداکثر ۱۲۸ کاراکتر باشد.' });
+  }
+  if (currentPassword === newPassword) {
+    return res.status(400).json({ success: false, message: 'رمز عبور جدید نباید با رمز عبور فعلی یکسان باشد.' });
+  }
+
+  const db = loadDatabase();
+  const idx = db.users.findIndex((u: any) => u.id === req.authUser?.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: 'حساب کاربری یافت نشد.' });
+  }
+  const user = db.users[idx];
+  const check = verifyPassword(currentPassword, String(user.password || ''));
+  if (!check.valid) {
+    return res.status(400).json({ success: false, message: 'رمز عبور فعلی اشتباه است.' });
+  }
+
+  db.users[idx] = {
+    ...user,
+    password: hashPassword(newPassword),
+    ...buildEditorMetaServer(user),
+  };
+  recordAuditLogServer(db, user, {
+    module: 'auth',
+    action: 'update',
+    targetId: user.id,
+    targetLabel: `${user.fullName || user.username} (${user.username})`,
+    summary: `تغییر رمز عبور شخصی توسط «${user.fullName || user.username}»`,
+    changes: [{ field: 'password', label: 'رمز عبور', oldValue: '••••••', newValue: 'تغییر یافت' }],
+  });
+  try {
+    await persistDatabase(db);
+    return res.json({ success: true, message: 'رمز عبور شما با موفقیت تغییر یافت.' });
+  } catch (err) {
+    console.error('Failed to change own password:', err);
+    return res.status(500).json({ success: false, message: 'خطا در ذخیره‌سازی رمز عبور جدید.' });
+  }
+};
+
+app.post('/api/auth/change-password', requireAuth, handleChangeOwnPasswordServer);
+app.put('/api/auth/change-password', requireAuth, handleChangeOwnPasswordServer);
 
 // 1b. Security Audit Logs (Append-only read endpoint with fail-closed RBAC)
 app.get('/api/audit-logs', requireAuth, (req: AuthenticatedRequest, res: Response) => {

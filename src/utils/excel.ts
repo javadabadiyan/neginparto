@@ -1723,6 +1723,35 @@ export interface CeoExecutiveExcelInput {
     submittedBy?: string;
     notes?: string;
   }[];
+  growthSummaryRows?: {
+    section: string;
+    metric: string;
+    prevValue: string | number;
+    currValue: string | number;
+    changePct: string;
+    note: string;
+  }[];
+}
+
+export function exportCeoSectionToExcel(
+  sheetName: string,
+  rows: Record<string, any>[],
+  fileName: string
+) {
+  const wb = XLSX.utils.book_new();
+  const safeRows = rows.length > 0 ? rows : [{ 'پیام': 'داده‌ای برای خروجی این بخش یافت نشد' }];
+  const ws = XLSX.utils.json_to_sheet(safeRows);
+  const headers = Object.keys(safeRows[0] || {});
+  ws['!cols'] = headers.map((h) => {
+    const maxLen = Math.max(
+      h.length,
+      ...safeRows.slice(0, 120).map((r) => String(r[h] ?? '').length)
+    );
+    return { wch: Math.min(42, Math.max(14, maxLen + 4)) };
+  });
+  const safeSheet = sheetName.replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'گزارش';
+  XLSX.utils.book_append_sheet(wb, ws, safeSheet);
+  XLSX.writeFile(wb, fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`);
 }
 
 export function exportCeoExecutiveReportToExcel(
@@ -1734,7 +1763,7 @@ export function exportCeoExecutiveReportToExcel(
 
   const kpiSheetData = [
     { 'شاخص کلیدی مدیریت عامل': 'نام شرکت', 'مقدار': companyTitle, 'توضیح': 'گزارش رسمی راهبردی' },
-    { 'شاخص کلیدی مدیریت عامل': 'مخاطب گزارش', 'مقدار': payload.ceoDisplayName || 'جناب آقای مهندس مدیرعامل محترم', 'توضیح': 'تعریف‌شده در مدیریت کاربران' },
+    { 'شاخص کلیدی مدیریت عامل': 'مخاطب گزارش', 'مقدار': payload.ceoDisplayName || 'جناب آقای مهندس — مدیر عامل شرکت نگین پرتو نصر', 'توضیح': 'تعریف‌شده در مدیریت کاربران' },
     { 'شاخص کلیدی مدیریت عامل': 'عنوان گزارش', 'مقدار': payload.reportTitle, 'توضیح': `فیلتر: ${payload.selectedSiteOrDept}` },
     { 'شاخص کلیدی مدیریت عامل': 'دوره حقوقی مبنا', 'مقدار': payload.payrollPeriodLabel || 'ثبت نشده', 'توضیح': 'آخرین دوره انتخاب‌شده' },
     { 'شاخص کلیدی مدیریت عامل': 'دوره کارانه مبنا', 'مقدار': payload.karanehPeriodLabel || 'ثبت نشده', 'توضیح': 'آخرین دوره انتخاب‌شده' },
@@ -1745,8 +1774,23 @@ export function exportCeoExecutiveReportToExcel(
     })),
   ];
   const s1 = XLSX.utils.json_to_sheet(kpiSheetData);
-  s1['!cols'] = [{ wch: 36 }, { wch: 32 }, { wch: 36 }];
+  s1['!cols'] = [{ wch: 36 }, { wch: 36 }, { wch: 38 }];
   XLSX.utils.book_append_sheet(wb, s1, 'خلاصه_اجرایی_مدیرعامل');
+
+  if (payload.growthSummaryRows && payload.growthSummaryRows.length > 0) {
+    const gData = payload.growthSummaryRows.map((g, idx) => ({
+      'ردیف': idx + 1,
+      'بخش / حوزه': g.section,
+      'شاخص تحلیلی': g.metric,
+      'مقدار دوره قبل': g.prevValue,
+      'مقدار دوره جاری': g.currValue,
+      'درصد رشد / کاهش': g.changePct,
+      'تفسیر مدیریتی': g.note,
+    }));
+    const sg = XLSX.utils.json_to_sheet(gData);
+    sg['!cols'] = [{ wch: 8 }, { wch: 24 }, { wch: 28 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 34 }];
+    XLSX.utils.book_append_sheet(wb, sg, 'تحلیل_رشد_و_کاهش');
+  }
 
   if (payload.volumeRecords) {
     const volData = payload.volumeRecords.map((v, idx) => {

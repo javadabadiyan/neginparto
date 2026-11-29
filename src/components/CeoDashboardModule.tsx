@@ -24,6 +24,7 @@ import {
   Award,
   FileSpreadsheet,
   Printer,
+  FileText,
   Download,
   Building2,
   Pickaxe,
@@ -49,13 +50,14 @@ import {
   MiningMachineryRecord,
   UnitOperationalReport,
   GranularDashboardReportPermissions,
+  CeoProfileInfo,
 } from '../types';
 import { formatRial, formatPercent, toPersianDigits, getPeriodLabel } from '../utils/persian';
 import {
   classifyPayrollRoleTier,
   ROLE_TIER_ORDER,
 } from '../utils/payrollAnalytics';
-import { exportCeoExecutiveReportToExcel } from '../utils/excel';
+import { exportCeoExecutiveReportToExcel, exportCeoSectionToExcel } from '../utils/excel';
 import {
   CeoMiningUnitsPanel,
   MINING_UNITS_CATALOG,
@@ -63,9 +65,12 @@ import {
 } from './CeoMiningUnitsPanel';
 import { CeoVolumesPanel } from './CeoVolumesPanel';
 import { CeoMachineryPanel } from './CeoMachineryPanel';
+import { CeoPrintModal, CeoPrintSectionPayload, SectionActionButtons } from './CeoPrintModal';
 
 interface CeoDashboardModuleProps {
   users?: User[];
+  currentUser?: User | null;
+  ceoProfile?: CeoProfileInfo | null;
   personnel: Personnel[];
   karanehList: KaranehRecord[];
   payrollList: PayrollRecord[];
@@ -102,6 +107,12 @@ const parseFirstNumber = (raw?: string | number): number => {
 const sortPeriodsDesc = (periods: string[]) =>
   [...periods].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
 
+const formatGrowthBadge = (pct: number) => {
+  if (!Number.isFinite(pct) || Math.abs(pct) < 0.05) return '۰٪ بدون تغییر';
+  const sign = pct > 0 ? '+' : '-';
+  return `${sign}${toPersianDigits(Math.abs(pct).toFixed(1))}٪`;
+};
+
 const ExecutiveTooltip: React.FC<any> = ({ active, payload, label, unit = 'million' }) => {
   if (!active || !payload || payload.length === 0) return null;
   return (
@@ -112,12 +123,16 @@ const ExecutiveTooltip: React.FC<any> = ({ active, payload, label, unit = 'milli
       {label && <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">{label}</div>}
       {payload.map((entry: any, idx: number) => {
         const val = Number(entry.value || 0);
-        const formatted =
-          unit === 'million'
-            ? formatRial(Math.round(val * 1_000_000))
-            : unit === 'rial'
-            ? formatRial(Math.round(val))
-            : `${toPersianDigits(val)} نفر`;
+        const isPercentSeries = String(entry.name || '').includes('٪') || String(entry.name || '').includes('درصد') || String(entry.name || '').includes('رشد');
+        const formatted = isPercentSeries
+          ? `${val > 0 ? '+' : ''}${toPersianDigits(val.toFixed(1))}٪`
+          : unit === 'million'
+          ? formatRial(Math.round(val * 1_000_000))
+          : unit === 'rial'
+          ? formatRial(Math.round(val))
+          : unit === 'raw'
+          ? toPersianDigits(Math.round(val).toLocaleString('en-US'))
+          : `${toPersianDigits(val)} نفر`;
         return (
           <div key={idx} className="flex items-center justify-between gap-4">
             <span className="flex items-center gap-1.5 text-slate-600">
@@ -137,6 +152,8 @@ const ExecutiveTooltip: React.FC<any> = ({ active, payload, label, unit = 'milli
 
 export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
   users = [],
+  currentUser = null,
+  ceoProfile = null,
   personnel,
   karanehList,
   payrollList,
@@ -152,33 +169,52 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
   const canExport = isSuperAdmin || (granularPermissions?.exportExcel ?? false);
   const canPrint = isSuperAdmin || (granularPermissions?.print ?? false);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
+  const [sectionPrintPayload, setSectionPrintPayload] = useState<CeoPrintSectionPayload | null>(null);
   const [activeSectionTab, setActiveSectionTab] = useState<'overview' | 'volumes' | 'machinery' | 'units' | 'risks'>('overview');
 
-  const ceoDisplayName = useMemo(() => {
+  const { ceoDisplayName, ceoRoleTitle, ceoBadgeLabel } = useMemo(() => {
+    const isCeoRoleStr = (r?: string) => {
+      const s = String(r || '').trim();
+      return s.includes('مدیر عامل') || s.includes('مدیرعامل') || s.toLowerCase() === 'ceo';
+    };
     const candidates = (users || []).filter((u) => u.isActive !== false);
-    const byRoleNonAdmin = candidates.find(
-      (u) =>
-        u.role !== 'super_admin' &&
-        (u.role?.includes('مدیر عامل') || u.role?.includes('مدیرعامل'))
-    );
-    const byRoleAny = candidates.find(
-      (u) => u.role?.includes('مدیر عامل') || u.role?.includes('مدیرعامل')
-    );
+    const byRoleNonAdmin = candidates.find((u) => u.role !== 'super_admin' && isCeoRoleStr(u.role));
+    const byRoleAny = candidates.find((u) => isCeoRoleStr(u.role));
     const byPermission = candidates.find(
       (u) =>
         u.username !== 'javadabadiyan' &&
         u.role !== 'super_admin' &&
         Boolean(u.permissions?.ceoDashboard?.view)
     );
-    const matched = byRoleNonAdmin || byRoleAny || byPermission;
-    if (matched?.fullName?.trim()) {
-      const cleanName = matched.fullName
-        .replace(/^(جناب\s+آقای\s+)?(مهندس\s+)?/u, '')
-        .trim();
-      return `جناب آقای مهندس ${cleanName}`;
+    const matchedUser = byRoleNonAdmin || byRoleAny || byPermission;
+
+    let rawFullName = '';
+    let rawRole = '';
+    if (matchedUser?.fullName?.trim()) {
+      rawFullName = matchedUser.fullName.trim();
+      rawRole = (matchedUser.role || '').trim();
+    } else if (ceoProfile?.fullName?.trim()) {
+      rawFullName = ceoProfile.fullName.trim();
+      rawRole = (ceoProfile.role || '').trim();
+    } else if (
+      currentUser?.fullName?.trim() &&
+      (isCeoRoleStr(currentUser.role) || (!isSuperAdmin && Boolean(granularPermissions?.view)))
+    ) {
+      rawFullName = currentUser.fullName.trim();
+      rawRole = (currentUser.role || '').trim();
     }
-    return 'جناب آقای مهندس مدیر عامل محترم شرکت نگین پرتو نصر';
-  }, [users]);
+
+    const cleanName = rawFullName
+      .replace(/^(جناب\s+آقای\s+)?(آقای\s+)?(مهندس\s+)?/u, '')
+      .trim();
+    const displayName = cleanName ? `جناب آقای مهندس ${cleanName}` : 'جناب آقای مهندس';
+    const roleLabel =
+      !rawRole || rawRole.toLowerCase() === 'ceo' || rawRole === 'super_admin'
+        ? 'مدیر عامل شرکت نگین پرتو نصر'
+        : rawRole;
+    const badgeText = `${displayName} — ${roleLabel}`;
+    return { ceoDisplayName: displayName, ceoRoleTitle: roleLabel, ceoBadgeLabel: badgeText };
+  }, [users, ceoProfile, currentUser, isSuperAdmin, granularPermissions?.view]);
 
   const payrollPeriods = useMemo(() => {
     const s = new Set<string>();
@@ -317,26 +353,61 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
     [jobClassifications, siteOrDeptFilter]
   );
 
-  // Financial & Executive KPIs
+  // Financial & Executive KPIs + Full MoM Growth/Decline Percentages
   const payrollTotals = useMemo(() => {
     const net = currPayrollRecords.reduce((s, r) => s + Number(r.netPayable || 0), 0);
     const prevNet = prevPayrollRecords.reduce((s, r) => s + Number(r.netPayable || 0), 0);
     const benefits = currPayrollRecords.reduce((s, r) => s + Number(r.totalBenefits || 0), 0);
+    const prevBenefits = prevPayrollRecords.reduce((s, r) => s + Number(r.totalBenefits || 0), 0);
     const deductions = currPayrollRecords.reduce((s, r) => s + Number(r.totalDeductions || 0), 0);
     const tax = currPayrollRecords.reduce((s, r) => s + Number(r.taxAmount || 0), 0);
+    const prevTax = prevPayrollRecords.reduce((s, r) => s + Number(r.taxAmount || 0), 0);
     const overtime = currPayrollRecords.reduce((s, r) => s + Number(r.overtimeAmount || 0), 0);
+    const prevOvertime = prevPayrollRecords.reduce((s, r) => s + Number(r.overtimeAmount || 0), 0);
     const growthPct = prevNet > 0 ? ((net - prevNet) / prevNet) * 100 : 0;
+    const benefitsGrowthPct = prevBenefits > 0 ? ((benefits - prevBenefits) / prevBenefits) * 100 : 0;
+    const overtimeGrowthPct = prevOvertime > 0 ? ((overtime - prevOvertime) / prevOvertime) * 100 : 0;
+    const taxGrowthPct = prevTax > 0 ? ((tax - prevTax) / prevTax) * 100 : 0;
     const avgNet = currPayrollRecords.length > 0 ? Math.round(net / currPayrollRecords.length) : 0;
-    return { net, prevNet, benefits, deductions, tax, overtime, growthPct, avgNet };
+    const prevAvgNet = prevPayrollRecords.length > 0 ? Math.round(prevNet / prevPayrollRecords.length) : 0;
+    const avgNetGrowthPct = prevAvgNet > 0 ? ((avgNet - prevAvgNet) / prevAvgNet) * 100 : 0;
+    const headcountGrowthPct =
+      prevPayrollRecords.length > 0
+        ? ((currPayrollRecords.length - prevPayrollRecords.length) / prevPayrollRecords.length) * 100
+        : 0;
+    return {
+      net,
+      prevNet,
+      benefits,
+      prevBenefits,
+      deductions,
+      tax,
+      prevTax,
+      overtime,
+      prevOvertime,
+      growthPct,
+      benefitsGrowthPct,
+      overtimeGrowthPct,
+      taxGrowthPct,
+      avgNet,
+      prevAvgNet,
+      avgNetGrowthPct,
+      headcountGrowthPct,
+    };
   }, [currPayrollRecords, prevPayrollRecords]);
 
   const karanehTotals = useMemo(() => {
-    const total = currKaranehRecords.reduce((s, k) => s + Number(k.finalKaraneh || 0), 0);
+    const vals = currKaranehRecords.map((k) => Number(k.finalKaraneh || 0));
+    const total = vals.reduce((s, v) => s + v, 0);
     const prevTotal = prevKaranehRecords.reduce((s, k) => s + Number(k.finalKaraneh || 0), 0);
     const overtimeBonus = currKaranehRecords.reduce((s, k) => s + Number(k.overtimeBonus || 0), 0);
     const growthPct = prevTotal > 0 ? ((total - prevTotal) / prevTotal) * 100 : 0;
     const avg = currKaranehRecords.length > 0 ? Math.round(total / currKaranehRecords.length) : 0;
-    return { total, prevTotal, overtimeBonus, growthPct, avg };
+    const prevAvg = prevKaranehRecords.length > 0 ? Math.round(prevTotal / prevKaranehRecords.length) : 0;
+    const avgGrowthPct = prevAvg > 0 ? ((avg - prevAvg) / prevAvg) * 100 : 0;
+    const max = vals.length > 0 ? Math.max(...vals) : 0;
+    const min = vals.length > 0 ? Math.min(...vals) : 0;
+    return { total, prevTotal, overtimeBonus, growthPct, avg, prevAvg, avgGrowthPct, max, min };
   }, [currKaranehRecords, prevKaranehRecords]);
 
   const activeWorkforce = useMemo(
@@ -417,7 +488,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
     return { total, avgMiningDays, nearUpgradeCount };
   }, [filteredClassifications]);
 
-  // Site / Department Consolidated Cost Breakdown
+  // Site / Department Consolidated Cost Breakdown + MoM Growth %
   const siteAndDeptCosts = useMemo(() => {
     const map = new Map<
       string,
@@ -426,10 +497,12 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         personnelCount: number;
         payrollRecordsCount: number;
         totalNetPayroll: number;
+        prevNetPayroll: number;
         totalBenefits: number;
         totalTax: number;
         overtimeCost: number;
         totalKaraneh: number;
+        prevKaraneh: number;
       }
     >();
 
@@ -441,10 +514,12 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
           personnelCount: 0,
           payrollRecordsCount: 0,
           totalNetPayroll: 0,
+          prevNetPayroll: 0,
           totalBenefits: 0,
           totalTax: 0,
           overtimeCost: 0,
           totalKaraneh: 0,
+          prevKaraneh: 0,
         });
       }
       return map.get(key)!;
@@ -466,10 +541,21 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       b.overtimeCost += Number(r.overtimeAmount || 0);
     });
 
+    prevPayrollRecords.forEach((r) => {
+      const bucketName = r.workLocation || r.department || 'ستاد و نامشخص';
+      ensure(bucketName).prevNetPayroll += Number(r.netPayable || 0);
+    });
+
     currKaranehRecords.forEach((k) => {
       const jc = classificationByCode.get(String(k.personnelCode || '').trim());
       const bucketName = jc?.workLocation || k.department || 'ستاد و نامشخص';
       ensure(bucketName).totalKaraneh += Number(k.finalKaraneh || 0);
+    });
+
+    prevKaranehRecords.forEach((k) => {
+      const jc = classificationByCode.get(String(k.personnelCode || '').trim());
+      const bucketName = jc?.workLocation || k.department || 'ستاد و نامشخص';
+      ensure(bucketName).prevKaraneh += Number(k.finalKaraneh || 0);
     });
 
     return Array.from(map.values())
@@ -477,14 +563,18 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         ...item,
         avgNetPayroll:
           item.payrollRecordsCount > 0 ? Math.round(item.totalNetPayroll / item.payrollRecordsCount) : 0,
+        payrollGrowthPct:
+          item.prevNetPayroll > 0 ? ((item.totalNetPayroll - item.prevNetPayroll) / item.prevNetPayroll) * 100 : 0,
+        karanehGrowthPct:
+          item.prevKaraneh > 0 ? ((item.totalKaraneh - item.prevKaraneh) / item.prevKaraneh) * 100 : 0,
         netMillion: Number((item.totalNetPayroll / 1_000_000).toFixed(1)),
         karanehMillion: Number((item.totalKaraneh / 1_000_000).toFixed(1)),
         overtimeMillion: Number((item.overtimeCost / 1_000_000).toFixed(1)),
       }))
       .sort((a, b) => b.totalNetPayroll + b.totalKaraneh - (a.totalNetPayroll + a.totalKaraneh));
-  }, [filteredPersonnel, currPayrollRecords, currKaranehRecords, classificationByCode]);
+  }, [filteredPersonnel, currPayrollRecords, prevPayrollRecords, currKaranehRecords, prevKaranehRecords, classificationByCode]);
 
-  // Multi-Period Trend (Payroll Net + Karaneh across periods)
+  // Multi-Period Trend (Payroll Net + Karaneh + MoM Growth % across periods)
   const monthlyTrendData = useMemo(() => {
     const allPeriods = Array.from(
       new Set([
@@ -493,7 +583,8 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       ])
     ).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 
-    return allPeriods.slice(-8).map((period) => {
+    const sliced = allPeriods.slice(-8);
+    return sliced.map((period, idx) => {
       const prRows = payrollList.filter(
         (r) => r.period === period && matchesSiteFilter(r.workLocation, r.department)
       );
@@ -504,19 +595,68 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       });
       const prTotal = prRows.reduce((s, r) => s + Number(r.netPayable || 0), 0);
       const krTotal = krRows.reduce((s, k) => s + Number(k.finalKaraneh || 0), 0);
+      const prevPr =
+        idx > 0
+          ? payrollList
+              .filter((r) => r.period === sliced[idx - 1] && matchesSiteFilter(r.workLocation, r.department))
+              .reduce((s, r) => s + Number(r.netPayable || 0), 0)
+          : 0;
+      const growthPct = prevPr > 0 ? Number((((prTotal - prevPr) / prevPr) * 100).toFixed(1)) : 0;
       return {
         period: toPersianDigits(period),
+        rawPeriod: period,
+        payrollTotal: prTotal,
+        karanehTotal: krTotal,
         payrollMillion: Number((prTotal / 1_000_000).toFixed(1)),
         karanehMillion: Number((krTotal / 1_000_000).toFixed(1)),
+        growthPct,
         headcount: Math.max(prRows.length, krRows.length),
       };
     });
   }, [payrollList, karanehList, classificationByCode, siteOrDeptFilter]);
 
-  // Role Tier Analysis (مدیر / رئیس / مسئول / کارشناس / اپراتور / سایر)
+  // Unit Karaneh Min / Avg / Max + MoM Growth %
+  const unitKaranehBreakdown = useMemo(() => {
+    const map = new Map<string, { unitName: string; vals: number[]; prevTotal: number }>();
+    currKaranehRecords.forEach((k) => {
+      const u = (k.department || 'نامشخص').trim();
+      if (!map.has(u)) map.set(u, { unitName: u, vals: [], prevTotal: 0 });
+      map.get(u)!.vals.push(Number(k.finalKaraneh || 0));
+    });
+    prevKaranehRecords.forEach((k) => {
+      const u = (k.department || 'نامشخص').trim();
+      if (!map.has(u)) map.set(u, { unitName: u, vals: [], prevTotal: 0 });
+      map.get(u)!.prevTotal += Number(k.finalKaraneh || 0);
+    });
+    return Array.from(map.values())
+      .map((item) => {
+        const count = item.vals.length;
+        const total = item.vals.reduce((s, v) => s + v, 0);
+        const avg = count > 0 ? Math.round(total / count) : 0;
+        const max = count > 0 ? Math.max(...item.vals) : 0;
+        const min = count > 0 ? Math.min(...item.vals) : 0;
+        const growthPct = item.prevTotal > 0 ? ((total - item.prevTotal) / item.prevTotal) * 100 : 0;
+        return {
+          unitName: item.unitName,
+          count,
+          total,
+          prevTotal: item.prevTotal,
+          avg,
+          max,
+          min,
+          growthPct,
+          avgMillion: Number((avg / 1_000_000).toFixed(2)),
+          maxMillion: Number((max / 1_000_000).toFixed(2)),
+          minMillion: Number((min / 1_000_000).toFixed(2)),
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+  }, [currKaranehRecords, prevKaranehRecords]);
+
+  // Role Tier Analysis (مدیر / رئیس / مسئول / کارشناس / اپراتور / سایر) + MoM Growth %
   const roleTierStats = useMemo(() => {
-    const map = new Map<string, { tier: string; count: number; totalNet: number; values: number[] }>();
-    ROLE_TIER_ORDER.forEach((t) => map.set(t, { tier: t, count: 0, totalNet: 0, values: [] }));
+    const map = new Map<string, { tier: string; count: number; totalNet: number; prevTotalNet: number; values: number[] }>();
+    ROLE_TIER_ORDER.forEach((t) => map.set(t, { tier: t, count: 0, totalNet: 0, prevTotalNet: 0, values: [] }));
 
     if (currPayrollRecords.length > 0) {
       currPayrollRecords.forEach((r) => {
@@ -527,8 +667,12 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         entry.totalNet += net;
         entry.values.push(net);
       });
+      prevPayrollRecords.forEach((r) => {
+        const tier = classifyPayrollRoleTier(r.position, r.jobTitle);
+        const entry = map.get(tier)!;
+        entry.prevTotalNet += Number(r.netPayable || 0);
+      });
     } else {
-      // Fallback to Personnel base salary when Payroll is not yet imported
       filteredPersonnel.forEach((p) => {
         const tier = classifyPayrollRoleTier(p.position, '');
         const entry = map.get(tier)!;
@@ -545,6 +689,8 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         tier: x.tier,
         count: x.count,
         totalNet: x.totalNet,
+        prevTotalNet: x.prevTotalNet,
+        growthPct: x.prevTotalNet > 0 ? ((x.totalNet - x.prevTotalNet) / x.prevTotalNet) * 100 : 0,
         avgNet: x.count > 0 ? Math.round(x.totalNet / x.count) : 0,
         maxNet: x.values.length > 0 ? Math.max(...x.values) : 0,
         minNet: x.values.length > 0 ? Math.min(...x.values) : 0,
@@ -552,7 +698,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         avgMillion: x.count > 0 ? Number((x.totalNet / x.count / 1_000_000).toFixed(1)) : 0,
         color: CEO_CHART_PALETTE[idx % CEO_CHART_PALETTE.length],
       }));
-  }, [currPayrollRecords, filteredPersonnel]);
+  }, [currPayrollRecords, prevPayrollRecords, filteredPersonnel]);
 
   // Job Groups Distribution for CEO View
   const ceoJobGroupStats = useMemo(() => {
@@ -693,6 +839,141 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
     return Array.from(map.values()).sort((a, b) => b.actualSum - a.actualSum);
   }, [unitReports]);
 
+  const latestVolPeriod = useMemo(() => {
+    const ps = Array.from(new Set(miningVolumes.map((v) => v.period).filter(Boolean))).sort((a, b) =>
+      b.localeCompare(a)
+    );
+    return ps[0] || '';
+  }, [miningVolumes]);
+
+  const prevVolPeriod = useMemo(() => {
+    const ps = Array.from(new Set(miningVolumes.map((v) => v.period).filter(Boolean))).sort((a, b) =>
+      b.localeCompare(a)
+    );
+    return ps[1] || '';
+  }, [miningVolumes]);
+
+  const miningOpsSummary = useMemo(() => {
+    const currVolList = miningVolumes.filter((v) => v.period === latestVolPeriod);
+    const prevVolList = miningVolumes.filter((v) => v.period === prevVolPeriod);
+    const currVolSum = currVolList.reduce((s, v) => s + Number(v.volumeValue || 0), 0);
+    const prevVolSum = prevVolList.reduce((s, v) => s + Number(v.volumeValue || 0), 0);
+    const targetVolSum = currVolList.reduce((s, v) => s + Number(v.targetVolume || 0), 0);
+    const volGrowthPct = prevVolSum > 0 ? ((currVolSum - prevVolSum) / prevVolSum) * 100 : 0;
+    const volAchievementPct = targetVolSum > 0 ? (currVolSum / targetVolSum) * 100 : 0;
+
+    const unitMap = new Map<string, { unitName: string; prevVol: number; currVol: number; targetVol: number }>();
+    currVolList.forEach((v) => {
+      const u = (v.unitName || 'نامشخص').trim();
+      if (!unitMap.has(u)) unitMap.set(u, { unitName: u, prevVol: 0, currVol: 0, targetVol: 0 });
+      const b = unitMap.get(u)!;
+      b.currVol += Number(v.volumeValue || 0);
+      b.targetVol += Number(v.targetVolume || 0);
+    });
+    prevVolList.forEach((v) => {
+      const u = (v.unitName || 'نامشخص').trim();
+      if (!unitMap.has(u)) unitMap.set(u, { unitName: u, prevVol: 0, currVol: 0, targetVol: 0 });
+      unitMap.get(u)!.prevVol += Number(v.volumeValue || 0);
+    });
+    const perUnitVolumeRows = Array.from(unitMap.values()).map((u) => ({
+      ...u,
+      growthPct: u.prevVol > 0 ? ((u.currVol - u.prevVol) / u.prevVol) * 100 : 0,
+      achievementPct: u.targetVol > 0 ? (u.currVol / u.targetVol) * 100 : 0,
+    }));
+
+    const totalFleet = miningMachinery.length;
+    const readyFleet = miningMachinery.filter((m) => m.status === 'آماده به کار').length;
+    const brokenFleet = miningMachinery.filter((m) => m.status === 'خراب / در تعمیرگاه').length;
+    const waitingPartsFleet = miningMachinery.filter((m) => m.status === 'در انتظار قطعه').length;
+    const periodicFleet = miningMachinery.filter((m) => m.status === 'سرویس دوره‌ای').length;
+    const readinessPct = totalFleet > 0 ? (readyFleet / totalFleet) * 100 : 0;
+
+    return {
+      currVolSum,
+      prevVolSum,
+      targetVolSum,
+      volGrowthPct,
+      volAchievementPct,
+      perUnitVolumeRows,
+      totalFleet,
+      readyFleet,
+      brokenFleet,
+      waitingPartsFleet,
+      periodicFleet,
+      readinessPct,
+    };
+  }, [miningVolumes, miningMachinery, latestVolPeriod, prevVolPeriod]);
+
+  const growthSummaryRows = useMemo(
+    () => [
+      {
+        section: 'حقوق و دستمزد',
+        metric: 'جمع خالص پرداختی حقوق',
+        prevValue: formatRial(payrollTotals.prevNet),
+        currValue: formatRial(payrollTotals.net),
+        changePct: formatGrowthBadge(payrollTotals.growthPct),
+        note: `مقایسه ${activePayrollPeriod || '-'} نسبت به ${prevPayrollPeriod || 'ماه قبل'}`,
+      },
+      {
+        section: 'حقوق و دستمزد',
+        metric: 'میانگین سرانه دریافتی پرسنل',
+        prevValue: formatRial(payrollTotals.prevAvgNet),
+        currValue: formatRial(payrollTotals.avgNet),
+        changePct: formatGrowthBadge(payrollTotals.avgNetGrowthPct),
+        note: `تعداد فیش دوره: ${toPersianDigits(currPayrollRecords.length)}`,
+      },
+      {
+        section: 'حقوق و دستمزد',
+        metric: 'جمع هزینه اضافه‌کاری',
+        prevValue: formatRial(payrollTotals.prevOvertime),
+        currValue: formatRial(payrollTotals.overtime),
+        changePct: formatGrowthBadge(payrollTotals.overtimeGrowthPct),
+        note: 'سنجش روند اضافه‌کاری ماهانه',
+      },
+      {
+        section: 'حقوق و دستمزد',
+        metric: 'جمع مزایا و فوق‌العاده‌ها',
+        prevValue: formatRial(payrollTotals.prevBenefits),
+        currValue: formatRial(payrollTotals.benefits),
+        changePct: formatGrowthBadge(payrollTotals.benefitsGrowthPct),
+        note: 'روند پرداخت مزایا نسبت به ماه قبل',
+      },
+      {
+        section: 'کارانه و بهره‌وری',
+        metric: 'بودجه کل کارانه دوره',
+        prevValue: formatRial(karanehTotals.prevTotal),
+        currValue: formatRial(karanehTotals.total),
+        changePct: formatGrowthBadge(karanehTotals.growthPct),
+        note: `مقایسه ${activeKaranehPeriod || '-'} نسبت به ${prevKaranehPeriod || 'ماه قبل'}`,
+      },
+      {
+        section: 'کارانه و بهره‌وری',
+        metric: 'میانگین کارانه هر نفر',
+        prevValue: formatRial(karanehTotals.prevAvg),
+        currValue: formatRial(karanehTotals.avg),
+        changePct: formatGrowthBadge(karanehTotals.avgGrowthPct),
+        note: `بیشترین: ${formatRial(karanehTotals.max)} | کمترین: ${formatRial(karanehTotals.min)}`,
+      },
+      {
+        section: 'عملیات و تولید معدن',
+        metric: 'حجم کل عملیات و استخراج',
+        prevValue: toPersianDigits(miningOpsSummary.prevVolSum.toLocaleString('en-US')),
+        currValue: toPersianDigits(miningOpsSummary.currVolSum.toLocaleString('en-US')),
+        changePct: formatGrowthBadge(miningOpsSummary.volGrowthPct),
+        note: `تحقق هدف مصوب: ${toPersianDigits(miningOpsSummary.volAchievementPct.toFixed(1))}٪`,
+      },
+      {
+        section: 'ناوگان و تعمیرگاه',
+        metric: 'ضریب آماده‌به‌کاری ناوگان سنگین',
+        prevValue: `${toPersianDigits(miningOpsSummary.totalFleet)} کل دستگاه`,
+        currValue: `${toPersianDigits(miningOpsSummary.readyFleet)} آماده / ${toPersianDigits(miningOpsSummary.totalFleet - miningOpsSummary.readyFleet)} متوقف`,
+        changePct: `${toPersianDigits(miningOpsSummary.readinessPct.toFixed(1))}٪ آماده به کار`,
+        note: `خراب: ${toPersianDigits(miningOpsSummary.brokenFleet)} | انتظار قطعه: ${toPersianDigits(miningOpsSummary.waitingPartsFleet)}`,
+      },
+    ],
+    [payrollTotals, karanehTotals, miningOpsSummary, activePayrollPeriod, prevPayrollPeriod, activeKaranehPeriod, prevKaranehPeriod, currPayrollRecords.length]
+  );
+
   const selectedFilterLabel =
     siteOrDeptFilter === 'all'
       ? 'کل شرکت و تمام مجتمع‌های معدنی'
@@ -704,10 +985,11 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
     exportCeoExecutiveReportToExcel({
       reportTitle: 'گزارش جامع راهبردی مدیر عامل شرکت نگین پرتو نصر',
       companyName: 'شرکت نگین پرتو نصر',
-      ceoDisplayName,
+      ceoDisplayName: ceoBadgeLabel,
       payrollPeriodLabel: activePayrollPeriod || 'ثبت نشده',
       karanehPeriodLabel: activeKaranehPeriod || 'ثبت نشده',
       selectedSiteOrDept: selectedFilterLabel,
+      growthSummaryRows,
       volumeRecords: miningVolumes.map((v) => ({
         period: v.period,
         unitName: v.unitName,
@@ -747,8 +1029,8 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       kpis: [
         { label: 'کل پرسنل محدوده', value: `${filteredPersonnel.length} نفر (${activeWorkforce} فعال)`, note: `تکمیل مدارک: ${docsCompletedCount} نفر` },
         { label: 'جمع خالص پرداختی حقوق دوره', value: payrollTotals.net, note: `تغییر نسبت به ماه قبل: ${payrollTotals.growthPct.toFixed(1)}%` },
-        { label: 'جمع مزایا / مالیات / اضافه‌کار دوره', value: `${formatRial(payrollTotals.benefits)} / ${formatRial(payrollTotals.tax)} / ${formatRial(payrollTotals.overtime)}`, note: 'ارقام ریالی دوره مبنا' },
-        { label: 'بودجه کارانه دوره', value: karanehTotals.total, note: `میانگین کارانه هر نفر: ${formatRial(karanehTotals.avg)}` },
+        { label: 'جمع مزایا / مالیات / اضافه‌کار دوره', value: `${formatRial(payrollTotals.benefits)} / ${formatRial(payrollTotals.tax)} / ${formatRial(payrollTotals.overtime)}`, note: `رشد اضافه‌کار: ${payrollTotals.overtimeGrowthPct.toFixed(1)}%` },
+        { label: 'بودجه کارانه دوره', value: karanehTotals.total, note: `میانگین کارانه: ${formatRial(karanehTotals.avg)} | رشد ماهانه: ${karanehTotals.growthPct.toFixed(1)}%` },
         { label: 'مجموع حقوق پایه احکام کارگزینی', value: totalBaseSalaryOrder, note: 'جمع کل پایه‌های ثبت‌شده' },
         { label: 'سقف و ریسک تعهدات جاری', value: commitmentAnalysis.totalCurrentAmount, note: `نرخ مصرف سقف: ${commitmentAnalysis.utilizationPct.toFixed(1)}% | موارد پرریسک: ${commitmentAnalysis.highRiskCount}` },
         { label: 'میانگین سابقه معدنی (روز)', value: `${miningMetrics.avgMiningDays} روز`, note: `نفرات در آستانه ارتقای گروه: ${miningMetrics.nearUpgradeCount} نفر` },
@@ -811,20 +1093,6 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       })),
     });
   };
-
-  const latestVolPeriod = useMemo(() => {
-    const ps = Array.from(new Set(miningVolumes.map((v) => v.period).filter(Boolean))).sort((a, b) =>
-      b.localeCompare(a)
-    );
-    return ps[0] || '';
-  }, [miningVolumes]);
-
-  const prevVolPeriod = useMemo(() => {
-    const ps = Array.from(new Set(miningVolumes.map((v) => v.period).filter(Boolean))).sort((a, b) =>
-      b.localeCompare(a)
-    );
-    return ps[1] || '';
-  }, [miningVolumes]);
 
   const buildCeoPrintableHtml = () => {
     const siteRowsHtml = siteAndDeptCosts
@@ -971,7 +1239,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
   <div class="hdr">
     <div>
       <h1>گزارش راهبردی مدیر عامل شرکت نگین پرتو نصر</h1>
-      <div class="ceo-badge">${ceoDisplayName} — مدیرعامل محترم شرکت</div>
+      <div class="ceo-badge">${ceoBadgeLabel}</div>
       <p>محدوده: ${selectedFilterLabel} | دوره حقوق: ${toPersianDigits(activePayrollPeriod || '—')} | دوره کارانه: ${toPersianDigits(activeKaranehPeriod || '—')}</p>
     </div>
     <div style="text-align:left; font-size:9.5px;">
@@ -1080,7 +1348,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
               گزارش راهبردی مدیر عامل شرکت نگین پرتو نصر
             </h1>
             <div className="text-xs font-extrabold text-amber-700 mt-1">
-              {ceoDisplayName} — مدیرعامل محترم شرکت
+              {ceoBadgeLabel}
             </div>
             <p className="text-[10px] text-slate-600 mt-1">
               محدوده: {selectedFilterLabel} | دوره حقوق: {toPersianDigits(activePayrollPeriod || '—')} | دوره کارانه: {toPersianDigits(activeKaranehPeriod || '—')}
@@ -1285,13 +1553,10 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
               <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
                 داشبورد راهبردی مدیر عامل شرکت نگین پرتو نصر
               </h2>
-              <div className="inline-flex items-center gap-1.5 mt-1.5 px-3 py-1 rounded-xl bg-amber-400/15 border border-amber-400/30 text-amber-300 text-xs font-extrabold">
-                <Crown className="w-3.5 h-3.5 shrink-0" />
-                <span>{ceoDisplayName} — مدیرعامل محترم شرکت</span>
+              <div className="inline-flex items-center gap-1.5 mt-2 px-3.5 py-1.5 rounded-xl bg-amber-400/15 border border-amber-400/30 text-amber-300 text-xs font-extrabold">
+                <Crown className="w-4 h-4 shrink-0" />
+                <span>{ceoBadgeLabel}</span>
               </div>
-              <p className="text-xs text-slate-300 mt-1.5">
-                گزارش‌های تحلیلی یکپارچه عملیات و حجم استخراج، ناوگان، واحدهای معدنی و سرمایه انسانی شرکت نگین پرتو نصر (خروجی چاپ، PDF و اکسل)
-              </p>
             </div>
           </div>
 
@@ -1307,6 +1572,16 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
             )}
             {canPrint && (
               <>
+                <button
+                  onClick={() => {
+                    setShowPrintPreview(true);
+                    setTimeout(() => handleTriggerBrowserPrint(), 180);
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>خروجی PDF جامع</span>
+                </button>
                 <button
                   onClick={handlePrintExecutiveReport}
                   className="flex items-center gap-1.5 px-4 py-2.5 bg-white text-slate-900 hover:bg-slate-100 rounded-xl text-xs font-bold transition-colors cursor-pointer"
@@ -1398,20 +1673,33 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         </div>
       </div>
 
-      {/* 6 Mining CEO KPI Cards */}
+      {/* 6 Mining CEO KPI Cards with MoM % Growth / Decline Indicators */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {/* 1. Workforce & Sites */}
+        {/* 1. Workforce & Extraction Readiness */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>نیروی انسانی کل و مراکز معدنی</span>
             <Users className="w-4 h-4 text-indigo-600" />
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 persian-num">
-            {toPersianDigits(filteredPersonnel.length)}{' '}
-            <span className="text-xs font-semibold text-slate-500">نفر</span>
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="text-2xl font-extrabold text-slate-900 persian-num">
+              {toPersianDigits(filteredPersonnel.length)}{' '}
+              <span className="text-xs font-semibold text-slate-500">نفر</span>
+            </div>
+            {prevPayrollPeriod && currPayrollRecords.length > 0 && (
+              <span
+                className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold persian-num ${
+                  payrollTotals.headcountGrowthPct >= 0
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border border-rose-200'
+                }`}
+              >
+                {formatGrowthBadge(payrollTotals.headcountGrowthPct)} فیش ماهانه
+              </span>
+            )}
           </div>
           <div className="text-[11px] text-slate-600 persian-num">
-            {toPersianDigits(activeWorkforce)} شاغل فعال · تکمیل مدارک هویتی: {toPersianDigits(docsCompletedCount)} پرونده
+            {toPersianDigits(activeWorkforce)} شاغل فعال · تکمیل مدارک: {toPersianDigits(docsCompletedCount)} پرونده
           </div>
         </div>
 
@@ -1424,16 +1712,18 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
           <div className="text-xl font-extrabold text-slate-900 persian-num">
             {currPayrollRecords.length > 0 ? formatRial(payrollTotals.net) : formatRial(totalBaseSalaryOrder)}
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-600 persian-num">
+          <div className="flex items-center justify-between text-[11px] text-slate-600 persian-num gap-2">
             <span>
               {currPayrollRecords.length > 0
-                ? `میانگین سرانه: ${formatRial(payrollTotals.avgNet)}`
-                : 'مبنا: جمع حقوق پایه کارگزینی'}
+                ? `سرانه: ${formatRial(payrollTotals.avgNet)}`
+                : 'مبنا: حقوق پایه کارگزینی'}
             </span>
             {prevPayrollPeriod && payrollTotals.prevNet > 0 && (
               <span
-                className={`font-bold flex items-center gap-0.5 ${
-                  payrollTotals.growthPct >= 0 ? 'text-rose-600' : 'text-emerald-600'
+                className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold flex items-center gap-0.5 ${
+                  payrollTotals.growthPct >= 0
+                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                 }`}
               >
                 {payrollTotals.growthPct >= 0 ? (
@@ -1441,7 +1731,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                 ) : (
                   <TrendingDown className="w-3 h-3" />
                 )}
-                {formatPercent(Math.abs(payrollTotals.growthPct))}
+                {formatGrowthBadge(payrollTotals.growthPct)} نسبت به ماه قبل
               </span>
             )}
           </div>
@@ -1456,12 +1746,50 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
           <div className="text-xl font-extrabold text-slate-900 persian-num">
             {formatRial(karanehTotals.total)}
           </div>
-          <div className="text-[11px] text-slate-600 persian-num">
-            اضافه‌کار حقوق دوره: {formatRial(payrollTotals.overtime)} · مالیات: {formatRial(payrollTotals.tax)}
+          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-600 persian-num">
+            <span>اضافه‌کار: {formatRial(payrollTotals.overtime)}</span>
+            {prevKaranehPeriod && karanehTotals.prevTotal > 0 && (
+              <span
+                className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold ${
+                  karanehTotals.growthPct >= 0
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border border-rose-200'
+                }`}
+              >
+                کارانه: {formatGrowthBadge(karanehTotals.growthPct)}
+              </span>
+            )}
           </div>
         </div>
 
-        {/* 4. Commitments & Guarantee Risk */}
+        {/* 4. Mining Production Volume & Fleet Readiness */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
+            <span>رشد عملیات تولید معدن و آماده‌به‌کاری ناوگان</span>
+            <Mountain className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="flex items-baseline justify-between gap-2 persian-num">
+            <div className="text-xl font-extrabold text-slate-900">
+              {toPersianDigits(miningOpsSummary.currVolSum.toLocaleString('en-US'))}
+              <span className="text-[11px] font-semibold text-slate-500 mr-1">حجم دوره</span>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold ${
+                miningOpsSummary.volGrowthPct >= 0
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+              }`}
+            >
+              {formatGrowthBadge(miningOpsSummary.volGrowthPct)} تولید
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-600 persian-num">
+            تحقق هدف: <b>{toPersianDigits(miningOpsSummary.volAchievementPct.toFixed(1))}٪</b> · ناوگان آماده:{' '}
+            <b>{toPersianDigits(miningOpsSummary.readyFleet)} از {toPersianDigits(miningOpsSummary.totalFleet)}</b> ({toPersianDigits(miningOpsSummary.readinessPct.toFixed(0))}٪)
+          </div>
+        </div>
+
+        {/* 5. Commitments & Guarantee Risk */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>اعتبار و ریسک تعهدات و تضامین جاری</span>
@@ -1478,33 +1806,18 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
           </div>
         </div>
 
-        {/* 5. Mining Job Classification & Experience */}
+        {/* 6. Mining Job Classification & Alerts */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
           <div className="flex items-center justify-between text-slate-500 text-xs">
-            <span>سوابق معدنی و طبقه‌بندی مشاغل</span>
-            <Pickaxe className="w-4 h-4 text-violet-600" />
+            <span>طبقه‌بندی مشاغل معدنی و هشدارهای راهبردی</span>
+            <ShieldAlert className={`w-4 h-4 ${executiveAlerts.some((a) => a.severity === 'high') ? 'text-rose-600' : 'text-violet-600'}`} />
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 persian-num">
+          <div className="text-xl font-extrabold text-slate-900 persian-num">
             {toPersianDigits(miningMetrics.avgMiningDays)}{' '}
-            <span className="text-xs font-semibold text-slate-500">روز میانگین سابقه معدنی</span>
+            <span className="text-xs font-semibold text-slate-500">روز میانگین سابقه</span>
           </div>
           <div className="text-[11px] text-slate-600 persian-num">
-            {toPersianDigits(miningMetrics.total)} پرونده طبقه‌بندی‌شده · {toPersianDigits(miningMetrics.nearUpgradeCount)} نفر نزدیک ارتقای گروه
-          </div>
-        </div>
-
-        {/* 6. Executive Control Alerts Count */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
-          <div className="flex items-center justify-between text-slate-500 text-xs">
-            <span>شاخص انطباق و هشدارهای مدیریتی</span>
-            <ShieldAlert className={`w-4 h-4 ${executiveAlerts.some((a) => a.severity === 'high') ? 'text-rose-600' : 'text-emerald-600'}`} />
-          </div>
-          <div className="text-2xl font-extrabold text-slate-900 persian-num">
-            {toPersianDigits(executiveAlerts.length)}{' '}
-            <span className="text-xs font-semibold text-slate-500">مورد فعال</span>
-          </div>
-          <div className="text-[11px] text-slate-600 persian-num">
-            {toPersianDigits(executiveAlerts.filter((a) => a.severity === 'high').length)} اولویت بالا · {toPersianDigits(siteAndDeptCosts.length)} مرکز هزینه و معدن
+            ارتقای نزدیک: <b>{toPersianDigits(miningMetrics.nearUpgradeCount)}</b> نفر · هشدار فعال: <b>{toPersianDigits(executiveAlerts.length)}</b> مورد
           </div>
         </div>
       </div>
@@ -1605,23 +1918,27 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         </button>
       </div>
 
-      {/* Tab 2: Monthly Operational Volumes Comparison (Read-Only + Excel Export) */}
+      {/* Tab 2: Monthly Operational Volumes Comparison (Read-Only + Print/PDF/Excel) */}
       {activeSectionTab === 'volumes' && (
         <CeoVolumesPanel
           readOnly
           records={miningVolumes}
           unitNames={MINING_UNITS_CATALOG.map((u) => u.unitName)}
           canExportExcel={canExport}
+          canPrint={canPrint}
+          onOpenPrintModal={setSectionPrintPayload}
         />
       )}
 
-      {/* Tab 3: Workshop & Fleet Machinery Readiness (Read-Only + Excel Export) */}
+      {/* Tab 3: Workshop & Fleet Machinery Readiness (Read-Only + Print/PDF/Excel) */}
       {activeSectionTab === 'machinery' && (
         <CeoMachineryPanel
           readOnly
           records={miningMachinery}
           unitNames={MINING_UNITS_CATALOG.map((u) => u.unitName)}
           canExportExcel={canExport}
+          canPrint={canPrint}
+          onOpenPrintModal={setSectionPrintPayload}
         />
       )}
 
@@ -1632,6 +1949,9 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
             units={miningUnitsBreakdown}
             payrollPeriodLabel={activePayrollPeriod}
             karanehPeriodLabel={activeKaranehPeriod}
+            canPrint={canPrint}
+            canExportExcel={canExport}
+            onOpenPrintModal={setSectionPrintPayload}
           />
 
           <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
@@ -1642,12 +1962,92 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                   تجمیع، پایش و مقایسه گزارش‌های ارسالی واحدهای عملیاتی معدن
                 </h3>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  خلاصه و مقایسه لحظه‌ای داده‌های ثبت‌شده توسط سرپرستان واحدهای عملیاتی معدن
+                  خلاصه و مقایسه لحظه‌ای داده‌های ثبت‌شده توسط سرپرستان واحدهای عملیاتی معدن همراه با درصد رشد/کاهش
                 </p>
               </div>
-              <span className="text-xs font-bold bg-indigo-50 text-indigo-700 px-3 py-1 rounded-xl border border-indigo-200 persian-num shrink-0">
-                کل گزارش‌های تجمیع‌شده: {toPersianDigits(unitReports.length)} ردیف
-              </span>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span className="text-xs font-bold bg-indigo-50 text-indigo-700 px-3 py-1 rounded-xl border border-indigo-200 persian-num">
+                  کل گزارش‌های تجمیع‌شده: {toPersianDigits(unitReports.length)} ردیف
+                </span>
+                <SectionActionButtons
+                  canPrint={canPrint}
+                  canExportExcel={canExport}
+                  onPrint={() =>
+                    setSectionPrintPayload({
+                      title: 'گزارش تجمیعی عملکرد واحدهای عملیاتی معدن',
+                      subtitle: `محدوده: ${selectedFilterLabel}`,
+                      tables: [
+                        {
+                          heading: 'جدول مقایسه عملکرد و درصد رشد واحدها',
+                          columns: ['واحد معدن', 'تعداد گزارش', 'جمع ماه قبل', 'جمع عملکرد', 'رشد / کاهش', 'هدف مصوب', 'تحقق'],
+                          rows: unitReportsSummaryByUnit.map((row) => {
+                            const gPct = row.prevSum > 0 ? ((row.actualSum - row.prevSum) / row.prevSum) * 100 : 0;
+                            const pct = row.targetSum > 0 ? Math.round((row.actualSum / row.targetSum) * 100) : 0;
+                            return [
+                              row.unitName,
+                              toPersianDigits(row.reportsCount),
+                              toPersianDigits(Math.round(row.prevSum)),
+                              toPersianDigits(Math.round(row.actualSum)),
+                              formatGrowthBadge(gPct),
+                              toPersianDigits(Math.round(row.targetSum)),
+                              `${toPersianDigits(pct)}٪`,
+                            ];
+                          }),
+                        },
+                      ],
+                      fileNameBase: 'گزارش_تجمیعی_واحدها',
+                      triggerAutoPrint: false,
+                    })
+                  }
+                  onPdf={() =>
+                    setSectionPrintPayload({
+                      title: 'گزارش تجمیعی عملکرد واحدهای عملیاتی معدن',
+                      subtitle: `محدوده: ${selectedFilterLabel}`,
+                      tables: [
+                        {
+                          heading: 'جدول مقایسه عملکرد و درصد رشد واحدها',
+                          columns: ['واحد معدن', 'تعداد گزارش', 'جمع ماه قبل', 'جمع عملکرد', 'رشد / کاهش', 'هدف مصوب', 'تحقق'],
+                          rows: unitReportsSummaryByUnit.map((row) => {
+                            const gPct = row.prevSum > 0 ? ((row.actualSum - row.prevSum) / row.prevSum) * 100 : 0;
+                            const pct = row.targetSum > 0 ? Math.round((row.actualSum / row.targetSum) * 100) : 0;
+                            return [
+                              row.unitName,
+                              toPersianDigits(row.reportsCount),
+                              toPersianDigits(Math.round(row.prevSum)),
+                              toPersianDigits(Math.round(row.actualSum)),
+                              formatGrowthBadge(gPct),
+                              toPersianDigits(Math.round(row.targetSum)),
+                              `${toPersianDigits(pct)}٪`,
+                            ];
+                          }),
+                        },
+                      ],
+                      fileNameBase: 'گزارش_تجمیعی_واحدها',
+                      triggerAutoPrint: true,
+                    })
+                  }
+                  onExcel={() =>
+                    exportCeoSectionToExcel(
+                      'تجمیع_گزارش_واحدها',
+                      unitReportsSummaryByUnit.map((row, i) => {
+                        const gPct = row.prevSum > 0 ? ((row.actualSum - row.prevSum) / row.prevSum) * 100 : 0;
+                        const pct = row.targetSum > 0 ? Math.round((row.actualSum / row.targetSum) * 100) : 0;
+                        return {
+                          'ردیف': i + 1,
+                          'واحد معدن': row.unitName,
+                          'تعداد گزارش': row.reportsCount,
+                          'جمع ماه قبل': Math.round(row.prevSum),
+                          'جمع عملکرد': Math.round(row.actualSum),
+                          'درصد رشد/کاهش': `${gPct.toFixed(1)}%`,
+                          'هدف مصوب': Math.round(row.targetSum),
+                          'درصد تحقق': `${pct}%`,
+                        };
+                      }),
+                      'گزارش_تجمیعی_عملکرد_واحدها.xlsx'
+                    )
+                  }
+                />
+              </div>
             </div>
 
             {unitReportsSummaryByUnit.length > 0 ? (
@@ -1716,227 +2116,1028 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         </div>
       )}
 
-      {/* Tab 1: Overview & Financial Charts */}
+      {/* Tab 1: Overview & Comprehensive Financial / Operational Analytics */}
       {activeSectionTab === 'overview' && (
         <div className="space-y-5">
-      {/* Charts Row 1: Cost Centers / Mining Sites & Multi-Period Trend */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-indigo-600" />
-              مقایسه بهای تمام‌شده حقوق، اضافه‌کار و کارانه در مراکز معدنی و واحدها
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              توزیع هزینه نیروی انسانی بر حسب میلیون ریال به تفکیک محل خدمت / واحد
-            </p>
-          </div>
-          <div className="h-72 w-full min-w-0" dir="ltr">
-            {siteAndDeptCosts.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={siteAndDeptCosts.slice(0, 8)}
-                  margin={{ top: 10, right: 16, left: 4, bottom: 20 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis
-                    dataKey="name"
-                    tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
-                    axisLine={{ stroke: '#cbd5e1' }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                    axisLine={false}
-                    tickLine={false}
-                    tickFormatter={(v) => toPersianDigits(v)}
-                  />
-                  <Tooltip content={<ExecutiveTooltip unit="million" />} />
-                  <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                  <Bar dataKey="netMillion" name="خالص حقوق (م.ر)" fill="#1e293b" radius={[6, 6, 0, 0]} maxBarSize={32} />
-                  <Bar dataKey="karanehMillion" name="کارانه مصوب (م.ر)" fill="#0f766e" radius={[6, 6, 0, 0]} maxBarSize={32} />
-                  <Bar dataKey="overtimeMillion" name="اضافه‌کار (م.ر)" fill="#b45309" radius={[6, 6, 0, 0]} maxBarSize={32} />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                اطلاعات مالی مراکز و واحدها در این محدوده موجود نیست.
+          {/* Executive Growth & Decline Brief Matrix (درصد رشد و کاهش شاخص‌ها) */}
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-emerald-600" />
+                  تحلیل جامع درصد رشد و کاهش ماهانه شاخص‌های کلان شرکت
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  مقایسه تغییرات درصدی حقوق، اضافه‌کار، مزایا، بودجه کارانه، حجم استخراج و آماده‌به‌کاری ناوگان
+                </p>
               </div>
-            )}
-          </div>
-        </div>
+              <SectionActionButtons
+                canPrint={canPrint}
+                canExportExcel={canExport}
+                onPrint={() =>
+                  setSectionPrintPayload({
+                    title: 'تحلیل درصد رشد و کاهش شاخص‌های کلان شرکت',
+                    subtitle: `محدوده: ${selectedFilterLabel} | حقوق: ${activePayrollPeriod || '-'} | کارانه: ${activeKaranehPeriod || '-'}`,
+                    tables: [
+                      {
+                        heading: 'جدول تغییرات درصدی ماه به ماه (رشد / کاهش)',
+                        columns: ['حوزه', 'شاخص', 'دوره قبل', 'دوره جاری', 'درصد رشد / کاهش', 'توضیح تحلیلی'],
+                        rows: growthSummaryRows.map((g) => [
+                          g.section,
+                          g.metric,
+                          g.prevValue,
+                          g.currValue,
+                          g.changePct,
+                          g.note,
+                        ]),
+                      },
+                    ],
+                    fileNameBase: 'تحلیل_رشد_و_کاهش_کلان',
+                    triggerAutoPrint: false,
+                  })
+                }
+                onPdf={() =>
+                  setSectionPrintPayload({
+                    title: 'تحلیل درصد رشد و کاهش شاخص‌های کلان شرکت',
+                    subtitle: `محدوده: ${selectedFilterLabel} | حقوق: ${activePayrollPeriod || '-'} | کارانه: ${activeKaranehPeriod || '-'}`,
+                    tables: [
+                      {
+                        heading: 'جدول تغییرات درصدی ماه به ماه (رشد / کاهش)',
+                        columns: ['حوزه', 'شاخص', 'دوره قبل', 'دوره جاری', 'درصد رشد / کاهش', 'توضیح تحلیلی'],
+                        rows: growthSummaryRows.map((g) => [
+                          g.section,
+                          g.metric,
+                          g.prevValue,
+                          g.currValue,
+                          g.changePct,
+                          g.note,
+                        ]),
+                      },
+                    ],
+                    fileNameBase: 'تحلیل_رشد_و_کاهش_کلان',
+                    triggerAutoPrint: true,
+                  })
+                }
+                onExcel={() =>
+                  exportCeoSectionToExcel(
+                    'رشد_و_کاهش_شاخص_ها',
+                    growthSummaryRows.map((g, i) => ({
+                      'ردیف': i + 1,
+                      'حوزه': g.section,
+                      'شاخص': g.metric,
+                      'مقدار دوره قبل': g.prevValue,
+                      'مقدار دوره جاری': g.currValue,
+                      'درصد رشد/کاهش': g.changePct,
+                      'تفسیر': g.note,
+                    })),
+                    'تحلیل_رشد_و_کاهش_کلان.xlsx'
+                  )
+                }
+              />
+            </div>
 
-        <div className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-teal-600" />
-              روند دوره‌ای هزینه حقوق و کارانه شرکت
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              پایش تغییرات ماهانه مجموع خالص پرداختی حقوق در برابر بودجه کارانه (میلیون ریال)
-            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 persian-num">
+              {[
+                {
+                  title: 'خالص حقوق ماهانه',
+                  pct: payrollTotals.growthPct,
+                  val: formatRial(payrollTotals.net),
+                  sub: `ماه قبل: ${formatRial(payrollTotals.prevNet)}`,
+                  invertColor: true,
+                },
+                {
+                  title: 'بودجه کارانه مصوب',
+                  pct: karanehTotals.growthPct,
+                  val: formatRial(karanehTotals.total),
+                  sub: `میانگین کارانه: ${formatRial(karanehTotals.avg)}`,
+                  invertColor: false,
+                },
+                {
+                  title: 'هزینه اضافه‌کاری',
+                  pct: payrollTotals.overtimeGrowthPct,
+                  val: formatRial(payrollTotals.overtime),
+                  sub: `ماه قبل: ${formatRial(payrollTotals.prevOvertime)}`,
+                  invertColor: true,
+                },
+                {
+                  title: 'تولید و حجم استخراج',
+                  pct: miningOpsSummary.volGrowthPct,
+                  val: `${toPersianDigits(miningOpsSummary.currVolSum.toLocaleString('en-US'))}`,
+                  sub: `تحقق هدف: ${toPersianDigits(miningOpsSummary.volAchievementPct.toFixed(1))}٪`,
+                  invertColor: false,
+                },
+              ].map((item, idx) => {
+                const isUp = item.pct >= 0;
+                const badgeClass = item.invertColor
+                  ? isUp
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : isUp
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-rose-50 text-rose-700 border-rose-200';
+                return (
+                  <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-slate-700">
+                      <span>{item.title}</span>
+                      <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${badgeClass}`}>
+                        {formatGrowthBadge(item.pct)}
+                      </span>
+                    </div>
+                    <div className="text-sm font-black text-slate-900 truncate">{item.val}</div>
+                    <div className="text-[10.5px] text-slate-500 truncate">{item.sub}</div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-          <div className="h-72 w-full min-w-0" dir="ltr">
-            {monthlyTrendData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={monthlyTrendData} margin={{ top: 10, right: 16, left: 4, bottom: 20 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis
-                    dataKey="period"
-                    tick={{ fill: '#334155', fontSize: 10.5, fontFamily: 'Vazirmatn' }}
-                    axisLine={{ stroke: '#cbd5e1' }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                    axisLine={false}
-                    tickLine={false}
-                    tickFormatter={(v) => toPersianDigits(v)}
-                  />
-                  <Tooltip content={<ExecutiveTooltip unit="million" />} />
-                  <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                  <Bar dataKey="payrollMillion" name="خالص حقوق (م.ر)" fill="#4338ca" radius={[6, 6, 0, 0]} maxBarSize={36} />
-                  <Line type="monotone" dataKey="karanehMillion" name="کارانه دوره (م.ر)" stroke="#0f766e" strokeWidth={2.5} dot={{ r: 4 }} />
-                </ComposedChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                برای نمایش روند ماهانه حداقل یک دوره حقوق یا کارانه لازم است.
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
 
-      {/* Charts Row 2: Role Tier Analysis + Job Groups Mix */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Briefcase className="w-4 h-4 text-violet-600" />
-              ساختار هزینه‌ای رده‌های سازمانی (مدیر، رئیس، مسئول، کارشناس، اپراتور)
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              مقایسه میانگین و مجموع پرداختی هر رده سازمانی به میلیون ریال
-            </p>
-          </div>
-          <div className="h-72 w-full min-w-0" dir="ltr">
-            {roleTierStats.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={roleTierStats} margin={{ top: 10, right: 16, left: 4, bottom: 16 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis
-                    dataKey="tier"
-                    tick={{ fill: '#334155', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                    axisLine={{ stroke: '#cbd5e1' }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                    axisLine={false}
-                    tickLine={false}
-                    tickFormatter={(v) => toPersianDigits(v)}
-                  />
-                  <Tooltip content={<ExecutiveTooltip unit="million" />} />
-                  <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                  <Bar dataKey="totalMillion" name="مجموع پرداختی رده (م.ر)" fill="#4338ca" radius={[6, 6, 0, 0]} maxBarSize={38} />
-                  <Bar dataKey="avgMillion" name="میانگین سرانه رده (م.ر)" fill="#b45309" radius={[6, 6, 0, 0]} maxBarSize={38} />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                داده رده‌های شغلی یافت نشد.
+          {/* Charts Row 1: Cost Centers / Mining Sites & Multi-Period Trend */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-indigo-600" />
+                    مقایسه بهای تمام‌شده حقوق، اضافه‌کار و کارانه در مراکز معدنی و واحدها
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    توزیع هزینه نیروی انسانی بر حسب میلیون ریال به تفکیک محل خدمت / واحد
+                  </p>
+                </div>
+                <SectionActionButtons
+                  canPrint={canPrint}
+                  canExportExcel={canExport}
+                  onPrint={() =>
+                    setSectionPrintPayload({
+                      title: 'بهای تمام‌شده حقوق، اضافه‌کار و کارانه مراکز معدنی',
+                      subtitle: `دوره حقوق: ${activePayrollPeriod || '-'} | کارانه: ${activeKaranehPeriod || '-'}`,
+                      tables: [
+                        {
+                          heading: 'مراکز معدنی و واحدها همراه با درصد تغییر ماهانه',
+                          columns: ['مرکز / واحد', 'پرسنل', 'خالص حقوق', 'تغییر حقوق', 'اضافه‌کار', 'کارانه دوره', 'تغییر کارانه'],
+                          rows: siteAndDeptCosts.map((s) => [
+                            s.name,
+                            toPersianDigits(s.personnelCount),
+                            formatRial(s.totalNetPayroll),
+                            formatGrowthBadge(s.payrollGrowthPct),
+                            formatRial(s.overtimeCost),
+                            formatRial(s.totalKaraneh),
+                            formatGrowthBadge(s.karanehGrowthPct),
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'هزینه_مراکز_معدنی',
+                      triggerAutoPrint: false,
+                    })
+                  }
+                  onPdf={() =>
+                    setSectionPrintPayload({
+                      title: 'بهای تمام‌شده حقوق، اضافه‌کار و کارانه مراکز معدنی',
+                      subtitle: `دوره حقوق: ${activePayrollPeriod || '-'} | کارانه: ${activeKaranehPeriod || '-'}`,
+                      tables: [
+                        {
+                          heading: 'مراکز معدنی و واحدها همراه با درصد تغییر ماهانه',
+                          columns: ['مرکز / واحد', 'پرسنل', 'خالص حقوق', 'تغییر حقوق', 'اضافه‌کار', 'کارانه دوره', 'تغییر کارانه'],
+                          rows: siteAndDeptCosts.map((s) => [
+                            s.name,
+                            toPersianDigits(s.personnelCount),
+                            formatRial(s.totalNetPayroll),
+                            formatGrowthBadge(s.payrollGrowthPct),
+                            formatRial(s.overtimeCost),
+                            formatRial(s.totalKaraneh),
+                            formatGrowthBadge(s.karanehGrowthPct),
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'هزینه_مراکز_معدنی',
+                      triggerAutoPrint: true,
+                    })
+                  }
+                  onExcel={() =>
+                    exportCeoSectionToExcel(
+                      'هزینه_مراکز_معدنی',
+                      siteAndDeptCosts.map((s, i) => ({
+                        'ردیف': i + 1,
+                        'مرکز / واحد': s.name,
+                        'تعداد پرسنل': s.personnelCount,
+                        'خالص پرداختی حقوق': s.totalNetPayroll,
+                        'رشد حقوق (%)': `${s.payrollGrowthPct.toFixed(1)}%`,
+                        'اضافه‌کار': s.overtimeCost,
+                        'کارانه دوره': s.totalKaraneh,
+                        'رشد کارانه (%)': `${s.karanehGrowthPct.toFixed(1)}%`,
+                      })),
+                      'مقایسه_هزینه_مراکز_معدنی.xlsx'
+                    )
+                  }
+                />
               </div>
-            )}
-          </div>
-        </div>
+              <div className="h-72 w-full min-w-0" dir="ltr">
+                {siteAndDeptCosts.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={siteAndDeptCosts.slice(0, 8)}
+                      margin={{ top: 10, right: 16, left: 4, bottom: 20 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis
+                        dataKey="name"
+                        tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
+                        axisLine={{ stroke: '#cbd5e1' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(v) => toPersianDigits(v)}
+                      />
+                      <Tooltip content={<ExecutiveTooltip unit="million" />} />
+                      <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
+                      <Bar dataKey="netMillion" name="خالص حقوق (م.ر)" fill="#1e293b" radius={[6, 6, 0, 0]} maxBarSize={32} />
+                      <Bar dataKey="karanehMillion" name="کارانه مصوب (م.ر)" fill="#0f766e" radius={[6, 6, 0, 0]} maxBarSize={32} />
+                      <Bar dataKey="overtimeMillion" name="اضافه‌کار (م.ر)" fill="#b45309" radius={[6, 6, 0, 0]} maxBarSize={32} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                    اطلاعات مالی مراکز و واحدها در این محدوده موجود نیست.
+                  </div>
+                )}
+              </div>
+            </div>
 
-        <div className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Award className="w-4 h-4 text-amber-600" />
-              هرم نیروی انسانی بر اساس گروه شغلی
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              پراکندگی ترکیب پرسنل در گروه‌های شغلی ثبت‌شده
-            </p>
-          </div>
-          <div className="h-52 w-full min-w-0" dir="ltr">
-            {ceoJobGroupStats.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={ceoJobGroupStats}
-                    dataKey="count"
-                    nameKey="label"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={45}
-                    outerRadius={78}
-                    paddingAngle={3}
-                  >
-                    {ceoJobGroupStats.map((entry, idx) => (
-                      <Cell key={idx} fill={entry.color} stroke="#ffffff" strokeWidth={2} />
-                    ))}
-                  </Pie>
-                  <Tooltip content={<ExecutiveTooltip unit="count" />} />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                گروه شغلی ثبت نشده است.
+            <div className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-teal-600" />
+                    روند دوره‌ای هزینه حقوق، کارانه و نرخ رشد ماهانه
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    تغییرات ماهانه خالص حقوق در برابر کارانه و درصد رشد نسبت به دوره قبل
+                  </p>
+                </div>
+                <SectionActionButtons
+                  canPrint={canPrint}
+                  canExportExcel={canExport}
+                  onPrint={() =>
+                    setSectionPrintPayload({
+                      title: 'روند دوره‌ای هزینه حقوق، کارانه و درصد رشد',
+                      subtitle: `محدوده: ${selectedFilterLabel}`,
+                      tables: [
+                        {
+                          heading: 'آمار دوره‌ای حقوق و کارانه',
+                          columns: ['دوره', 'نفرات / فیش', 'جمع خالص حقوق', 'درصد رشد حقوق', 'بودجه کارانه'],
+                          rows: monthlyTrendData.map((m) => [
+                            m.period,
+                            toPersianDigits(m.headcount),
+                            formatRial(m.payrollTotal),
+                            formatGrowthBadge(m.growthPct),
+                            formatRial(m.karanehTotal),
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'روند_ماهانه_حقوق_و_کارانه',
+                      triggerAutoPrint: false,
+                    })
+                  }
+                  onPdf={() =>
+                    setSectionPrintPayload({
+                      title: 'روند دوره‌ای هزینه حقوق، کارانه و درصد رشد',
+                      subtitle: `محدوده: ${selectedFilterLabel}`,
+                      tables: [
+                        {
+                          heading: 'آمار دوره‌ای حقوق و کارانه',
+                          columns: ['دوره', 'نفرات / فیش', 'جمع خالص حقوق', 'درصد رشد حقوق', 'بودجه کارانه'],
+                          rows: monthlyTrendData.map((m) => [
+                            m.period,
+                            toPersianDigits(m.headcount),
+                            formatRial(m.payrollTotal),
+                            formatGrowthBadge(m.growthPct),
+                            formatRial(m.karanehTotal),
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'روند_ماهانه_حقوق_و_کارانه',
+                      triggerAutoPrint: true,
+                    })
+                  }
+                  onExcel={() =>
+                    exportCeoSectionToExcel(
+                      'روند_دوره_ای_حقوق_کارانه',
+                      monthlyTrendData.map((m, i) => ({
+                        'ردیف': i + 1,
+                        'دوره': m.rawPeriod,
+                        'تعداد پرسنل': m.headcount,
+                        'جمع خالص حقوق': m.payrollTotal,
+                        'رشد ماهانه حقوق (%)': `${m.growthPct.toFixed(1)}%`,
+                        'بودجه کارانه': m.karanehTotal,
+                      })),
+                      'روند_دوره_ای_حقوق_و_کارانه.xlsx'
+                    )
+                  }
+                />
               </div>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-            {ceoJobGroupStats.slice(0, 6).map((g, idx) => (
-              <div key={idx} className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-50 rounded-lg border border-slate-100">
-                <span className="flex items-center gap-1.5 text-slate-700 truncate">
-                  <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: g.color }} />
-                  <span className="truncate">{g.label}</span>
-                </span>
-                <span className="font-bold text-slate-900 persian-num">{toPersianDigits(g.count)} نفر</span>
+              <div className="h-72 w-full min-w-0" dir="ltr">
+                {monthlyTrendData.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ComposedChart data={monthlyTrendData} margin={{ top: 10, right: 16, left: 4, bottom: 20 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis
+                        dataKey="period"
+                        tick={{ fill: '#334155', fontSize: 10.5, fontFamily: 'Vazirmatn' }}
+                        axisLine={{ stroke: '#cbd5e1' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(v) => toPersianDigits(v)}
+                      />
+                      <Tooltip content={<ExecutiveTooltip unit="million" />} />
+                      <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
+                      <Bar dataKey="payrollMillion" name="خالص حقوق (م.ر)" fill="#4338ca" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                      <Line type="monotone" dataKey="karanehMillion" name="کارانه دوره (م.ر)" stroke="#0f766e" strokeWidth={2.5} dot={{ r: 4 }} />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                    برای نمایش روند ماهانه حداقل یک دوره حقوق یا کارانه لازم است.
+                  </div>
+                )}
               </div>
-            ))}
+            </div>
           </div>
-        </div>
-      </div>
+
+          {/* Charts Row 2: Unit Karaneh Min/Avg/Max + Mining Operations & Production Growth */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-6 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-teal-700" />
+                    تحلیل کارانه واحدها (میانگین، بیشترین، کمترین و درصد رشد)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    مقایسه دامنه پرداخت کارانه هر واحد بر حسب میلیون ریال در دوره {toPersianDigits(activeKaranehPeriod || 'جاری')}
+                  </p>
+                </div>
+                <SectionActionButtons
+                  canPrint={canPrint}
+                  canExportExcel={canExport}
+                  onPrint={() =>
+                    setSectionPrintPayload({
+                      title: 'آنالیز کارانه واحدها (میانگین، بیشترین، کمترین و رشد ماهانه)',
+                      subtitle: `دوره کارانه: ${activeKaranehPeriod || '-'} در برابر ${prevKaranehPeriod || 'ماه قبل'}`,
+                      tables: [
+                        {
+                          heading: 'خلاصه کارانه به تفکیک واحد',
+                          columns: ['واحد', 'نفرات', 'جمع کارانه', 'میانگین', 'بیشترین', 'کمترین', 'درصد رشد/کاهش'],
+                          rows: unitKaranehBreakdown.map((u) => [
+                            u.unitName,
+                            toPersianDigits(u.count),
+                            formatRial(u.total),
+                            formatRial(u.avg),
+                            formatRial(u.max),
+                            formatRial(u.min),
+                            formatGrowthBadge(u.growthPct),
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'آنالیز_کارانه_واحدها',
+                      triggerAutoPrint: false,
+                    })
+                  }
+                  onPdf={() =>
+                    setSectionPrintPayload({
+                      title: 'آنالیز کارانه واحدها (میانگین، بیشترین، کمترین و رشد ماهانه)',
+                      subtitle: `دوره کارانه: ${activeKaranehPeriod || '-'} در برابر ${prevKaranehPeriod || 'ماه قبل'}`,
+                      tables: [
+                        {
+                          heading: 'خلاصه کارانه به تفکیک واحد',
+                          columns: ['واحد', 'نفرات', 'جمع کارانه', 'میانگین', 'بیشترین', 'کمترین', 'درصد رشد/کاهش'],
+                          rows: unitKaranehBreakdown.map((u) => [
+                            u.unitName,
+                            toPersianDigits(u.count),
+                            formatRial(u.total),
+                            formatRial(u.avg),
+                            formatRial(u.max),
+                            formatRial(u.min),
+                            formatGrowthBadge(u.growthPct),
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'آنالیز_کارانه_واحدها',
+                      triggerAutoPrint: true,
+                    })
+                  }
+                  onExcel={() =>
+                    exportCeoSectionToExcel(
+                      'آنالیز_کارانه_واحدها',
+                      unitKaranehBreakdown.map((u, i) => ({
+                        'ردیف': i + 1,
+                        'نام واحد': u.unitName,
+                        'تعداد مشمول': u.count,
+                        'جمع کارانه ماه جاری': u.total,
+                        'جمع ماه قبل': u.prevTotal,
+                        'درصد رشد/کاهش': `${u.growthPct.toFixed(1)}%`,
+                        'میانگین کارانه': u.avg,
+                        'بیشترین کارانه': u.max,
+                        'کمترین کارانه': u.min,
+                      })),
+                      `آنالیز_کارانه_واحدها_${activeKaranehPeriod || 'دوره'}.xlsx`
+                    )
+                  }
+                />
+              </div>
+              <div className="h-72 w-full min-w-0" dir="ltr">
+                {unitKaranehBreakdown.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={unitKaranehBreakdown.slice(0, 8)} margin={{ top: 10, right: 16, left: 4, bottom: 20 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis
+                        dataKey="unitName"
+                        tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
+                        axisLine={{ stroke: '#cbd5e1' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(v) => toPersianDigits(v)}
+                      />
+                      <Tooltip content={<ExecutiveTooltip unit="million" />} />
+                      <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
+                      <Bar dataKey="maxMillion" name="بیشترین کارانه (م.ر)" fill="#0f766e" radius={[5, 5, 0, 0]} maxBarSize={24} />
+                      <Bar dataKey="avgMillion" name="میانگین کارانه (م.ر)" fill="#4338ca" radius={[5, 5, 0, 0]} maxBarSize={24} />
+                      <Bar dataKey="minMillion" name="کمترین کارانه (م.ر)" fill="#f59e0b" radius={[5, 5, 0, 0]} maxBarSize={24} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                    اطلاعات کارانه برای تحلیل واحدها ثبت نشده است.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <Mountain className="w-4 h-4 text-emerald-700" />
+                    تحلیل عملیات تولید و حجم استخراج ماه جاری نسبت به ماه قبل
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    مقایسه حجم محقق‌شده، ماه قبل و هدف مصوب به تفکیک واحدهای معدن ({getPeriodLabel(latestVolPeriod || '-')})
+                  </p>
+                </div>
+                <SectionActionButtons
+                  canPrint={canPrint}
+                  canExportExcel={canExport}
+                  onPrint={() =>
+                    setSectionPrintPayload({
+                      title: 'گزارش مقایسه تولید، استخراج و تحقق هدف واحدها',
+                      subtitle: `دوره: ${getPeriodLabel(latestVolPeriod || '-')} در برابر ${getPeriodLabel(prevVolPeriod || '-')}`,
+                      tables: [
+                        {
+                          heading: 'تغییرات حجم عملیات و درصد رشد واحدها',
+                          columns: ['واحد', 'ماه قبل', 'ماه جاری', 'درصد رشد/کاهش', 'هدف مصوب', 'درصد تحقق'],
+                          rows: miningOpsSummary.perUnitVolumeRows.map((v) => [
+                            v.unitName,
+                            toPersianDigits(v.prevVol.toLocaleString('en-US')),
+                            toPersianDigits(v.currVol.toLocaleString('en-US')),
+                            formatGrowthBadge(v.growthPct),
+                            toPersianDigits(v.targetVol.toLocaleString('en-US')),
+                            `${toPersianDigits(v.achievementPct.toFixed(1))}٪`,
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'تحلیل_رشد_تولید_معدن',
+                      triggerAutoPrint: false,
+                    })
+                  }
+                  onPdf={() =>
+                    setSectionPrintPayload({
+                      title: 'گزارش مقایسه تولید، استخراج و تحقق هدف واحدها',
+                      subtitle: `دوره: ${getPeriodLabel(latestVolPeriod || '-')} در برابر ${getPeriodLabel(prevVolPeriod || '-')}`,
+                      tables: [
+                        {
+                          heading: 'تغییرات حجم عملیات و درصد رشد واحدها',
+                          columns: ['واحد', 'ماه قبل', 'ماه جاری', 'درصد رشد/کاهش', 'هدف مصوب', 'درصد تحقق'],
+                          rows: miningOpsSummary.perUnitVolumeRows.map((v) => [
+                            v.unitName,
+                            toPersianDigits(v.prevVol.toLocaleString('en-US')),
+                            toPersianDigits(v.currVol.toLocaleString('en-US')),
+                            formatGrowthBadge(v.growthPct),
+                            toPersianDigits(v.targetVol.toLocaleString('en-US')),
+                            `${toPersianDigits(v.achievementPct.toFixed(1))}٪`,
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'تحلیل_رشد_تولید_معدن',
+                      triggerAutoPrint: true,
+                    })
+                  }
+                  onExcel={() =>
+                    exportCeoSectionToExcel(
+                      'رشد_تولید_معدن',
+                      miningOpsSummary.perUnitVolumeRows.map((v, i) => ({
+                        'ردیف': i + 1,
+                        'واحد': v.unitName,
+                        'حجم ماه قبل': v.prevVol,
+                        'حجم ماه جاری': v.currVol,
+                        'درصد رشد/کاهش': `${v.growthPct.toFixed(1)}%`,
+                        'هدف مصوب': v.targetVol,
+                        'درصد تحقق': `${v.achievementPct.toFixed(1)}%`,
+                      })),
+                      'تحلیل_رشد_تولید_معدن.xlsx'
+                    )
+                  }
+                />
+              </div>
+              <div className="h-72 w-full min-w-0" dir="ltr">
+                {miningOpsSummary.perUnitVolumeRows.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={miningOpsSummary.perUnitVolumeRows.slice(0, 8)} margin={{ top: 10, right: 16, left: 4, bottom: 20 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis
+                        dataKey="unitName"
+                        tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
+                        axisLine={{ stroke: '#cbd5e1' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(v) => toPersianDigits(v)}
+                      />
+                      <Tooltip content={<ExecutiveTooltip unit="raw" />} />
+                      <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
+                      <Bar dataKey="prevVol" name="عملکرد ماه قبل" fill="#94a3b8" radius={[5, 5, 0, 0]} maxBarSize={24} />
+                      <Bar dataKey="currVol" name="عملکرد ماه جاری" fill="#0f766e" radius={[5, 5, 0, 0]} maxBarSize={24} />
+                      <Bar dataKey="targetVol" name="برنامه هدف" fill="#4338ca" radius={[5, 5, 0, 0]} maxBarSize={24} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                    آمار حجم تولید از واحد دیسپچینگ ثبت نشده است.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Charts Row 3: Role Tier Analysis + Job Groups Mix */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <Briefcase className="w-4 h-4 text-violet-600" />
+                    ساختار هزینه‌ای رده‌های سازمانی (مدیر، رئیس، مسئول، کارشناس، اپراتور)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    مقایسه میانگین، مجموع پرداختی و نرخ رشد ماهانه هر رده سازمانی
+                  </p>
+                </div>
+                <SectionActionButtons
+                  canPrint={canPrint}
+                  canExportExcel={canExport}
+                  onPrint={() =>
+                    setSectionPrintPayload({
+                      title: 'ساختار جبران خدمت رده‌های سازمانی',
+                      subtitle: `دوره حقوق: ${activePayrollPeriod || 'مبنا'}`,
+                      tables: [
+                        {
+                          heading: 'تحلیل رده‌های شغلی همراه با درصد رشد',
+                          columns: ['رده سازمانی', 'تعداد', 'مجموع پرداختی', 'رشد ماهانه', 'میانگین سرانه', 'بیشترین', 'کمترین'],
+                          rows: roleTierStats.map((r) => [
+                            r.tier,
+                            toPersianDigits(r.count),
+                            formatRial(r.totalNet),
+                            formatGrowthBadge(r.growthPct),
+                            formatRial(r.avgNet),
+                            formatRial(r.maxNet),
+                            formatRial(r.minNet),
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'تحلیل_رده_های_سازمانی',
+                      triggerAutoPrint: false,
+                    })
+                  }
+                  onPdf={() =>
+                    setSectionPrintPayload({
+                      title: 'ساختار جبران خدمت رده‌های سازمانی',
+                      subtitle: `دوره حقوق: ${activePayrollPeriod || 'مبنا'}`,
+                      tables: [
+                        {
+                          heading: 'تحلیل رده‌های شغلی همراه با درصد رشد',
+                          columns: ['رده سازمانی', 'تعداد', 'مجموع پرداختی', 'رشد ماهانه', 'میانگین سرانه', 'بیشترین', 'کمترین'],
+                          rows: roleTierStats.map((r) => [
+                            r.tier,
+                            toPersianDigits(r.count),
+                            formatRial(r.totalNet),
+                            formatGrowthBadge(r.growthPct),
+                            formatRial(r.avgNet),
+                            formatRial(r.maxNet),
+                            formatRial(r.minNet),
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'تحلیل_رده_های_سازمانی',
+                      triggerAutoPrint: true,
+                    })
+                  }
+                  onExcel={() =>
+                    exportCeoSectionToExcel(
+                      'تحلیل_رده_های_سازمانی',
+                      roleTierStats.map((r, i) => ({
+                        'ردیف': i + 1,
+                        'رده سازمانی': r.tier,
+                        'تعداد نفرات': r.count,
+                        'مجموع پرداختی': r.totalNet,
+                        'مجموع ماه قبل': r.prevTotalNet,
+                        'رشد ماهانه (%)': `${r.growthPct.toFixed(1)}%`,
+                        'میانگین سرانه': r.avgNet,
+                        'بیشترین': r.maxNet,
+                        'کمترین': r.minNet,
+                      })),
+                      'تحلیل_رده_های_سازمانی.xlsx'
+                    )
+                  }
+                />
+              </div>
+              <div className="h-72 w-full min-w-0" dir="ltr">
+                {roleTierStats.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={roleTierStats} margin={{ top: 10, right: 16, left: 4, bottom: 16 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis
+                        dataKey="tier"
+                        tick={{ fill: '#334155', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                        axisLine={{ stroke: '#cbd5e1' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(v) => toPersianDigits(v)}
+                      />
+                      <Tooltip content={<ExecutiveTooltip unit="million" />} />
+                      <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
+                      <Bar dataKey="totalMillion" name="مجموع پرداختی رده (م.ر)" fill="#4338ca" radius={[6, 6, 0, 0]} maxBarSize={38} />
+                      <Bar dataKey="avgMillion" name="میانگین سرانه رده (م.ر)" fill="#b45309" radius={[6, 6, 0, 0]} maxBarSize={38} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                    داده رده‌های شغلی یافت نشد.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <Award className="w-4 h-4 text-amber-600" />
+                    هرم نیروی انسانی بر اساس گروه شغلی
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    پراکندگی ترکیب پرسنل در گروه‌های شغلی ثبت‌شده
+                  </p>
+                </div>
+                <SectionActionButtons
+                  canPrint={canPrint}
+                  canExportExcel={canExport}
+                  onPrint={() =>
+                    setSectionPrintPayload({
+                      title: 'گزارش هرم نیروی انسانی بر اساس گروه شغلی',
+                      subtitle: `محدوده: ${selectedFilterLabel}`,
+                      tables: [
+                        {
+                          heading: 'توزیع پرسنل و حقوق پایه گروه‌های شغلی',
+                          columns: ['گروه شغلی', 'تعداد پرسنل', 'میانگین حقوق پایه', 'مجموع حقوق پایه'],
+                          rows: ceoJobGroupStats.map((g) => [
+                            g.label,
+                            toPersianDigits(g.count),
+                            formatRial(g.avgSalary),
+                            formatRial(g.totalSalary),
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'گروه_های_شغلی_معدن',
+                      triggerAutoPrint: false,
+                    })
+                  }
+                  onPdf={() =>
+                    setSectionPrintPayload({
+                      title: 'گزارش هرم نیروی انسانی بر اساس گروه شغلی',
+                      subtitle: `محدوده: ${selectedFilterLabel}`,
+                      tables: [
+                        {
+                          heading: 'توزیع پرسنل و حقوق پایه گروه‌های شغلی',
+                          columns: ['گروه شغلی', 'تعداد پرسنل', 'میانگین حقوق پایه', 'مجموع حقوق پایه'],
+                          rows: ceoJobGroupStats.map((g) => [
+                            g.label,
+                            toPersianDigits(g.count),
+                            formatRial(g.avgSalary),
+                            formatRial(g.totalSalary),
+                          ]),
+                        },
+                      ],
+                      fileNameBase: 'گروه_های_شغلی_معدن',
+                      triggerAutoPrint: true,
+                    })
+                  }
+                  onExcel={() =>
+                    exportCeoSectionToExcel(
+                      'گروه_های_شغلی',
+                      ceoJobGroupStats.map((g, i) => ({
+                        'ردیف': i + 1,
+                        'گروه شغلی': g.label,
+                        'تعداد پرسنل': g.count,
+                        'میانگین حقوق پایه': g.avgSalary,
+                        'مجموع حقوق پایه': g.totalSalary,
+                      })),
+                      'گروه_های_شغلی_معدن.xlsx'
+                    )
+                  }
+                />
+              </div>
+              <div className="h-52 w-full min-w-0" dir="ltr">
+                {ceoJobGroupStats.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={ceoJobGroupStats}
+                        dataKey="count"
+                        nameKey="label"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={45}
+                        outerRadius={78}
+                        paddingAngle={3}
+                      >
+                        {ceoJobGroupStats.map((entry, idx) => (
+                          <Cell key={idx} fill={entry.color} stroke="#ffffff" strokeWidth={2} />
+                        ))}
+                      </Pie>
+                      <Tooltip content={<ExecutiveTooltip unit="count" />} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                    گروه شغلی ثبت نشده است.
+                  </div>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                {ceoJobGroupStats.slice(0, 6).map((g, idx) => (
+                  <div key={idx} className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-50 rounded-lg border border-slate-100">
+                    <span className="flex items-center gap-1.5 text-slate-700 truncate">
+                      <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: g.color }} />
+                      <span className="truncate">{g.label}</span>
+                    </span>
+                    <span className="font-bold text-slate-900 persian-num">{toPersianDigits(g.count)} نفر</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
       {/* Tab 5: Executive Registers (Alerts, Site Financial Matrix, Mining Classification Readiness) */}
       {activeSectionTab === 'risks' && (
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="p-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-slate-800" />
             <h3 className="text-sm font-bold text-slate-900">کارتابل مدیریتی و ریسک عملیاتی معدن</h3>
           </div>
-          <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs no-print">
-            <button
-              onClick={() => setActiveRegisterTab('alerts')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
-                activeRegisterTab === 'alerts' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              هشدارها و ریسک‌ها ({toPersianDigits(executiveAlerts.length)})
-            </button>
-            <button
-              onClick={() => setActiveRegisterTab('sites')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
-                activeRegisterTab === 'sites' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              عملکرد مراکز معدنی ({toPersianDigits(siteAndDeptCosts.length)})
-            </button>
-            <button
-              onClick={() => setActiveRegisterTab('mining')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
-                activeRegisterTab === 'mining' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              طبقه‌بندی مشاغل معدنی ({toPersianDigits(filteredClassifications.length)})
-            </button>
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs">
+              <button
+                onClick={() => setActiveRegisterTab('alerts')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                  activeRegisterTab === 'alerts' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                هشدارها و ریسک‌ها ({toPersianDigits(executiveAlerts.length)})
+              </button>
+              <button
+                onClick={() => setActiveRegisterTab('sites')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                  activeRegisterTab === 'sites' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                عملکرد مراکز معدنی ({toPersianDigits(siteAndDeptCosts.length)})
+              </button>
+              <button
+                onClick={() => setActiveRegisterTab('mining')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                  activeRegisterTab === 'mining' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                طبقه‌بندی مشاغل معدنی ({toPersianDigits(filteredClassifications.length)})
+              </button>
+            </div>
+
+            <SectionActionButtons
+              canPrint={canPrint}
+              canExportExcel={canExport}
+              onPrint={() => {
+                if (activeRegisterTab === 'alerts') {
+                  setSectionPrintPayload({
+                    title: 'کارتابل هشدارها و ریسک‌های مدیریتی',
+                    subtitle: `محدوده: ${selectedFilterLabel}`,
+                    tables: [
+                      {
+                        heading: 'فهرست هشدارها و موارد نیازمند پیگیری',
+                        columns: ['سطح', 'حوزه', 'عنوان هشدار', 'جزئیات'],
+                        rows: executiveAlerts.map((a) => [
+                          a.severity === 'high' ? 'فوری' : a.severity === 'medium' ? 'پیگیری' : 'اطلاعات',
+                          a.category,
+                          a.title,
+                          a.detail,
+                        ]),
+                      },
+                    ],
+                    fileNameBase: 'هشدارهای_مدیریتی',
+                    triggerAutoPrint: false,
+                  });
+                } else if (activeRegisterTab === 'sites') {
+                  setSectionPrintPayload({
+                    title: 'گزارش عملکرد مالی مراکز معدنی و واحدها',
+                    subtitle: `دوره حقوق: ${activePayrollPeriod || '-'} | کارانه: ${activeKaranehPeriod || '-'}`,
+                    tables: [
+                      {
+                        heading: 'مقایسه مراکز هزینه با درصد رشد ماهانه',
+                        columns: ['مرکز / واحد', 'پرسنل', 'فیش', 'خالص حقوق', 'تغییر حقوق', 'اضافه‌کار', 'کارانه دوره', 'تغییر کارانه'],
+                        rows: siteAndDeptCosts.map((s) => [
+                          s.name,
+                          toPersianDigits(s.personnelCount),
+                          toPersianDigits(s.payrollRecordsCount),
+                          formatRial(s.totalNetPayroll),
+                          formatGrowthBadge(s.payrollGrowthPct),
+                          formatRial(s.overtimeCost),
+                          formatRial(s.totalKaraneh),
+                          formatGrowthBadge(s.karanehGrowthPct),
+                        ]),
+                      },
+                    ],
+                    fileNameBase: 'عملکرد_مراکز_معدنی',
+                    triggerAutoPrint: false,
+                  });
+                } else {
+                  setSectionPrintPayload({
+                    title: 'گزارش طبقه‌بندی مشاغل معدنی پرسنل',
+                    subtitle: `محدوده: ${selectedFilterLabel}`,
+                    tables: [
+                      {
+                        heading: 'سوابق طبقه‌بندی مشاغل و ارتقای گروه',
+                        columns: ['کد', 'نام و نام خانوادگی', 'محل خدمت', 'شغل / پست', 'گروه', 'سابقه معدنی', 'فاصله گروه بعدی'],
+                        rows: filteredClassifications.map((jc) => [
+                          toPersianDigits(jc.personnelCode),
+                          `${jc.firstName} ${jc.lastName}`.trim(),
+                          `${jc.workLocation || '-'} · ${jc.department || '-'}`,
+                          `${jc.jobTitle || '-'} / ${jc.position || '-'}`,
+                          jc.jobGroup || '-',
+                          jc.miningExperience || jc.miningExperienceDays || '-',
+                          jc.nextGroupGap || '-',
+                        ]),
+                      },
+                    ],
+                    fileNameBase: 'طبقه_بندی_مشاغل_معدنی',
+                    triggerAutoPrint: false,
+                  });
+                }
+              }}
+              onPdf={() => {
+                if (activeRegisterTab === 'alerts') {
+                  setSectionPrintPayload({
+                    title: 'کارتابل هشدارها و ریسک‌های مدیریتی',
+                    subtitle: `محدوده: ${selectedFilterLabel}`,
+                    tables: [
+                      {
+                        heading: 'فهرست هشدارها و موارد نیازمند پیگیری',
+                        columns: ['سطح', 'حوزه', 'عنوان هشدار', 'جزئیات'],
+                        rows: executiveAlerts.map((a) => [
+                          a.severity === 'high' ? 'فوری' : a.severity === 'medium' ? 'پیگیری' : 'اطلاعات',
+                          a.category,
+                          a.title,
+                          a.detail,
+                        ]),
+                      },
+                    ],
+                    fileNameBase: 'هشدارهای_مدیریتی',
+                    triggerAutoPrint: true,
+                  });
+                } else if (activeRegisterTab === 'sites') {
+                  setSectionPrintPayload({
+                    title: 'گزارش عملکرد مالی مراکز معدنی و واحدها',
+                    subtitle: `دوره حقوق: ${activePayrollPeriod || '-'} | کارانه: ${activeKaranehPeriod || '-'}`,
+                    tables: [
+                      {
+                        heading: 'مقایسه مراکز هزینه با درصد رشد ماهانه',
+                        columns: ['مرکز / واحد', 'پرسنل', 'فیش', 'خالص حقوق', 'تغییر حقوق', 'اضافه‌کار', 'کارانه دوره', 'تغییر کارانه'],
+                        rows: siteAndDeptCosts.map((s) => [
+                          s.name,
+                          toPersianDigits(s.personnelCount),
+                          toPersianDigits(s.payrollRecordsCount),
+                          formatRial(s.totalNetPayroll),
+                          formatGrowthBadge(s.payrollGrowthPct),
+                          formatRial(s.overtimeCost),
+                          formatRial(s.totalKaraneh),
+                          formatGrowthBadge(s.karanehGrowthPct),
+                        ]),
+                      },
+                    ],
+                    fileNameBase: 'عملکرد_مراکز_معدنی',
+                    triggerAutoPrint: true,
+                  });
+                } else {
+                  setSectionPrintPayload({
+                    title: 'گزارش طبقه‌بندی مشاغل معدنی پرسنل',
+                    subtitle: `محدوده: ${selectedFilterLabel}`,
+                    tables: [
+                      {
+                        heading: 'سوابق طبقه‌بندی مشاغل و ارتقای گروه',
+                        columns: ['کد', 'نام و نام خانوادگی', 'محل خدمت', 'شغل / پست', 'گروه', 'سابقه معدنی', 'فاصله گروه بعدی'],
+                        rows: filteredClassifications.map((jc) => [
+                          toPersianDigits(jc.personnelCode),
+                          `${jc.firstName} ${jc.lastName}`.trim(),
+                          `${jc.workLocation || '-'} · ${jc.department || '-'}`,
+                          `${jc.jobTitle || '-'} / ${jc.position || '-'}`,
+                          jc.jobGroup || '-',
+                          jc.miningExperience || jc.miningExperienceDays || '-',
+                          jc.nextGroupGap || '-',
+                        ]),
+                      },
+                    ],
+                    fileNameBase: 'طبقه_بندی_مشاغل_معدنی',
+                    triggerAutoPrint: true,
+                  });
+                }
+              }}
+              onExcel={() => {
+                if (activeRegisterTab === 'alerts') {
+                  exportCeoSectionToExcel(
+                    'هشدارهای_مدیریتی',
+                    executiveAlerts.map((a, i) => ({
+                      'ردیف': i + 1,
+                      'اولویت': a.severity === 'high' ? 'فوری' : a.severity === 'medium' ? 'پیگیری' : 'اطلاعات',
+                      'حوزه': a.category,
+                      'عنوان': a.title,
+                      'جزئیات': a.detail,
+                    })),
+                    'کارتابل_هشدارهای_مدیریتی.xlsx'
+                  );
+                } else if (activeRegisterTab === 'sites') {
+                  exportCeoSectionToExcel(
+                    'عملکرد_مراکز_معدنی',
+                    siteAndDeptCosts.map((s, i) => ({
+                      'ردیف': i + 1,
+                      'مرکز / واحد': s.name,
+                      'پرسنل': s.personnelCount,
+                      'تعداد فیش': s.payrollRecordsCount,
+                      'خالص حقوق': s.totalNetPayroll,
+                      'رشد حقوق (%)': `${s.payrollGrowthPct.toFixed(1)}%`,
+                      'اضافه‌کار': s.overtimeCost,
+                      'مالیات': s.totalTax,
+                      'کارانه دوره': s.totalKaraneh,
+                      'رشد کارانه (%)': `${s.karanehGrowthPct.toFixed(1)}%`,
+                    })),
+                    'عملکرد_مراکز_معدنی.xlsx'
+                  );
+                } else {
+                  exportCeoSectionToExcel(
+                    'طبقه_بندی_مشاغل',
+                    filteredClassifications.map((jc, i) => ({
+                      'ردیف': i + 1,
+                      'کد پرسنلی': jc.personnelCode,
+                      'نام و نام خانوادگی': `${jc.firstName} ${jc.lastName}`.trim(),
+                      'محل خدمت': jc.workLocation,
+                      'واحد': jc.department,
+                      'شغل': jc.jobTitle,
+                      'پست': jc.position,
+                      'گروه شغلی': jc.jobGroup,
+                      'سابقه معدنی': jc.miningExperience || jc.miningExperienceDays,
+                      'فاصله گروه بعدی': jc.nextGroupGap,
+                    })),
+                    'طبقه_بندی_مشاغل_معدنی.xlsx'
+                  );
+                }
+              }}
+            />
           </div>
         </div>
 
@@ -1995,9 +3196,10 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                   <th className="py-2.5 px-3 text-center">پرسنل</th>
                   <th className="py-2.5 px-3 text-center">فیش حقوقی</th>
                   <th className="py-2.5 px-3">خالص پرداختی حقوق</th>
+                  <th className="py-2.5 px-3">تغییر حقوق</th>
                   <th className="py-2.5 px-3">اضافه‌کار</th>
-                  <th className="py-2.5 px-3">مالیات</th>
                   <th className="py-2.5 px-3">کارانه دوره</th>
+                  <th className="py-2.5 px-3">تغییر کارانه</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -2007,9 +3209,18 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                     <td className="py-2.5 px-3 text-center persian-num">{toPersianDigits(s.personnelCount)}</td>
                     <td className="py-2.5 px-3 text-center persian-num">{toPersianDigits(s.payrollRecordsCount)}</td>
                     <td className="py-2.5 px-3 font-bold text-slate-900 persian-num">{formatRial(s.totalNetPayroll)}</td>
+                    <td className="py-2.5 px-3 persian-num">
+                      <span className={`font-bold text-[11px] ${s.payrollGrowthPct >= 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                        {formatGrowthBadge(s.payrollGrowthPct)}
+                      </span>
+                    </td>
                     <td className="py-2.5 px-3 text-amber-700 font-semibold persian-num">{formatRial(s.overtimeCost)}</td>
-                    <td className="py-2.5 px-3 text-slate-600 persian-num">{formatRial(s.totalTax)}</td>
                     <td className="py-2.5 px-3 font-bold text-teal-700 persian-num">{formatRial(s.totalKaraneh)}</td>
+                    <td className="py-2.5 px-3 persian-num">
+                      <span className={`font-bold text-[11px] ${s.karanehGrowthPct >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {formatGrowthBadge(s.karanehGrowthPct)}
+                      </span>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -2069,7 +3280,15 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       )}
       </div>
 
-      {/* A4 Official Print Preview Modal (Interactive, hidden during actual print) */}
+      {/* Section-Specific Print & PDF Modal */}
+      <CeoPrintModal
+        payload={sectionPrintPayload}
+        ceoBadgeText={ceoBadgeLabel}
+        companyName="شرکت نگین پرتو نصر"
+        onClose={() => setSectionPrintPayload(null)}
+      />
+
+      {/* A4 Official Full Print Preview Modal (Interactive, hidden during actual print) */}
       {showPrintPreview && (
         <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 no-print">
           <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
@@ -2078,7 +3297,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                 <h3 className="text-sm sm:text-base font-bold">
                   پیش‌نمایش چاپ رسمی گزارش مدیر عامل (قطع A4)
                 </h3>
-                <p className="text-[11px] text-slate-300 mt-0.5">{ceoDisplayName} · شرکت نگین پرتو نصر</p>
+                <p className="text-[11px] text-slate-300 mt-0.5">{ceoBadgeLabel} · شرکت نگین پرتو نصر</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -2113,10 +3332,12 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         </div>
       )}
 
-      {/* Official In-DOM A4 Print Sheet (Only visible during browser Ctrl+P / window.print()) */}
-      <div className="hidden print:block print-sheet bg-white text-slate-900 p-2">
-        {renderOfficialA4PrintContent()}
-      </div>
+      {/* Official In-DOM A4 Print Sheet (Only when no single-section print modal is open) */}
+      {!sectionPrintPayload && (
+        <div className="hidden print:block print-sheet bg-white text-slate-900 p-2">
+          {renderOfficialA4PrintContent()}
+        </div>
+      )}
     </>
   );
 };

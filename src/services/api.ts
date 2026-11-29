@@ -1102,6 +1102,15 @@ export const api = {
     return callBackend('/auth/me');
   },
 
+  async changeOwnPassword(currentPassword: string, newPassword: string) {
+    const engine = await detectStorageEngine();
+    if (engine === 'indexeddb') return embeddedDb.changeOwnPassword(currentPassword, newPassword);
+    return callBackend('/auth/change-password', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
+    });
+  },
+
   // Users
   async getUsers(): Promise<User[]> {
     const engine = await detectStorageEngine();
@@ -2230,7 +2239,7 @@ export const api = {
       }
     }
 
-    const [pData, kData, kpData, payData, jData, jcData, cData, volData, machData, urData, uData, sData] = await Promise.all([
+    const [pData, kData, kpData, payData, jData, jcData, cData, volData, machData, urData, uData, sData, sessionMeta] = await Promise.all([
       api.getPersonnel({ lite: wantLite }),
       api.getKaraneh(),
       api.getKaranehUnitPersonnel().catch(() => [] as Personnel[]),
@@ -2243,6 +2252,9 @@ export const api = {
       api.getUnitReports(),
       api.getUsers(),
       api.getDatabaseStatus(),
+      engine === 'indexeddb'
+        ? embeddedDb.getCeoProfile().then((ceoProfile) => ({ ceoProfile })).catch(() => ({ ceoProfile: null }))
+        : api.verifySession().catch(() => ({ ceoProfile: null })),
     ]);
 
     const fallbackBundle = {
@@ -2257,6 +2269,7 @@ export const api = {
       miningMachinery: machData || [],
       unitReports: urData || [],
       users: uData || [],
+      ceoProfile: (sessionMeta as any)?.ceoProfile || null,
       dbStatus: sData || null,
       syncVersion: (sData as any)?.syncVersion,
       isLite: wantLite,

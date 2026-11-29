@@ -15,7 +15,8 @@ import {
   Layers,
   CalendarDays,
   ChevronDown,
-  Send
+  Send,
+  KeyRound
 } from 'lucide-react';
 import { normalizePermissions, getFirstAccessibleTab } from '../utils/permissions';
 import { getDayIranCalendarInfo, getCurrentJalaliMonthEvents } from '../utils/iranCalendar';
@@ -27,6 +28,7 @@ interface NavbarProps {
   onSelectTab: (tab: string) => void;
   onLogout: () => void;
   onOpenDatabaseModal?: () => void;
+  onOpenChangePassword?: () => void;
 }
 
 interface NavItemConfig {
@@ -41,6 +43,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   activeTab,
   onSelectTab,
   onLogout,
+  onOpenChangePassword,
 }) => {
   const isAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'javadabadiyan';
   const perms = normalizePermissions(currentUser?.permissions);
@@ -359,6 +362,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                     {isAdmin ? 'مدیر ارشد' : (currentUser.role || 'کاربر سامانه')}
                   </span>
                 </div>
+
+                {onOpenChangePassword && (
+                  <button
+                    type="button"
+                    onClick={onOpenChangePassword}
+                    title="تغییر رمز عبور شخصی"
+                    className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 min-h-[34px] text-[11px] sm:text-xs font-bold text-slate-700 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
+                    <span className="hidden sm:inline">تغییر رمز</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

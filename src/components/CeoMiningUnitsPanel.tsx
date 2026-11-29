@@ -41,6 +41,8 @@ import {
   UnitOperationalReport
 } from '../types';
 import { formatRial, toPersianDigits, getPeriodLabel } from '../utils/persian';
+import { exportCeoSectionToExcel } from '../utils/excel';
+import { CeoPrintModal, CeoPrintSectionPayload, SectionActionButtons } from './CeoPrintModal';
 
 export interface MiningUnitCatalogEntry {
   id: string;
@@ -453,17 +455,24 @@ interface CeoMiningUnitsPanelProps {
   units: AggregatedMiningUnit[];
   payrollPeriodLabel: string;
   karanehPeriodLabel: string;
+  canPrint?: boolean;
+  canExportExcel?: boolean;
+  onOpenPrintModal?: (payload: CeoPrintSectionPayload) => void;
 }
 
 export const CeoMiningUnitsPanel: React.FC<CeoMiningUnitsPanelProps> = ({
   units,
   payrollPeriodLabel,
-  karanehPeriodLabel
+  karanehPeriodLabel,
+  canPrint = true,
+  canExportExcel = true,
+  onOpenPrintModal,
 }) => {
   const [showOnlyActiveUnits, setShowOnlyActiveUnits] = useState(false);
   const [hoveredUnitId, setHoveredUnitId] = useState<string | null>(null);
   const [selectedUnit, setSelectedUnit] = useState<AggregatedMiningUnit | null>(null);
   const [drillTab, setDrillTab] = useState<'summary' | 'reports' | 'personnel' | 'payroll' | 'karaneh' | 'commitments'>('summary');
+  const [localPrintPayload, setLocalPrintPayload] = useState<CeoPrintSectionPayload | null>(null);
 
   const visibleUnits = useMemo(
     () =>
@@ -506,6 +515,120 @@ export const CeoMiningUnitsPanel: React.FC<CeoMiningUnitsPanelProps> = ({
     setDrillTab('summary');
   };
 
+  const emitPrint = (payload: CeoPrintSectionPayload) => {
+    if (onOpenPrintModal) onOpenPrintModal(payload);
+    else setLocalPrintPayload(payload);
+  };
+
+  const buildAllUnitsExcelRows = () =>
+    visibleUnits.map((u, i) => ({
+      'ردیف': i + 1,
+      'نام واحد عملیاتی / پشتیبانی': u.unitName,
+      'حوزه عملکرد': u.category,
+      'تعداد پرسنل': u.personnelCount,
+      'پرسنل فعال': u.activeCount,
+      'جمع خالص حقوق (ریال)': u.totalNetPayroll,
+      'جمع کارانه (ریال)': u.totalKaraneh,
+      'اضافه‌کاری (ریال)': u.overtimeCost,
+      'تعداد گزارش واحد': u.unitReportsCount,
+      'آمار حجم': u.volumeRecords.length,
+      'ماشین‌آلات آماده': u.readyMachineryCount,
+      'ماشین‌آلات متوقف': u.brokenMachineryCount,
+      'تعداد تعهدات': u.commitmentsCount,
+    }));
+
+  const buildAllUnitsPrintPayload = (autoPrint: boolean): CeoPrintSectionPayload => ({
+    title: 'گزارش جامع واحدهای عملیاتی و پشتیبانی معدن',
+    subtitle: `دوره حقوق: ${payrollPeriodLabel || 'ثبت نشده'} | دوره کارانه: ${karanehPeriodLabel || 'ثبت نشده'}`,
+    tables: [
+      {
+        heading: 'مقایسه عملکرد مالی، نیروی انسانی و عملیاتی واحدهای معدن',
+        columns: ['نام واحد', 'پرسنل', 'جمع خالص حقوق', 'جمع کارانه', 'اضافه‌کاری', 'گزارش واحد', 'ناوگان (آماده/متوقف)'],
+        rows: visibleUnits.map((u) => [
+          u.unitName,
+          toPersianDigits(u.personnelCount),
+          formatRial(u.totalNetPayroll),
+          formatRial(u.totalKaraneh),
+          formatRial(u.overtimeCost),
+          toPersianDigits(u.unitReportsCount),
+          `${toPersianDigits(u.readyMachineryCount)} / ${toPersianDigits(u.brokenMachineryCount)}`,
+        ]),
+      },
+    ],
+    fileNameBase: 'گزارش_واحدهای_عملیاتی_معدن',
+    triggerAutoPrint: autoPrint,
+    onExportExcel: canExportExcel
+      ? () => exportCeoSectionToExcel('واحدهای_معدنی', buildAllUnitsExcelRows(), 'پایش_واحدهای_عملیاتی_معدن.xlsx')
+      : undefined,
+  });
+
+  const buildSingleUnitPrintPayload = (u: AggregatedMiningUnit, autoPrint: boolean): CeoPrintSectionPayload => ({
+    title: `گزارش اختصاصی واحد: ${u.unitName}`,
+    subtitle: `${u.category} | دوره حقوق: ${payrollPeriodLabel || '-'} | دوره کارانه: ${karanehPeriodLabel || '-'}`,
+    kpis: [
+      { label: 'پرسنل واحد', value: `${toPersianDigits(u.personnelCount)} نفر`, note: `${toPersianDigits(u.activeCount)} فعال` },
+      { label: 'خالص حقوق', value: formatRial(u.totalNetPayroll) },
+      { label: 'کارانه دوره', value: formatRial(u.totalKaraneh) },
+      { label: 'ناوگان آماده/متوقف', value: `${toPersianDigits(u.readyMachineryCount)} / ${toPersianDigits(u.brokenMachineryCount)}` },
+    ],
+    tables: [
+      ...(u.unitReports.length > 0
+        ? [
+            {
+              heading: 'گزارش‌های ارسالی و اکسل واحد',
+              columns: ['دوره', 'شاخص / موضوع', 'مقدار ماه جاری', 'ماه قبل', 'هدف مصوب', 'ثبت‌کننده'],
+              rows: u.unitReports.map((ur) => [
+                getPeriodLabel(ur.period),
+                ur.metricName,
+                `${toPersianDigits(ur.actualValue)} ${ur.unitLabel || ''}`,
+                `${toPersianDigits(ur.previousValue || 0)} ${ur.unitLabel || ''}`,
+                `${toPersianDigits(ur.targetValue || 0)} ${ur.unitLabel || ''}`,
+                ur.submittedBy || '-',
+              ]),
+            },
+          ]
+        : []),
+      ...(u.personnel.length > 0
+        ? [
+            {
+              heading: 'پرسنل منتسب به واحد',
+              columns: ['کد پرسنلی', 'نام و نام خانوادگی', 'شغل / پست', 'محل خدمت', 'وضعیت'],
+              rows: u.personnel.map((p) => [
+                toPersianDigits(p.personnelCode),
+                p.fullName,
+                `${p.jobTitle || '-'} / ${p.position || '-'}`,
+                p.workLocation || p.department,
+                p.status,
+              ]),
+            },
+          ]
+        : []),
+    ],
+    fileNameBase: `گزارش_واحد_${u.unitName.replace(/\s+/g, '_')}`,
+    triggerAutoPrint: autoPrint,
+    onExportExcel: canExportExcel
+      ? () =>
+          exportCeoSectionToExcel(
+            u.unitName.slice(0, 28),
+            [
+              {
+                'نام واحد': u.unitName,
+                'حوزه': u.category,
+                'تعداد پرسنل': u.personnelCount,
+                'پرسنل فعال': u.activeCount,
+                'جمع خالص حقوق': u.totalNetPayroll,
+                'جمع کارانه': u.totalKaraneh,
+                'اضافه‌کاری': u.overtimeCost,
+                'تعداد گزارش واحد': u.unitReportsCount,
+                'ماشین‌آلات آماده': u.readyMachineryCount,
+                'ماشین‌آلات متوقف': u.brokenMachineryCount,
+              },
+            ],
+            `گزارش_${u.unitName.replace(/\s+/g, '_')}.xlsx`
+          )
+      : undefined,
+  });
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
       {/* Header */}
@@ -520,37 +643,55 @@ export const CeoMiningUnitsPanel: React.FC<CeoMiningUnitsPanelProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl text-xs shrink-0 no-print">
-          <button
-            type="button"
-            onClick={() => setShowOnlyActiveUnits(false)}
-            className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer persian-num ${
-              !showOnlyActiveUnits ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-            }`}
-          >
-            همه واحدهای معدن ({toPersianDigits(units.length)})
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowOnlyActiveUnits(true)}
-            className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer persian-num ${
-              showOnlyActiveUnits ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-            }`}
-          >
-            واحدهای دارای رکورد ({toPersianDigits(chartUnits.length)})
-          </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
+          <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl text-xs">
+            <button
+              type="button"
+              onClick={() => setShowOnlyActiveUnits(false)}
+              className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer persian-num ${
+                !showOnlyActiveUnits ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              همه واحدهای معدن ({toPersianDigits(units.length)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowOnlyActiveUnits(true)}
+              className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer persian-num ${
+                showOnlyActiveUnits ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              واحدهای دارای رکورد ({toPersianDigits(chartUnits.length)})
+            </button>
+          </div>
+          <SectionActionButtons
+            canPrint={canPrint}
+            canExportExcel={canExportExcel}
+            onPrint={() => emitPrint(buildAllUnitsPrintPayload(false))}
+            onPdf={() => emitPrint(buildAllUnitsPrintPayload(true))}
+            onExcel={() => exportCeoSectionToExcel('واحدهای_معدنی', buildAllUnitsExcelRows(), 'پایش_واحدهای_عملیاتی_معدن.xlsx')}
+          />
         </div>
       </div>
 
       {/* Interactive Chart comparing units with records */}
       <div className="bg-slate-50/70 rounded-2xl border border-slate-200/80 p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <span className="text-xs font-bold text-slate-800">
-            مقایسه بهای تمام‌شده حقوق، کارانه و اضافه‌کاری در واحدهای معدنی دارای داده (میلیون ریال)
-          </span>
-          <span className="text-[11px] text-slate-500 persian-num">
-            دوره حقوق: {toPersianDigits(payrollPeriodLabel || 'ثبت نشده')} · دوره کارانه: {toPersianDigits(karanehPeriodLabel || 'ثبت نشده')}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-xs font-bold text-slate-800 block">
+              مقایسه بهای تمام‌شده حقوق، کارانه و اضافه‌کاری در واحدهای معدنی دارای داده (میلیون ریال)
+            </span>
+            <span className="text-[11px] text-slate-500 persian-num">
+              دوره حقوق: {toPersianDigits(payrollPeriodLabel || 'ثبت نشده')} · دوره کارانه: {toPersianDigits(karanehPeriodLabel || 'ثبت نشده')}
+            </span>
+          </div>
+          <SectionActionButtons
+            canPrint={canPrint}
+            canExportExcel={canExportExcel}
+            onPrint={() => emitPrint(buildAllUnitsPrintPayload(false))}
+            onPdf={() => emitPrint(buildAllUnitsPrintPayload(true))}
+            onExcel={() => exportCeoSectionToExcel('مقایسه_هزینه_واحدها', buildAllUnitsExcelRows(), 'مقایسه_هزینه_واحدهای_معدنی.xlsx')}
+          />
         </div>
         <div className="h-64 w-full min-w-0" dir="ltr">
           {chartUnits.length > 0 ? (
@@ -717,13 +858,41 @@ export const CeoMiningUnitsPanel: React.FC<CeoMiningUnitsPanelProps> = ({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedUnit(null)}
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <SectionActionButtons
+                  canPrint={canPrint}
+                  canExportExcel={canExportExcel}
+                  onPrint={() => emitPrint(buildSingleUnitPrintPayload(selectedUnit, false))}
+                  onPdf={() => emitPrint(buildSingleUnitPrintPayload(selectedUnit, true))}
+                  onExcel={() =>
+                    exportCeoSectionToExcel(
+                      selectedUnit.unitName.slice(0, 28),
+                      [
+                        {
+                          'نام واحد': selectedUnit.unitName,
+                          'حوزه': selectedUnit.category,
+                          'تعداد پرسنل': selectedUnit.personnelCount,
+                          'پرسنل فعال': selectedUnit.activeCount,
+                          'جمع خالص حقوق': selectedUnit.totalNetPayroll,
+                          'جمع کارانه': selectedUnit.totalKaraneh,
+                          'اضافه‌کاری': selectedUnit.overtimeCost,
+                          'تعداد گزارش واحد': selectedUnit.unitReportsCount,
+                          'ماشین‌آلات آماده': selectedUnit.readyMachineryCount,
+                          'ماشین‌آلات متوقف': selectedUnit.brokenMachineryCount,
+                        },
+                      ],
+                      `گزارش_${selectedUnit.unitName.replace(/\s+/g, '_')}.xlsx`
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() => setSelectedUnit(null)}
+                  className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Drill-down sub-tabs */}
@@ -1056,6 +1225,12 @@ export const CeoMiningUnitsPanel: React.FC<CeoMiningUnitsPanelProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {!onOpenPrintModal && (
+        <CeoPrintModal
+          payload={localPrintPayload}
+          onClose={() => setLocalPrintPayload(null)}
+        />
       )}
     </div>
   );
