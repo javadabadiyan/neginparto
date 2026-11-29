@@ -1314,6 +1314,19 @@ function checkPermission(user: any, section: string, action: string): boolean {
   return Boolean(perms?.[section]?.[action] === true);
 }
 
+function isCeoExecutiveUser(user: any): boolean {
+  if (!user || user.isActive === false) return false;
+  if (isSuperAdminUser(user)) return true;
+  const perms: any = normalizePermissionsServer(user.permissions);
+  if (perms?.ceoDashboard?.view === true) return true;
+  const roleStr = String(user.role || '').replace(/\u200c/g, ' ').trim().toLowerCase();
+  return roleStr.includes('مدیر عامل') || roleStr.includes('مدیرعامل') || roleStr === 'ceo';
+}
+
+function canReadAllCompanyData(user: any, section: string, action = 'view'): boolean {
+  return checkPermission(user, section, action) || isCeoExecutiveUser(user);
+}
+
 function getAllowedUnitsForUser(user: any): string[] {
   const raw = user?.permissions?.unitOperations?.allowedUnits;
   if (!Array.isArray(raw)) return [];
@@ -1322,7 +1335,7 @@ function getAllowedUnitsForUser(user: any): string[] {
 
 function isUnitAllowedForUser(user: any, unitName?: string): boolean {
   if (!user || !user.isActive) return false;
-  if (isSuperAdminUser(user) || checkPermission(user, 'ceoDashboard', 'view')) return true;
+  if (isCeoExecutiveUser(user)) return true;
   if (!checkPermission(user, 'unitOperations', 'view')) return false;
   const allowed = getAllowedUnitsForUser(user);
   if (allowed.length === 0) return true;
@@ -1351,6 +1364,7 @@ function isDispatchingOrUnitAllowed(user: any, unitName?: string): boolean {
 }
 
 function hasMiningOrUnitPerm(user: any, action: string): boolean {
+  if (action === 'view' && isCeoExecutiveUser(user)) return true;
   return checkPermission(user, 'ceoDashboard', action) || checkPermission(user, 'unitOperations', action);
 }
 
@@ -1361,7 +1375,7 @@ function getKaranehAllowedUnitsForUser(user: any): string[] {
 }
 
 function hasFullKaranehScope(user: any): boolean {
-  return Boolean(user && user.isActive && isSuperAdminUser(user));
+  return Boolean(user && user.isActive && (isSuperAdminUser(user) || isCeoExecutiveUser(user)));
 }
 
 function isKaranehUnitAllowedForUser(user: any, deptName?: string): boolean {
@@ -1678,7 +1692,7 @@ app.put('/api/auth/change-password', requireAuth, handleChangeOwnPasswordServer)
 
 // 1b. Security Audit Logs (Append-only read endpoint with fail-closed RBAC)
 app.get('/api/audit-logs', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  if (!isSuperAdminUser(req.authUser) && !checkPermission(req.authUser, 'system', 'securityLogs')) {
+  if (!isCeoExecutiveUser(req.authUser) && !checkPermission(req.authUser, 'system', 'securityLogs')) {
     return res.status(403).json({ success: false, message: 'شما مجوز مشاهده گزارش امنیت و عملکرد کاربران را ندارید.' });
   }
   const db = loadDatabase();
@@ -1716,7 +1730,7 @@ app.get('/api/audit-logs', requireAuth, (req: AuthenticatedRequest, res: Respons
 
 // 2. Users Management
 app.get('/api/users', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  if (!checkPermission(req.authUser, 'users', 'view')) {
+  if (!canReadAllCompanyData(req.authUser, 'users', 'view')) {
     return res.json({ success: true, data: [] });
   }
   const db = loadDatabase();
@@ -1878,8 +1892,8 @@ function buildPresetPermissionsServer(presetName: string) {
       jobGroups: { view: true, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: true },
       commitments: { view: true, create: false, edit: false, delete: false, deleteAll: false, print: true, archive: false, importExcel: false, exportExcel: true },
       payroll: { view: true, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: true },
-      users: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false },
-      system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false },
+      users: { view: true, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: true },
+      system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false, securityLogs: true },
       smartDashboard: { view: true, exportExcel: true, print: true },
       ceoDashboard: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, print: true },
       unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, allowedUnits: [] as string[] },
@@ -2145,12 +2159,12 @@ app.post('/api/users/delete-all', requireAuth, requirePerm('users', 'deleteAll')
 
 // 3. Personnel Management
 app.get('/api/personnel', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  if (!checkPermission(req.authUser, 'personnel', 'view')) {
+  if (!canReadAllCompanyData(req.authUser, 'personnel', 'view')) {
     return res.json({ success: true, data: [] });
   }
   const db = loadDatabase();
-  const canViewSalary = checkPermission(req.authUser, 'personnel', 'viewSalary');
-  const canViewDocs = checkPermission(req.authUser, 'personnel', 'documents');
+  const canViewSalary = canReadAllCompanyData(req.authUser, 'personnel', 'viewSalary');
+  const canViewDocs = canReadAllCompanyData(req.authUser, 'personnel', 'documents');
   const list = (db.personnel || []).map((p: any) => ({
     ...p,
     baseSalary: canViewSalary ? p.baseSalary : 0,
@@ -2598,6 +2612,7 @@ app.post('/api/personnel/relatives/delete-all', requireAuth, requirePerm('person
 // 4. Karaneh Management & Month-over-Month Comparison
 app.get('/api/karaneh/unit-personnel', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const canAccess =
+    isCeoExecutiveUser(req.authUser) ||
     checkPermission(req.authUser, 'karaneh', 'view') ||
     checkPermission(req.authUser, 'karaneh', 'create') ||
     checkPermission(req.authUser, 'karaneh', 'edit') ||
@@ -2619,8 +2634,8 @@ app.get('/api/karaneh/unit-personnel', requireAuth, (req: AuthenticatedRequest, 
 });
 
 app.get('/api/karaneh', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const canKarView = checkPermission(req.authUser, 'karaneh', 'view');
-  const canFinalView = checkPermission(req.authUser, 'finalKaraneh', 'view');
+  const canKarView = canReadAllCompanyData(req.authUser, 'karaneh', 'view');
+  const canFinalView = canReadAllCompanyData(req.authUser, 'finalKaraneh', 'view');
   if (!canKarView && !canFinalView) {
     return res.json({ success: true, data: [] });
   }
@@ -2632,7 +2647,7 @@ app.get('/api/karaneh', requireAuth, (req: AuthenticatedRequest, res: Response) 
   }
   if (scope === 'submitted') {
     list =
-      canFinalView || isSuperAdminUser(req.authUser)
+      canFinalView || hasFullKaranehScope(req.authUser)
         ? list.filter((k: any) => k.status === 'submitted')
         : list.filter((k: any) => k.status === 'submitted' && isOwnKaranehRecord(k, req.authUser) && isKaranehUnitAllowedForUser(req.authUser, k.department));
   } else if (!hasFullKaranehScope(req.authUser) || !canKarView) {
@@ -2647,8 +2662,8 @@ app.get('/api/karaneh', requireAuth, (req: AuthenticatedRequest, res: Response) 
 });
 
 app.get('/api/karaneh/comparison', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const canKarView = checkPermission(req.authUser, 'karaneh', 'view');
-  const canFinalView = checkPermission(req.authUser, 'finalKaraneh', 'view');
+  const canKarView = canReadAllCompanyData(req.authUser, 'karaneh', 'view');
+  const canFinalView = canReadAllCompanyData(req.authUser, 'finalKaraneh', 'view');
   if (!canKarView && !canFinalView) {
     return res.status(403).json({ success: false, message: 'شما مجوز لازم برای مشاهده این بخش را ندارید.' });
   }
@@ -3224,7 +3239,7 @@ app.post('/api/karaneh/delete-all', requireAuth, async (req: AuthenticatedReques
 
 // 5. Job Groups & Grades Management
 app.get('/api/job-groups', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  if (!checkPermission(req.authUser, 'jobGroups', 'view')) {
+  if (!canReadAllCompanyData(req.authUser, 'jobGroups', 'view')) {
     return res.json({ success: true, data: [] });
   }
   const db = loadDatabase();
@@ -3373,7 +3388,7 @@ app.post('/api/job-groups/delete-all', requireAuth, requirePerm('jobGroups', 'de
 
 // 5b. Job Classifications (18-column personnel classification table)
 app.get('/api/job-classifications', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  if (!checkPermission(req.authUser, 'jobGroups', 'view')) {
+  if (!canReadAllCompanyData(req.authUser, 'jobGroups', 'view')) {
     return res.json({ success: true, data: [] });
   }
   const db = loadDatabase();
@@ -3616,7 +3631,7 @@ app.post('/api/job-classifications/delete-all', requireAuth, requirePerm('jobGro
 
 // 6. Personnel Commitments
 app.get('/api/commitments', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  if (!checkPermission(req.authUser, 'commitments', 'view')) {
+  if (!canReadAllCompanyData(req.authUser, 'commitments', 'view')) {
     return res.json({ success: true, data: [] });
   }
   const db = loadDatabase();
@@ -3913,7 +3928,7 @@ function parseYearMonthServer(rawYm: any, fallbackPeriod: string): string {
 }
 
 app.get('/api/payroll', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  if (!checkPermission(req.authUser, 'payroll', 'view')) {
+  if (!canReadAllCompanyData(req.authUser, 'payroll', 'view')) {
     return res.json({ success: true, data: [] });
   }
   const db = loadDatabase();
@@ -4151,7 +4166,7 @@ app.get('/api/mining-volumes', requireAuth, (req: AuthenticatedRequest, res: Res
   const { period } = req.query;
   let records = db.miningVolumes || [];
   if (period) records = records.filter((v: any) => v.period === period);
-  if (!isSuperAdminUser(req.authUser) && !checkPermission(req.authUser, 'ceoDashboard', 'view')) {
+  if (!isCeoExecutiveUser(req.authUser)) {
     records = records.filter((v: any) => isDispatchingOrUnitAllowed(req.authUser, v.unitName));
   }
   res.json({ success: true, data: records });
@@ -4327,7 +4342,7 @@ app.get('/api/mining-machinery', requireAuth, (req: AuthenticatedRequest, res: R
   }
   const db = loadDatabase();
   let records = db.miningMachinery || [];
-  if (!isSuperAdminUser(req.authUser) && !checkPermission(req.authUser, 'ceoDashboard', 'view')) {
+  if (!isCeoExecutiveUser(req.authUser)) {
     records = records.filter((m: any) => isWorkshopOrUnitAllowed(req.authUser, m.unitName));
   }
   res.json({ success: true, data: records });
@@ -4524,7 +4539,7 @@ app.get('/api/unit-reports', requireAuth, (req: AuthenticatedRequest, res: Respo
   let records = db.unitReports || [];
   if (period) records = records.filter((r: any) => r.period === period);
   if (unitName) records = records.filter((r: any) => normPayrollKey(String(r.unitName || '')) === normPayrollKey(String(unitName)));
-  if (!isSuperAdminUser(req.authUser) && !checkPermission(req.authUser, 'ceoDashboard', 'view')) {
+  if (!isCeoExecutiveUser(req.authUser)) {
     records = records.filter((r: any) => isUnitAllowedForUser(req.authUser, r.unitName));
   }
   res.json({ success: true, data: records });
@@ -4748,7 +4763,8 @@ app.get('/api/database/status', requireAuth, (req: AuthenticatedRequest, res: Re
   const totalActiveUsers = (db.users || []).filter((u: any) => u.isActive !== false).length;
   const totalRelatives = (db.personnel || []).reduce((sum: number, p: any) => sum + (Array.isArray(p.relatives) ? p.relatives.length : 0), 0);
 
-  const canStats = isSuperAdminUser(req.authUser) || checkPermission(req.authUser, 'system', 'dashboardStats') || checkPermission(req.authUser, 'system', 'backupDatabase') || checkPermission(req.authUser, 'system', 'restoreDatabase');
+  const isCeoExec = isCeoExecutiveUser(req.authUser);
+  const canStats = isCeoExec || checkPermission(req.authUser, 'system', 'dashboardStats') || checkPermission(req.authUser, 'system', 'backupDatabase') || checkPermission(req.authUser, 'system', 'restoreDatabase');
   const canPers = canStats || checkPermission(req.authUser, 'personnel', 'view');
   const canKar = canStats || checkPermission(req.authUser, 'karaneh', 'view') || checkPermission(req.authUser, 'finalKaraneh', 'view');
   const canPay = canStats || checkPermission(req.authUser, 'payroll', 'view');
@@ -4782,7 +4798,7 @@ app.get('/api/database/status', requireAuth, (req: AuthenticatedRequest, res: Re
       totalMiningVolumes: canMining ? (db.miningVolumes || []).length : 0,
       totalMiningMachinery: canMining ? (db.miningMachinery || []).length : 0,
       totalUnitReports: canMining ? (db.unitReports || []).length : 0,
-      totalAuditLogs: (isSuperAdminUser(req.authUser) || checkPermission(req.authUser, 'system', 'securityLogs')) ? (db.auditLogs || []).length : 0,
+      totalAuditLogs: (isCeoExec || checkPermission(req.authUser, 'system', 'securityLogs')) ? (db.auditLogs || []).length : 0,
       storageEngine: isPostgresConfigured() ? 'postgres+disk' : 'node-disk',
       fileSizeBytes: canStats ? fileSize : 0,
       lastSaved,

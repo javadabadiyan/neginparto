@@ -18,7 +18,7 @@ import {
   Send,
   KeyRound
 } from 'lucide-react';
-import { normalizePermissions, getFirstAccessibleTab } from '../utils/permissions';
+import { normalizePermissions, getFirstAccessibleTab, isCeoExecutiveUser } from '../utils/permissions';
 import { getDayIranCalendarInfo, getCurrentJalaliMonthEvents } from '../utils/iranCalendar';
 import { toPersianDigits } from '../utils/persian';
 
@@ -46,11 +46,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenChangePassword,
 }) => {
   const isAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'javadabadiyan';
+  const isCeoExec = isCeoExecutiveUser(currentUser);
   const perms = normalizePermissions(currentUser?.permissions);
 
   const canViewDashboard = isAdmin || Boolean(perms.system?.dashboardStats);
   const canViewSmartDashboard = isAdmin || Boolean(perms.smartDashboard?.view);
-  const canViewCeoDashboard = isAdmin || Boolean(perms.ceoDashboard?.view);
+  const canViewCeoDashboard = isAdmin || isCeoExec || Boolean(perms.ceoDashboard?.view);
   const canViewUnitOperations = isAdmin || Boolean(perms.unitOperations?.view);
   const canViewPersonnel = isAdmin || Boolean(perms.personnel?.view);
   const canViewCommitments = isAdmin || Boolean(perms.commitments?.view);
@@ -60,7 +61,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const canViewFinalKaraneh = isAdmin || Boolean(perms.finalKaraneh?.view);
   const canViewUsers = isAdmin || Boolean(perms.users?.view) || Boolean(perms.system?.securityLogs);
   const canViewBackup = isAdmin || Boolean(perms.system?.backupDatabase) || Boolean(perms.system?.restoreDatabase);
-  const defaultTab = getFirstAccessibleTab(perms, isAdmin);
+  const defaultTab = isCeoExec && !isAdmin && !perms.system?.dashboardStats ? 'ceo-dashboard' : getFirstAccessibleTab(perms, isAdmin);
 
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [nowDate, setNowDate] = useState<Date>(() => new Date());

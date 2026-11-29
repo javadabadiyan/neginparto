@@ -589,6 +589,19 @@ function checkPermission(user: any, section: string, action: string): boolean {
   return Boolean(perms?.[section]?.[action] === true);
 }
 
+function isCeoExecutiveUser(user: any): boolean {
+  if (!user || user.isActive === false) return false;
+  if (isSuperAdminUser(user)) return true;
+  const perms: any = normalizePermissions(user.permissions);
+  if (perms?.ceoDashboard?.view === true) return true;
+  const roleStr = String(user.role || '').replace(/\u200c/g, ' ').trim().toLowerCase();
+  return roleStr.includes('مدیر عامل') || roleStr.includes('مدیرعامل') || roleStr === 'ceo';
+}
+
+function canReadAllCompanyData(user: any, section: string, action = 'view'): boolean {
+  return checkPermission(user, section, action) || isCeoExecutiveUser(user);
+}
+
 const NON_ASCII_RE = /[^\x00-\x7F]/;
 
 function toAsciiDigits(val: any): string {
@@ -711,7 +724,7 @@ function getAllowedUnitsForUser(user: any): string[] {
 
 function isUnitAllowedForUser(user: any, unitName?: string): boolean {
   if (!user || !user.isActive) return false;
-  if (isSuperAdminUser(user) || checkPermission(user, 'ceoDashboard', 'view')) return true;
+  if (isCeoExecutiveUser(user)) return true;
   if (!checkPermission(user, 'unitOperations', 'view')) return false;
   const allowed = getAllowedUnitsForUser(user);
   if (allowed.length === 0) return true;
@@ -740,6 +753,7 @@ function isDispatchingOrUnitAllowed(user: any, unitName?: string): boolean {
 }
 
 function hasMiningOrUnitPerm(user: any, action: string): boolean {
+  if (action === 'view' && isCeoExecutiveUser(user)) return true;
   return checkPermission(user, 'ceoDashboard', action) || checkPermission(user, 'unitOperations', action);
 }
 
@@ -750,7 +764,7 @@ function getKaranehAllowedUnitsForUser(user: any): string[] {
 }
 
 function hasFullKaranehScope(user: any): boolean {
-  return Boolean(user && user.isActive && isSuperAdminUser(user));
+  return Boolean(user && user.isActive && (isSuperAdminUser(user) || isCeoExecutiveUser(user)));
 }
 
 function isKaranehUnitAllowedForUser(user: any, deptName?: string): boolean {
@@ -823,7 +837,8 @@ function buildPresetPermissions(presetName: string) {
       jobGroups: { view: true, exportExcel: true },
       commitments: { view: true, print: true, exportExcel: true },
       payroll: { view: true, exportExcel: true },
-      system: { dashboardStats: true },
+      users: { view: true, exportExcel: true },
+      system: { dashboardStats: true, securityLogs: true },
       smartDashboard: { view: true, exportExcel: true, print: true },
       ceoDashboard: { view: true, create: true, edit: true, importExcel: true, exportExcel: true, print: true },
       unitOperations: { view: true, create: true, edit: true, importExcel: true, exportExcel: true, allowedUnits: [] },
@@ -1481,8 +1496,9 @@ async function getSyncMeta(db: D1Database): Promise<{ syncVersion: string; lastS
 }
 
 async function computeDatabaseStatus(db: D1Database, authUser: any, lite = false) {
+  const isCeoExec = isCeoExecutiveUser(authUser);
   const canStats =
-    isSuperAdminUser(authUser) ||
+    isCeoExec ||
     checkPermission(authUser, 'system', 'dashboardStats') ||
     checkPermission(authUser, 'system', 'backupDatabase') ||
     checkPermission(authUser, 'system', 'restoreDatabase');
@@ -1493,10 +1509,10 @@ async function computeDatabaseStatus(db: D1Database, authUser: any, lite = false
   const canJg = canStats || checkPermission(authUser, 'jobGroups', 'view');
   const canCmt = canStats || checkPermission(authUser, 'commitments', 'view');
   const canMining = canStats || hasMiningOrUnitPerm(authUser, 'view');
-  const canSecurityLogs = isSuperAdminUser(authUser) || checkPermission(authUser, 'system', 'securityLogs');
-  const isAdminUser = isSuperAdminUser(authUser);
-  const canFinalKarView = isAdminUser || checkPermission(authUser, 'finalKaraneh', 'view');
-  const karScopeSql = canKar && !isAdminUser ? buildKaranehUserSqlFilter(authUser, canFinalKarView) : { clause: '', binds: [] as string[] };
+  const canSecurityLogs = isCeoExec || checkPermission(authUser, 'system', 'securityLogs');
+  const fullKarScope = hasFullKaranehScope(authUser);
+  const canFinalKarView = fullKarScope || checkPermission(authUser, 'finalKaraneh', 'view');
+  const karScopeSql = canKar && !fullKarScope ? buildKaranehUserSqlFilter(authUser, canFinalKarView) : { clause: '', binds: [] as string[] };
 
   const [
     persTotalRow,
@@ -2170,19 +2186,19 @@ export default {
       // 5. Unified Single-Request Bootstrap (loads all permitted data safely; supports ?lite=1 capped pages for zero OOM/1102)
       if (method === 'GET' && path === '/bootstrap') {
         const isLite = url.searchParams.get('lite') === '1';
-        const canPers = checkPermission(authUser, 'personnel', 'view');
-        const hideSalary = canPers && !checkPermission(authUser, 'personnel', 'viewSalary');
-        const hideDocs = canPers && (!checkPermission(authUser, 'personnel', 'documents') || isLite);
-        const canKar = checkPermission(authUser, 'karaneh', 'view');
-        const canFinalKar = checkPermission(authUser, 'finalKaraneh', 'view');
+        const isCeoOrSuper = isCeoExecutiveUser(authUser);
+        const canPers = isCeoOrSuper || checkPermission(authUser, 'personnel', 'view');
+        const hideSalary = canPers && !isCeoOrSuper && !checkPermission(authUser, 'personnel', 'viewSalary');
+        const hideDocs = canPers && ((!isCeoOrSuper && !checkPermission(authUser, 'personnel', 'documents')) || isLite);
+        const canKar = isCeoOrSuper || checkPermission(authUser, 'karaneh', 'view');
+        const canFinalKar = isCeoOrSuper || checkPermission(authUser, 'finalKaraneh', 'view');
         const canAnyKar = canKar || canFinalKar;
         const canKarFull = canKar && hasFullKaranehScope(authUser);
-        const canPay = !isLite && checkPermission(authUser, 'payroll', 'view');
-        const canJg = checkPermission(authUser, 'jobGroups', 'view');
-        const canCmt = checkPermission(authUser, 'commitments', 'view');
-        const canMining = hasMiningOrUnitPerm(authUser, 'view');
-        const canUsers = checkPermission(authUser, 'users', 'view');
-        const isCeoOrSuper = isSuperAdminUser(authUser) || checkPermission(authUser, 'ceoDashboard', 'view');
+        const canPay = !isLite && (isCeoOrSuper || checkPermission(authUser, 'payroll', 'view'));
+        const canJg = isCeoOrSuper || checkPermission(authUser, 'jobGroups', 'view');
+        const canCmt = isCeoOrSuper || checkPermission(authUser, 'commitments', 'view');
+        const canMining = isCeoOrSuper || hasMiningOrUnitPerm(authUser, 'view');
+        const canUsers = isCeoOrSuper || checkPermission(authUser, 'users', 'view');
 
         const persLimit = isLite ? 40 : 250;
         const karLimit = isLite ? 50 : 400;
@@ -2342,7 +2358,7 @@ export default {
           `"lite":${isLite},` +
           `"personnelTotal":${canPers ? Number(dbStatus.totalPersonnel || 0) : 0},` +
           `"karanehTotal":${resolvedKarTotal},` +
-          `"payrollTotal":${checkPermission(authUser, 'payroll', 'view') ? Number(dbStatus.totalPayrollRecords || 0) : 0},` +
+          `"payrollTotal":${(isCeoOrSuper || checkPermission(authUser, 'payroll', 'view')) ? Number(dbStatus.totalPayrollRecords || 0) : 0},` +
           `"jobClassificationsTotal":${canJg ? Number(dbStatus.totalJobClassifications || 0) : 0},` +
           `"commitmentsTotal":${canCmt ? Number(dbStatus.totalCommitments || 0) : 0},` +
           `"unitReportsTotal":${resolvedUrTotal}` +
@@ -2353,7 +2369,7 @@ export default {
 
       // ================= AUDIT LOGS ROUTE =================
       if (path === '/audit-logs' && method === 'GET') {
-        if (!isSuperAdminUser(authUser) && !checkPermission(authUser, 'system', 'securityLogs')) {
+        if (!isCeoExecutiveUser(authUser) && !checkPermission(authUser, 'system', 'securityLogs')) {
           return forbidden(request, env, 'شما مجوز مشاهده گزارش امنیت و عملکرد کاربران را ندارید.');
         }
         const limit = Math.max(1, Math.min(500, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
@@ -2427,7 +2443,7 @@ export default {
 
       // ================= USERS ROUTES =================
       if (path === '/users' && method === 'GET') {
-        if (!checkPermission(authUser, 'users', 'view')) {
+        if (!canReadAllCompanyData(authUser, 'users', 'view')) {
           return jsonRes(request, env, { success: true, data: [], total: 0, limit: 0, offset: 0, hasMore: false });
         }
         const users = await getAllUsers(env.DB);
@@ -2747,11 +2763,11 @@ export default {
 
       // ================= PERSONNEL ROUTES =================
       if (path === '/personnel' && method === 'GET') {
-        if (!checkPermission(authUser, 'personnel', 'view')) {
+        if (!canReadAllCompanyData(authUser, 'personnel', 'view')) {
           return jsonRes(request, env, { success: true, data: [], total: 0, limit: 0, offset: 0, hasMore: false });
         }
-        const hideSalary = !checkPermission(authUser, 'personnel', 'viewSalary');
-        const hideDocs = !checkPermission(authUser, 'personnel', 'documents') || url.searchParams.get('lite') === '1';
+        const hideSalary = !canReadAllCompanyData(authUser, 'personnel', 'viewSalary');
+        const hideDocs = !canReadAllCompanyData(authUser, 'personnel', 'documents') || url.searchParams.get('lite') === '1';
         const selectExpr =
           hideSalary && hideDocs
             ? "CASE WHEN data_json LIKE '%\"documents\":%' AND json_valid(data_json) THEN json_set(json_remove(data_json, '$.documents'), '$.baseSalary', 0) WHEN json_valid(data_json) THEN json_set(data_json, '$.baseSalary', 0) ELSE data_json END"
@@ -3285,6 +3301,7 @@ export default {
       // ================= KARANEH ROUTES =================
       if (path === '/karaneh/unit-personnel' && method === 'GET') {
         const canAccess =
+          isCeoExecutiveUser(authUser) ||
           checkPermission(authUser, 'karaneh', 'view') ||
           checkPermission(authUser, 'karaneh', 'create') ||
           checkPermission(authUser, 'karaneh', 'edit') ||
@@ -3338,8 +3355,8 @@ export default {
       }
 
       if (path === '/karaneh' && method === 'GET') {
-        const canKarView = checkPermission(authUser, 'karaneh', 'view');
-        const canFinalView = checkPermission(authUser, 'finalKaraneh', 'view');
+        const canKarView = canReadAllCompanyData(authUser, 'karaneh', 'view');
+        const canFinalView = canReadAllCompanyData(authUser, 'finalKaraneh', 'view');
         if (!canKarView && !canFinalView) {
           return jsonRes(request, env, { success: true, data: [], total: 0, limit: 0, offset: 0, hasMore: false });
         }
@@ -3418,8 +3435,8 @@ export default {
       }
 
       if (path === '/karaneh/comparison' && method === 'GET') {
-        const canKarView = checkPermission(authUser, 'karaneh', 'view');
-        const canFinalView = checkPermission(authUser, 'finalKaraneh', 'view');
+        const canKarView = canReadAllCompanyData(authUser, 'karaneh', 'view');
+        const canFinalView = canReadAllCompanyData(authUser, 'finalKaraneh', 'view');
         if (!canKarView && !canFinalView) return forbidden(request, env);
         const currentPeriod = url.searchParams.get('currentPeriod') || '1403-08';
         const previousPeriod = url.searchParams.get('previousPeriod') || '1403-07';
@@ -4031,7 +4048,7 @@ export default {
 
       // ================= JOB GROUPS ROUTES =================
       if (path === '/job-groups' && method === 'GET') {
-        if (!checkPermission(authUser, 'jobGroups', 'view')) return jsonRes(request, env, { success: true, data: [] });
+        if (!canReadAllCompanyData(authUser, 'jobGroups', 'view')) return jsonRes(request, env, { success: true, data: [] });
         return jsonRes(request, env, { success: true, data: await getJsonRows(env.DB, 'job_groups') });
       }
 
@@ -4131,7 +4148,7 @@ export default {
 
       // ================= JOB CLASSIFICATIONS ROUTES =================
       if (path === '/job-classifications' && method === 'GET') {
-        if (!checkPermission(authUser, 'jobGroups', 'view')) return jsonRes(request, env, { success: true, data: [] });
+        if (!canReadAllCompanyData(authUser, 'jobGroups', 'view')) return jsonRes(request, env, { success: true, data: [] });
         const pg = parsePagination(url);
         if (pg.hasPagination) {
           const [countRow, rawArr] = await Promise.all([
@@ -4398,7 +4415,7 @@ export default {
 
       // ================= COMMITMENTS ROUTES =================
       if (path === '/commitments' && method === 'GET') {
-        if (!checkPermission(authUser, 'commitments', 'view')) return jsonRes(request, env, { success: true, data: [] });
+        if (!canReadAllCompanyData(authUser, 'commitments', 'view')) return jsonRes(request, env, { success: true, data: [] });
         const pg = parsePagination(url);
         if (pg.hasPagination) {
           const [countRow, rawArr] = await Promise.all([
@@ -4602,7 +4619,7 @@ export default {
 
       // ================= PAYROLL ROUTES =================
       if (path === '/payroll' && method === 'GET') {
-        if (!checkPermission(authUser, 'payroll', 'view')) return jsonRes(request, env, { success: true, data: [] });
+        if (!canReadAllCompanyData(authUser, 'payroll', 'view')) return jsonRes(request, env, { success: true, data: [] });
         const period = url.searchParams.get('period');
         const whereClause = period ? 'period = ?' : '';
         const binds = period ? [period] : [];
@@ -4832,7 +4849,7 @@ export default {
       if (path === '/mining-volumes' && method === 'GET') {
         if (!hasMiningOrUnitPerm(authUser, 'view')) return jsonRes(request, env, { success: true, data: [] });
         const period = url.searchParams.get('period');
-        const fullScope = isSuperAdminUser(authUser) || checkPermission(authUser, 'ceoDashboard', 'view');
+        const fullScope = isCeoExecutiveUser(authUser);
         const whereParts: string[] = [];
         const binds: any[] = [];
         if (period) {
@@ -5052,7 +5069,7 @@ export default {
       // ================= MINING MACHINERY ROUTES =================
       if (path === '/mining-machinery' && method === 'GET') {
         if (!hasMiningOrUnitPerm(authUser, 'view')) return jsonRes(request, env, { success: true, data: [] });
-        const fullScope = isSuperAdminUser(authUser) || checkPermission(authUser, 'ceoDashboard', 'view');
+        const fullScope = isCeoExecutiveUser(authUser);
         const f = !fullScope
           ? buildJsonLikeFilter([...getAllowedUnitsForUser(authUser), 'واحد تعمیرگاه و ماشین‌آلات سنگین', 'تعمیرگاه'])
           : { clause: '', binds: [] as string[] };
@@ -5295,7 +5312,7 @@ export default {
         if (!hasMiningOrUnitPerm(authUser, 'view')) return jsonRes(request, env, { success: true, data: [] });
         const period = url.searchParams.get('period');
         const unitName = url.searchParams.get('unitName');
-        const fullScope = isSuperAdminUser(authUser) || checkPermission(authUser, 'ceoDashboard', 'view');
+        const fullScope = isCeoExecutiveUser(authUser);
         const pg = parsePagination(url);
         const whereParts: string[] = [];
         const binds: any[] = [];

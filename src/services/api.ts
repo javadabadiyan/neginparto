@@ -14,7 +14,7 @@ import {
   SecurityAuditLog,
 } from '../types';
 import { embeddedDb } from './embeddedDb';
-import { normalizePermissions } from '../utils/permissions';
+import { normalizePermissions, isCeoExecutiveUser } from '../utils/permissions';
 
 export type StorageEngine = 'node' | 'php' | 'cloudflare' | 'indexeddb';
 
@@ -1861,10 +1861,11 @@ export const api = {
           storedUser = null;
         }
         const isSuper = Boolean(storedUser && (storedUser.role === 'super_admin' || storedUser.username === 'javadabadiyan'));
+        const isCeoOrSuper = isSuper || isCeoExecutiveUser(storedUser);
         const perms = storedUser ? normalizePermissions(storedUser.permissions) : null;
         const can = (section: string, action = 'view') => {
           if (!perms) return true;
-          if (isSuper) return true;
+          if (isCeoOrSuper) return true;
           return Boolean((perms as any)?.[section]?.[action]);
         };
         const canKaranehAny = can('karaneh', 'view') || can('finalKaraneh', 'view');

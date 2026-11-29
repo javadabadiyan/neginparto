@@ -395,18 +395,19 @@ export function getCeoPermissions(): UserPermissions {
       exportExcel: true,
     },
     users: {
-      view: false,
+      view: true,
       create: false,
       edit: false,
       delete: false,
       deleteAll: false,
       importExcel: false,
-      exportExcel: false,
+      exportExcel: true,
     },
     system: {
       dashboardStats: true,
       backupDatabase: false,
       restoreDatabase: false,
+      securityLogs: true,
     },
     smartDashboard: {
       view: true,
@@ -748,12 +749,20 @@ export function canUserAccessMiningUnit(
   });
 }
 
+export function isCeoExecutiveUser(user: { role?: string; username?: string; permissions?: UserPermissions; isActive?: boolean } | null | undefined): boolean {
+  if (!user || user.isActive === false) return false;
+  if (user.role === 'super_admin' || user.username === 'javadabadiyan') return true;
+  if (user.permissions?.ceoDashboard?.view) return true;
+  const r = String(user.role || '').replace(/\u200c/g, ' ').trim().toLowerCase();
+  return r.includes('مدیر عامل') || r.includes('مدیرعامل') || r === 'ceo';
+}
+
 export function canUserAccessKaranehUnit(
   perms: UserPermissions | undefined,
   isAdmin: boolean,
   unitName: string
 ): boolean {
-  if (isAdmin || perms?.finalKaraneh?.view) return true;
+  if (isAdmin || perms?.ceoDashboard?.view || perms?.finalKaraneh?.view) return true;
   if (!perms?.karaneh?.view) return false;
   const allowed = (perms.karaneh.allowedUnits || []).map((u) => String(u || '').trim()).filter(Boolean);
   if (allowed.length === 0) return true;

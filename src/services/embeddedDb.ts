@@ -192,8 +192,8 @@ function buildPresetPermissions(presetName: string): any {
       jobGroups: { view: true, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: true },
       commitments: { view: true, create: false, edit: false, delete: false, deleteAll: false, print: true, archive: false, importExcel: false, exportExcel: true },
       payroll: { view: true, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: true },
-      users: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false },
-      system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false, securityLogs: false },
+      users: { view: true, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: true },
+      system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false, securityLogs: true },
       smartDashboard: { view: true, exportExcel: true, print: true },
       ceoDashboard: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, print: true },
       unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, allowedUnits: [] },
@@ -598,6 +598,19 @@ function hasPerm(user: User | null, section: string, action: string): boolean {
   return Boolean(perms?.[section]?.[action] === true);
 }
 
+function isCeoExecutiveUserEmb(user: User | null): boolean {
+  if (!user || !user.isActive) return false;
+  if (isSuperAdmin(user)) return true;
+  const perms: any = normalizePermissions(user.permissions);
+  if (perms?.ceoDashboard?.view === true) return true;
+  const roleStr = String(user.role || '').replace(/\u200c/g, ' ').trim().toLowerCase();
+  return roleStr.includes('مدیر عامل') || roleStr.includes('مدیرعامل') || roleStr === 'ceo';
+}
+
+function canReadAllCompanyDataEmb(user: User | null, section: string, action = 'view'): boolean {
+  return hasPerm(user, section, action) || isCeoExecutiveUserEmb(user);
+}
+
 function getAllowedUnitsEmb(user: User | null): string[] {
   const raw = (user?.permissions as any)?.unitOperations?.allowedUnits;
   if (!Array.isArray(raw)) return [];
@@ -606,7 +619,7 @@ function getAllowedUnitsEmb(user: User | null): string[] {
 
 function isUnitAllowedEmb(user: User | null, unitName?: string): boolean {
   if (!user || !user.isActive) return false;
-  if (isSuperAdmin(user) || hasPerm(user, 'ceoDashboard', 'view')) return true;
+  if (isCeoExecutiveUserEmb(user)) return true;
   if (!hasPerm(user, 'unitOperations', 'view')) return false;
   const allowed = getAllowedUnitsEmb(user);
   if (allowed.length === 0) return true;
@@ -627,6 +640,7 @@ function isDispatchingOrUnitAllowedEmb(user: User | null, unitName?: string): bo
 }
 
 function hasMiningOrUnitPermEmb(user: User | null, action: string): boolean {
+  if (action === 'view' && isCeoExecutiveUserEmb(user)) return true;
   return hasPerm(user, 'ceoDashboard', action) || hasPerm(user, 'unitOperations', action);
 }
 
@@ -647,7 +661,7 @@ function getKaranehAllowedUnitsEmb(user: User | null): string[] {
 }
 
 function hasFullKaranehScopeEmb(user: User | null): boolean {
-  return Boolean(user && user.isActive && isSuperAdmin(user));
+  return Boolean(user && user.isActive && (isSuperAdmin(user) || isCeoExecutiveUserEmb(user)));
 }
 
 function isKaranehUnitAllowedEmb(user: User | null, unitName?: string): boolean {
@@ -1002,7 +1016,7 @@ export const embeddedDb = {
   async getUsers(): Promise<User[]> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    if (!hasPerm(auth, 'users', 'view')) return [];
+    if (!canReadAllCompanyDataEmb(auth, 'users', 'view')) return [];
     return db.users.map(stripPass);
   },
 
@@ -1216,9 +1230,9 @@ export const embeddedDb = {
   async getPersonnel(): Promise<Personnel[]> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    if (!hasPerm(auth, 'personnel', 'view')) return [];
-    const canSal = hasPerm(auth, 'personnel', 'viewSalary');
-    const canDocs = hasPerm(auth, 'personnel', 'documents');
+    if (!canReadAllCompanyDataEmb(auth, 'personnel', 'view')) return [];
+    const canSal = canReadAllCompanyDataEmb(auth, 'personnel', 'viewSalary');
+    const canDocs = canReadAllCompanyDataEmb(auth, 'personnel', 'documents');
     return db.personnel.map((p) => ({ ...p, baseSalary: canSal ? p.baseSalary : 0, documents: canDocs ? p.documents : undefined }));
   },
 
@@ -1529,13 +1543,13 @@ export const embeddedDb = {
   async getKaraneh(period?: string, scope?: 'all' | 'submitted'): Promise<KaranehRecord[]> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    const canKarView = hasPerm(auth, 'karaneh', 'view');
-    const canFinalView = hasPerm(auth, 'finalKaraneh', 'view');
+    const canKarView = canReadAllCompanyDataEmb(auth, 'karaneh', 'view');
+    const canFinalView = canReadAllCompanyDataEmb(auth, 'finalKaraneh', 'view');
     if (!canKarView && !canFinalView) return [];
     let rows = period ? db.karaneh.filter((k) => k.period === period) : db.karaneh;
     if (scope === 'submitted') {
       rows =
-        canFinalView || isSuperAdmin(auth)
+        canFinalView || hasFullKaranehScopeEmb(auth)
           ? rows.filter((k) => k.status === 'submitted')
           : rows.filter((k) => k.status === 'submitted' && isOwnKaranehRecordEmb(k, auth) && isKaranehUnitAllowedEmb(auth, k.department));
       return rows;
@@ -1553,13 +1567,13 @@ export const embeddedDb = {
   async getKaranehUnitPersonnel(): Promise<Personnel[]> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    if (!hasPerm(auth, 'karaneh', 'view') && !hasPerm(auth, 'finalKaraneh', 'view')) return [];
+    if (!isCeoExecutiveUserEmb(auth) && !hasPerm(auth, 'karaneh', 'view') && !hasPerm(auth, 'finalKaraneh', 'view')) return [];
     const filtered = hasFullKaranehScopeEmb(auth)
       ? db.personnel
       : db.personnel.filter((p) => isKaranehUnitAllowedEmb(auth, p.department));
     return filtered.map((p) => ({
       ...p,
-      baseSalary: hasPerm(auth, 'personnel', 'viewSalary') ? p.baseSalary : 0,
+      baseSalary: canReadAllCompanyDataEmb(auth, 'personnel', 'viewSalary') ? p.baseSalary : 0,
       documents: undefined,
       relatives: undefined,
     }));
@@ -1573,8 +1587,8 @@ export const embeddedDb = {
   }> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    const canKarView = hasPerm(auth, 'karaneh', 'view');
-    const canFinalView = hasPerm(auth, 'finalKaraneh', 'view');
+    const canKarView = canReadAllCompanyDataEmb(auth, 'karaneh', 'view');
+    const canFinalView = canReadAllCompanyDataEmb(auth, 'finalKaraneh', 'view');
     if (!canKarView && !canFinalView) {
       return {
         currentPeriod,
@@ -1978,7 +1992,7 @@ export const embeddedDb = {
   async getJobGroups(): Promise<JobGroup[]> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    if (!hasPerm(auth, 'jobGroups', 'view')) return [];
+    if (!canReadAllCompanyDataEmb(auth, 'jobGroups', 'view')) return [];
     return db.jobGroups;
   },
 
@@ -2086,7 +2100,7 @@ export const embeddedDb = {
   async getJobClassifications(): Promise<JobClassificationRecord[]> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    if (!hasPerm(auth, 'jobGroups', 'view')) return [];
+    if (!canReadAllCompanyDataEmb(auth, 'jobGroups', 'view')) return [];
     return db.jobClassifications;
   },
 
@@ -2249,7 +2263,7 @@ export const embeddedDb = {
   async getCommitments(): Promise<PersonnelCommitment[]> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    if (!hasPerm(auth, 'commitments', 'view')) return [];
+    if (!canReadAllCompanyDataEmb(auth, 'commitments', 'view')) return [];
     return db.commitments;
   },
 
@@ -2422,7 +2436,7 @@ export const embeddedDb = {
   async getPayroll(period?: string): Promise<PayrollRecord[]> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    if (!hasPerm(auth, 'payroll', 'view')) return [];
+    if (!canReadAllCompanyDataEmb(auth, 'payroll', 'view')) return [];
     return period ? db.payroll.filter((r) => r.period === period) : db.payroll;
   },
 
@@ -2584,7 +2598,7 @@ export const embeddedDb = {
     if (!hasMiningOrUnitPermEmb(auth, 'view')) return [];
     let list = db.miningVolumes || [];
     if (period) list = list.filter((v) => v.period === period);
-    if (!isSuperAdmin(auth) && !hasPerm(auth, 'ceoDashboard', 'view')) {
+    if (!isCeoExecutiveUserEmb(auth)) {
       list = list.filter((v) => isDispatchingOrUnitAllowedEmb(auth, v.unitName));
     }
     return list;
@@ -2745,7 +2759,7 @@ export const embeddedDb = {
     const auth = await getCurrentAuthUser(db);
     if (!hasMiningOrUnitPermEmb(auth, 'view')) return [];
     let list = db.miningMachinery || [];
-    if (!isSuperAdmin(auth) && !hasPerm(auth, 'ceoDashboard', 'view')) {
+    if (!isCeoExecutiveUserEmb(auth)) {
       list = list.filter((m) => isWorkshopOrUnitAllowedEmb(auth, m.unitName));
     }
     return list;
@@ -2930,7 +2944,7 @@ export const embeddedDb = {
     let list = db.unitReports || [];
     if (period) list = list.filter((r) => r.period === period);
     if (unitName) list = list.filter((r) => normPayrollKey(r.unitName) === normPayrollKey(unitName));
-    if (!isSuperAdmin(auth) && !hasPerm(auth, 'ceoDashboard', 'view')) {
+    if (!isCeoExecutiveUserEmb(auth)) {
       list = list.filter((r) => isUnitAllowedEmb(auth, r.unitName));
     }
     return list;
@@ -3109,7 +3123,7 @@ export const embeddedDb = {
   }): Promise<{ data: SecurityAuditLog[]; total: number; limit: number; offset: number; hasMore: boolean }> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    if (!isSuperAdmin(auth) && !hasPerm(auth, 'system', 'securityLogs')) {
+    if (!isCeoExecutiveUserEmb(auth) && !hasPerm(auth, 'system', 'securityLogs')) {
       throw new Error('عدم دسترسی مشاهده تاریخچه امنیت و عملکرد کاربران.');
     }
     let rows = Array.isArray(db.auditLogs) ? [...db.auditLogs] : [];
@@ -3145,7 +3159,8 @@ export const embeddedDb = {
   async getDatabaseStatus(): Promise<DatabaseStatus> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    const canStats = isSuperAdmin(auth) || hasPerm(auth, 'system', 'dashboardStats') || hasPerm(auth, 'system', 'backupDatabase') || hasPerm(auth, 'system', 'restoreDatabase');
+    const isCeoExec = isCeoExecutiveUserEmb(auth);
+    const canStats = isCeoExec || hasPerm(auth, 'system', 'dashboardStats') || hasPerm(auth, 'system', 'backupDatabase') || hasPerm(auth, 'system', 'restoreDatabase');
     const canPers = canStats || hasPerm(auth, 'personnel', 'view');
     const canKar = canStats || hasPerm(auth, 'karaneh', 'view') || hasPerm(auth, 'finalKaraneh', 'view');
     const canPay = canStats || hasPerm(auth, 'payroll', 'view');
@@ -3153,7 +3168,7 @@ export const embeddedDb = {
     const canJg = canStats || hasPerm(auth, 'jobGroups', 'view');
     const canCmt = canStats || hasPerm(auth, 'commitments', 'view');
     const canMining = canStats || hasMiningOrUnitPermEmb(auth, 'view');
-    const canAudit = isSuperAdmin(auth) || hasPerm(auth, 'system', 'securityLogs');
+    const canAudit = isCeoExec || hasPerm(auth, 'system', 'securityLogs');
     const approxBytes = canStats ? utf8Bytes(JSON.stringify(db)).length : 0;
     const totalActiveUsers = db.users.filter((u) => u.isActive !== false).length;
     const totalPersonnelWithDocs = db.personnel.filter((p) => {

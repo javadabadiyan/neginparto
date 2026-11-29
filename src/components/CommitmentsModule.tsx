@@ -15,7 +15,8 @@ import {
   Wallet,
   CheckSquare,
   RefreshCw,
-  AlertTriangle
+  AlertTriangle,
+  FileText
 } from 'lucide-react';
 import {
   PersonnelCommitment,
@@ -91,9 +92,98 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
   const [confirmBatchDeleteOpen, setConfirmBatchDeleteOpen] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
   const [printingCommitment, setPrintingCommitment] = useState<PersonnelCommitment | null>(null);
+  const [printMode, setPrintMode] = useState<'letterhead' | 'form'>('letterhead');
+  const [letterDraft, setLetterDraft] = useState<{
+    recipient: string;
+    subject: string;
+    honorific: 'آقای' | 'خانم';
+    fullName: string;
+    fatherName: string;
+    nationalId: string;
+    amount: number;
+    letterDate: string;
+    letterNumber: string;
+    signerName: string;
+    signerTitle: string;
+    usePreprintedMargin: boolean;
+  }>({
+    recipient: 'ریاست محترم بانک رفاه شعبه مرکزی سیرجان',
+    subject: 'تعهد حسابداری',
+    honorific: 'آقای',
+    fullName: 'مسعود زارعی',
+    fatherName: 'عبدالحسین',
+    nationalId: '3071150679',
+    amount: 3000000000,
+    letterDate: '',
+    letterNumber: '',
+    signerName: 'احسان شهسواری',
+    signerTitle: 'مدیر توسعه سرمایه انسانی، ایمنی و بهداشت',
+    usePreprintedMargin: true,
+  });
 
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [confirmDeleteAllOpen, setConfirmDeleteAllOpen] = useState(false);
+
+  const openLetterheadSampleModal = () => {
+    setPrintMode('letterhead');
+    setLetterDraft({
+      recipient: 'ریاست محترم بانک رفاه شعبه مرکزی سیرجان',
+      subject: 'تعهد حسابداری',
+      honorific: 'آقای',
+      fullName: 'مسعود زارعی',
+      fatherName: 'عبدالحسین',
+      nationalId: '3071150679',
+      amount: 3000000000,
+      letterDate: '',
+      letterNumber: '',
+      signerName: 'احسان شهسواری',
+      signerTitle: 'مدیر توسعه سرمایه انسانی، ایمنی و بهداشت',
+      usePreprintedMargin: true,
+    });
+    setPrintingCommitment({
+      id: '__sample_letter__',
+      personnelId: '',
+      personnelCode: '—',
+      personnelName: 'مسعود زارعی',
+      commitmentType: 'تعهد حسابداری',
+      amount: 3000000000,
+      previouslyTakenAmount: 0,
+      maxAllowedAmount: 3000000000,
+      startDate: new Date().toLocaleDateString('fa-IR'),
+      endDate: '—',
+      status: 'جاری و معتبر',
+      isArchived: false,
+      guarantorName: '',
+      notes: '',
+    });
+  };
+
+  const openCommitmentPrintModal = (c: PersonnelCommitment) => {
+    const matchedPerson =
+      (c.personnelId && personnelList.find((p) => p.id === c.personnelId)) ||
+      personnelList.find(
+        (p) => normalizeDuplicateKey(p.personnelCode) === normalizeDuplicateKey(c.personnelCode)
+      );
+    const isFemale =
+      String(matchedPerson?.gender || '').includes('زن') ||
+      String(matchedPerson?.gender || '').includes('مونث');
+    setPrintMode(c.commitmentType === 'تعهد حسابداری' ? 'letterhead' : 'form');
+    setLetterDraft({
+      recipient: 'ریاست محترم بانک رفاه شعبه مرکزی سیرجان',
+      subject: c.commitmentType || 'تعهد حسابداری',
+      honorific: isFemale ? 'خانم' : 'آقای',
+      fullName: c.personnelName || matchedPerson?.fullName || '',
+      fatherName: matchedPerson?.fatherName || '',
+      nationalId: matchedPerson?.nationalId || '',
+      amount: Number(c.amount || 0),
+      letterDate: c.startDate || '',
+      letterNumber: c.archiveCode || '',
+      signerName: 'احسان شهسواری',
+      signerTitle: 'مدیر توسعه سرمایه انسانی، ایمنی و بهداشت',
+      usePreprintedMargin: true,
+    });
+    setPrintingCommitment(c);
+  };
 
   useEffect(() => {
     const validIds = new Set(commitments.map(c => c.id));
@@ -399,6 +489,15 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
               <span>حذف کل جدول تعهدات</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={openLetterheadSampleModal}
+            className="flex items-center gap-1.5 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-xl text-xs font-bold transition-colors border border-amber-300 cursor-pointer"
+          >
+            <FileText className="w-3.5 h-3.5 text-amber-700" />
+            <span>نمونه نامه تعهد حسابداری (کاغذ آرم‌دار)</span>
+          </button>
 
           {canCreate && (
             <button
@@ -737,9 +836,9 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
                         <div className="flex items-center justify-center gap-1">
                           {canPrint && (
                             <button
-                              onClick={() => setPrintingCommitment(c)}
-                              title="چاپ تعهد حسابداری"
-                              className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                              onClick={() => openCommitmentPrintModal(c)}
+                              title="چاپ نامه تعهد حسابداری (کاغذ آرم‌دار) / فرم تعهد"
+                              className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
                             >
                               <Printer className="w-4 h-4" />
                             </button>
@@ -1013,107 +1112,338 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
         </div>
       )}
 
-      {/* Printable Accounting Commitment Sheet Modal */}
+      {/* Printable Accounting Commitment Sheet Modal (Letterhead Letter + Full Form) */}
       {printingCommitment && (
         <div className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-2 sm:p-4 overflow-y-auto print:static print:bg-white print:p-0">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-300 w-full max-w-3xl overflow-hidden my-4 print-sheet">
-            <div className="bg-slate-900 text-white p-4 flex items-center justify-between no-print">
-              <span className="font-bold text-sm">پیش‌نمایش چاپ رسمی تعهدنامه حسابداری</span>
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-300 w-full max-w-4xl overflow-hidden my-4 max-h-[94vh] flex flex-col print:max-h-none print:border-0 print:shadow-none print:rounded-none print-sheet">
+            <div className="bg-slate-900 text-white p-4 flex flex-wrap items-center justify-between gap-2 shrink-0 no-print">
               <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-amber-400" />
+                <span className="font-bold text-sm">
+                  {printMode === 'letterhead'
+                    ? 'نامه تعهد حسابداری جهت چاپ بر روی کاغذ آرم‌دار شرکت'
+                    : 'پیش‌نمایش چاپ فرم مشخصات تعهدنامه حسابداری'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center bg-slate-800 p-0.5 rounded-lg text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setPrintMode('letterhead')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${
+                      printMode === 'letterhead' ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    نامه کاغذ آرم‌دار
+                  </button>
+                  {printingCommitment.id !== '__sample_letter__' && (
+                    <button
+                      type="button"
+                      onClick={() => setPrintMode('form')}
+                      className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${
+                        printMode === 'form' ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      فرم کامل تعهد
+                    </button>
+                  )}
+                </div>
                 <button
+                  type="button"
                   onClick={() => window.print()}
-                  className="flex items-center gap-1.5 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold"
+                  className="flex items-center gap-1.5 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>چاپ برگه (Print)</span>
+                  <span>چاپ بر روی کاغذ آرم‌دار</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setPrintingCommitment(null)}
-                  className="p-1.5 text-slate-300 hover:text-white rounded-lg"
+                  className="p-1.5 text-slate-300 hover:text-white rounded-lg cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
 
-            {/* Formal A4 Document Content */}
-            <div className="p-6 sm:p-10 space-y-6 text-slate-900 text-xs sm:text-sm leading-relaxed">
-              <div className="border-b-2 border-slate-800 pb-4 flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-extrabold text-slate-900">فرم رسمی تعهد حسابداری و مالی پرسنل</h2>
-                  <p className="text-xs text-slate-600 mt-1">امور کارگزینی و واحد حسابداری منابع انسانی</p>
+            {printMode === 'letterhead' && (
+              <div className="bg-slate-50 border-b border-slate-200 p-4 space-y-3 text-xs shrink-0 no-print">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800">
+                    ویرایش مشخصات نامه قبل از چاپ بر روی کاغذ آرم‌دار شرکت:
+                  </span>
+                  <label className="flex items-center gap-2 cursor-pointer select-none text-[11px] font-semibold text-slate-700 bg-white px-2.5 py-1 rounded-lg border border-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={letterDraft.usePreprintedMargin}
+                      onChange={(e) =>
+                        setLetterDraft((prev) => ({ ...prev, usePreprintedMargin: e.target.checked }))
+                      }
+                      className="w-3.5 h-3.5 rounded text-indigo-600"
+                    />
+                    <span>در نظر گرفتن فاصله بالای کاغذ آرم‌دار چاپی (۴۰ میلی‌متر)</span>
+                  </label>
                 </div>
-                <div className="text-left text-xs space-y-1 persian-num">
-                  <div>تاریخ تنظیم: <b>{toPersianDigits(printingCommitment.startDate)}</b></div>
-                  <div>تاریخ سررسید: <b>{toPersianDigits(printingCommitment.endDate)}</b></div>
-                  {printingCommitment.archiveCode && (
-                    <div>کد بایگانی: <b>{toPersianDigits(printingCommitment.archiveCode)}</b></div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">خطاب به (گیرنده نامه)</label>
+                    <input
+                      type="text"
+                      value={letterDraft.recipient}
+                      onChange={(e) => setLetterDraft((p) => ({ ...p, recipient: e.target.value }))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">موضوع نامه</label>
+                    <input
+                      type="text"
+                      value={letterDraft.subject}
+                      onChange={(e) => setLetterDraft((p) => ({ ...p, subject: e.target.value }))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">مبلغ وام / تعهد (ریال)</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={toPersianDigits(letterDraft.amount || 0)}
+                      onChange={(e) => {
+                        const clean = toEnglishDigits(e.target.value).replace(/[^\d]/g, '');
+                        setLetterDraft((p) => ({ ...p, amount: Number(clean || 0) }));
+                      }}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900 persian-num font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">عنوان</label>
+                    <select
+                      value={letterDraft.honorific}
+                      onChange={(e) =>
+                        setLetterDraft((p) => ({ ...p, honorific: e.target.value as 'آقای' | 'خانم' }))
+                      }
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900"
+                    >
+                      <option value="آقای">آقای</option>
+                      <option value="خانم">خانم</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">نام و نام خانوادگی</label>
+                    <input
+                      type="text"
+                      value={letterDraft.fullName}
+                      onChange={(e) => setLetterDraft((p) => ({ ...p, fullName: e.target.value }))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">نام پدر</label>
+                    <input
+                      type="text"
+                      value={letterDraft.fatherName}
+                      onChange={(e) => setLetterDraft((p) => ({ ...p, fatherName: e.target.value }))}
+                      placeholder="مثال: عبدالحسین"
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">کد ملی</label>
+                    <input
+                      type="text"
+                      value={toPersianDigits(letterDraft.nationalId)}
+                      onChange={(e) =>
+                        setLetterDraft((p) => ({ ...p, nationalId: toEnglishDigits(e.target.value) }))
+                      }
+                      placeholder="3071150679"
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900 persian-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">شماره نامه (اختیاری)</label>
+                    <input
+                      type="text"
+                      value={toPersianDigits(letterDraft.letterNumber)}
+                      onChange={(e) => setLetterDraft((p) => ({ ...p, letterNumber: toEnglishDigits(e.target.value) }))}
+                      placeholder="روی سربرگ"
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900 persian-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">تاریخ نامه (اختیاری)</label>
+                    <input
+                      type="text"
+                      value={toPersianDigits(letterDraft.letterDate)}
+                      onChange={(e) => setLetterDraft((p) => ({ ...p, letterDate: toEnglishDigits(e.target.value) }))}
+                      placeholder="روی سربرگ"
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900 persian-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">نام امضاکننده</label>
+                    <input
+                      type="text"
+                      value={letterDraft.signerName}
+                      onChange={(e) => setLetterDraft((p) => ({ ...p, signerName: e.target.value }))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">سمت امضاکننده</label>
+                    <input
+                      type="text"
+                      value={letterDraft.signerTitle}
+                      onChange={(e) => setLetterDraft((p) => ({ ...p, signerTitle: e.target.value }))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Printable Body */}
+            <div className="overflow-y-auto flex-1 bg-slate-100/70 p-3 sm:p-6 print:overflow-visible print:bg-white print:p-0">
+              {printMode === 'letterhead' ? (
+                <div
+                  dir="rtl"
+                  className={`mx-auto bg-white text-slate-950 border border-slate-200 shadow-xs rounded-xl px-8 sm:px-14 pb-16 print:border-0 print:shadow-none print:rounded-none print:px-10 ${
+                    letterDraft.usePreprintedMargin
+                      ? 'pt-24 sm:pt-28 print:pt-[42mm]'
+                      : 'pt-8 sm:pt-10 print:pt-[14mm]'
+                  }`}
+                >
+                  {(letterDraft.letterNumber || letterDraft.letterDate) && (
+                    <div className="flex justify-end mb-6 text-xs text-slate-800 persian-num">
+                      <div className="space-y-1 text-right min-w-[140px]">
+                        {letterDraft.letterDate && (
+                          <div>تاریخ: <b>{toPersianDigits(letterDraft.letterDate)}</b></div>
+                        )}
+                        {letterDraft.letterNumber && (
+                          <div>شماره: <b>{toPersianDigits(letterDraft.letterNumber)}</b></div>
+                        )}
+                      </div>
+                    </div>
                   )}
-                </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-300 text-xs persian-num">
-                <div>نام و نام خانوادگی متعهد: <b>{printingCommitment.personnelName}</b></div>
-                <div>کد پرسنلی: <b>{toPersianDigits(printingCommitment.personnelCode)}</b></div>
-                <div>نوع تعهد: <b>{printingCommitment.commitmentType}</b></div>
-                <div>نام ضامن: <b>{printingCommitment.guarantorName || 'ندارد'}</b></div>
-              </div>
+                  <div className="space-y-4 text-[14px] sm:text-[15px] leading-9 text-slate-950 persian-num">
+                    <div className="font-extrabold text-[15px] sm:text-[16px]">
+                      {letterDraft.recipient}
+                    </div>
+                    <div className="font-bold">
+                      موضوع: {letterDraft.subject || 'تعهد حسابداری'}
+                    </div>
+                    <div className="font-bold pt-1">
+                      با سلام و احترام
+                    </div>
+                    <p className="text-justify leading-9">
+                      حسابداری این شرکت تعهد می‌نماید در صورت عدم پرداخت اقساط وام به مبلغ{' '}
+                      <b>
+                        {toPersianDigits(Number(letterDraft.amount || 0).toLocaleString('en-US')).replace(/,/g, '،')} ریال
+                      </b>{' '}
+                      بنام {letterDraft.honorific}{' '}
+                      <b>{letterDraft.fullName || '................'}</b>{' '}
+                      فرزند{' '}
+                      <b>{letterDraft.fatherName || '................'}</b>{' '}
+                      با کد ملی{' '}
+                      <b>{toPersianDigits(letterDraft.nationalId || '................')}</b>{' '}
+                      از حقوق نامبرده مادامیکه در این شرکت شاغل باشد بعد از اعلام بانک و با رعایت سقف قانونی کسر و به حساب آن بانک واریز نماید.
+                    </p>
+                    <p className="pr-4 font-medium">
+                      این نامه بدون مهر برجسته فاقد اعتبار می‌باشد.
+                    </p>
+                  </div>
 
-              <div className="space-y-2 text-justify leading-7">
-                <p>
-                  اینجانب <b className="mx-1">{printingCommitment.personnelName}</b> با کد پرسنلی{' '}
-                  <b className="persian-num mx-1">{toPersianDigits(printingCommitment.personnelCode)}</b>، متعهد می‌گردم مبلغ{' '}
-                  <b className="persian-num mx-1">{formatRial(printingCommitment.amount)}</b> (به حروف:{' '}
-                  <b>{numberToPersianWords(printingCommitment.amount)} ریال</b>) بابت{' '}
-                  <b>{printingCommitment.commitmentType}</b> را در چارچوب ضوابط مالی و حسابداری سازمان تعهد نموده و در صورت عدم تسویه تا تاریخ{' '}
-                  <b className="persian-num">{toPersianDigits(printingCommitment.endDate)}</b>، واحد حسابداری مجاز به کسر از حقوق، کارانه و مزایای اینجانب می‌باشد.
-                </p>
-                {printingCommitment.notes && (
-                  <p className="text-xs text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-200">
-                    <b>توضیحات تکمیلی:</b> {printingCommitment.notes}
-                  </p>
-                )}
-              </div>
+                  <div className="mt-14 flex justify-end pl-4 sm:pl-10">
+                    <div className="text-center space-y-2 min-w-[230px] text-[14px] sm:text-[15px]">
+                      <div className="font-bold">با تشکر</div>
+                      <div className="font-extrabold pt-2">{letterDraft.signerName}</div>
+                      <div className="font-bold text-slate-800">{letterDraft.signerTitle}</div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Formal A4 Document Content (Full Form) */
+                <div className="bg-white p-6 sm:p-10 space-y-6 text-slate-900 text-xs sm:text-sm leading-relaxed rounded-xl border border-slate-200 print:border-0 print:p-0">
+                  <div className="border-b-2 border-slate-800 pb-4 flex items-center justify-between">
+                    <div>
+                      <h2 className="text-lg font-extrabold text-slate-900">فرم رسمی تعهد حسابداری و مالی پرسنل</h2>
+                      <p className="text-xs text-slate-600 mt-1">امور کارگزینی و واحد حسابداری منابع انسانی</p>
+                    </div>
+                    <div className="text-left text-xs space-y-1 persian-num">
+                      <div>تاریخ تنظیم: <b>{toPersianDigits(printingCommitment.startDate)}</b></div>
+                      <div>تاریخ سررسید: <b>{toPersianDigits(printingCommitment.endDate)}</b></div>
+                      {printingCommitment.archiveCode && (
+                        <div>کد بایگانی: <b>{toPersianDigits(printingCommitment.archiveCode)}</b></div>
+                      )}
+                    </div>
+                  </div>
 
-              {/* Financial Quota Box */}
-              <div className="grid grid-cols-3 gap-3 border border-slate-300 rounded-xl p-4 bg-slate-50/70 text-xs persian-num">
-                <div>
-                  <span className="text-slate-600 block">قبلاً دریافت‌شده:</span>
-                  <b className="text-slate-900">{formatRial(printingCommitment.previouslyTakenAmount || 0)}</b>
-                </div>
-                <div>
-                  <span className="text-slate-600 block">تعهد فعلی:</span>
-                  <b className="text-slate-900">{formatRial(printingCommitment.amount)}</b>
-                </div>
-                <div>
-                  <span className="text-slate-600 block">مانده قابل دریافت از سقف:</span>
-                  <b className="text-slate-900">
-                    {printingCommitment.maxAllowedAmount && printingCommitment.maxAllowedAmount > 0
-                      ? formatRial(computeRemaining(printingCommitment))
-                      : 'تعیین نشده'}
-                  </b>
-                </div>
-              </div>
+                  <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-300 text-xs persian-num">
+                    <div>نام و نام خانوادگی متعهد: <b>{printingCommitment.personnelName}</b></div>
+                    <div>کد پرسنلی: <b>{toPersianDigits(printingCommitment.personnelCode)}</b></div>
+                    <div>نوع تعهد: <b>{printingCommitment.commitmentType}</b></div>
+                    <div>نام ضامن: <b>{printingCommitment.guarantorName || 'ندارد'}</b></div>
+                  </div>
 
-              {/* Signature Blocks */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-8 text-center text-xs">
-                <div className="border-t border-slate-400 pt-2">
-                  <div className="font-bold">امضاء و اثر انگشت متعهد</div>
-                  <div className="text-slate-500 mt-1">{printingCommitment.personnelName}</div>
+                  <div className="space-y-2 text-justify leading-7">
+                    <p>
+                      اینجانب <b className="mx-1">{printingCommitment.personnelName}</b> با کد پرسنلی{' '}
+                      <b className="persian-num mx-1">{toPersianDigits(printingCommitment.personnelCode)}</b>، متعهد می‌گردم مبلغ{' '}
+                      <b className="persian-num mx-1">{formatRial(printingCommitment.amount)}</b> (به حروف:{' '}
+                      <b>{numberToPersianWords(printingCommitment.amount)} ریال</b>) بابت{' '}
+                      <b>{printingCommitment.commitmentType}</b> را در چارچوب ضوابط مالی و حسابداری سازمان تعهد نموده و در صورت عدم تسویه تا تاریخ{' '}
+                      <b className="persian-num">{toPersianDigits(printingCommitment.endDate)}</b>، واحد حسابداری مجاز به کسر از حقوق، کارانه و مزایای اینجانب می‌باشد.
+                    </p>
+                    {printingCommitment.notes && (
+                      <p className="text-xs text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                        <b>توضیحات تکمیلی:</b> {printingCommitment.notes}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Financial Quota Box */}
+                  <div className="grid grid-cols-3 gap-3 border border-slate-300 rounded-xl p-4 bg-slate-50/70 text-xs persian-num">
+                    <div>
+                      <span className="text-slate-600 block">قبلاً دریافت‌شده:</span>
+                      <b className="text-slate-900">{formatRial(printingCommitment.previouslyTakenAmount || 0)}</b>
+                    </div>
+                    <div>
+                      <span className="text-slate-600 block">تعهد فعلی:</span>
+                      <b className="text-slate-900">{formatRial(printingCommitment.amount)}</b>
+                    </div>
+                    <div>
+                      <span className="text-slate-600 block">مانده قابل دریافت از سقف:</span>
+                      <b className="text-slate-900">
+                        {printingCommitment.maxAllowedAmount && printingCommitment.maxAllowedAmount > 0
+                          ? formatRial(computeRemaining(printingCommitment))
+                          : 'تعیین نشده'}
+                      </b>
+                    </div>
+                  </div>
+
+                  {/* Signature Blocks */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-8 text-center text-xs">
+                    <div className="border-t border-slate-400 pt-2">
+                      <div className="font-bold">امضاء و اثر انگشت متعهد</div>
+                      <div className="text-slate-500 mt-1">{printingCommitment.personnelName}</div>
+                    </div>
+                    <div className="border-t border-slate-400 pt-2">
+                      <div className="font-bold">امضاء ضامن</div>
+                      <div className="text-slate-500 mt-1">{printingCommitment.guarantorName || '—'}</div>
+                    </div>
+                    <div className="border-t border-slate-400 pt-2">
+                      <div className="font-bold">تایید واحد حسابداری</div>
+                      <div className="text-slate-500 mt-1">مهر و امضاء</div>
+                    </div>
+                    <div className="border-t border-slate-400 pt-2">
+                      <div className="font-bold">تایید امور کارگزینی</div>
+                      <div className="text-slate-500 mt-1">مهر و امضاء</div>
+                    </div>
+                  </div>
                 </div>
-                <div className="border-t border-slate-400 pt-2">
-                  <div className="font-bold">امضاء ضامن</div>
-                  <div className="text-slate-500 mt-1">{printingCommitment.guarantorName || '—'}</div>
-                </div>
-                <div className="border-t border-slate-400 pt-2">
-                  <div className="font-bold">تایید واحد حسابداری</div>
-                  <div className="text-slate-500 mt-1">مهر و امضاء</div>
-                </div>
-                <div className="border-t border-slate-400 pt-2">
-                  <div className="font-bold">تایید امور کارگزینی</div>
-                  <div className="text-slate-500 mt-1">مهر و امضاء</div>
-                </div>
-              </div>
+              )}
             </div>
           </div>
         </div>

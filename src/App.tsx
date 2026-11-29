@@ -34,7 +34,7 @@ import {
   DatabaseStatus,
   CeoProfileInfo
 } from './types';
-import { normalizePermissions, getFullAdminPermissions, getFirstAccessibleTab } from './utils/permissions';
+import { normalizePermissions, getFullAdminPermissions, getFirstAccessibleTab, isCeoExecutiveUser } from './utils/permissions';
 import { buildEditorStamp } from './utils/audit';
 import { toEnglishDigits } from './utils/persian';
 import { parseYearMonthToPeriod } from './utils/payrollColumns';
@@ -156,11 +156,12 @@ export default function App() {
           if (sv) lastSyncVersionRef.current = String(sv);
         }
         const isAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'javadabadiyan';
+        const isCeoExec = isCeoExecutiveUser(currentUser);
         const perms = currentUser
           ? (isAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions))
           : null;
         const docsCount = Number((latestStatus as any)?.totalPersonnelWithDocs ?? (dbStatus as any)?.totalPersonnelWithDocs ?? 0);
-        if (docsCount > 0 && (isAdmin || perms?.personnel?.documents)) {
+        if (docsCount > 0 && (isAdmin || isCeoExec || perms?.personnel?.documents)) {
           api.getPersonnel({ lite: false }).then((fullList) => {
             if (Array.isArray(fullList) && fullList.length > 0) {
               setPersonnelList(fullList);
@@ -560,15 +561,18 @@ export default function App() {
       // Phase 2: Hydrate ONLY skipped heavy slices (payroll / scanned docs) in background without blocking main tables
       if (bundle.isLite && !isBatchImportActive()) {
         const isAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'javadabadiyan';
+        const isCeoExec = isCeoExecutiveUser(currentUser);
         const perms = currentUser
           ? isAdmin
             ? getFullAdminPermissions()
             : normalizePermissions(currentUser.permissions)
           : null;
         const needPayroll =
-          Number(bundle.dbStatus?.totalPayrollRecords || 0) > 0 && Boolean(isAdmin || perms?.payroll?.view || perms?.ceoDashboard?.view);
+          Number(bundle.dbStatus?.totalPayrollRecords || 0) > 0 &&
+          Boolean(isAdmin || isCeoExec || perms?.payroll?.view || perms?.ceoDashboard?.view);
         const needDocs =
-          Number(bundle.dbStatus?.totalPersonnelWithDocs || 0) > 0 && Boolean(isAdmin || perms?.personnel?.documents);
+          Number(bundle.dbStatus?.totalPersonnelWithDocs || 0) > 0 &&
+          Boolean(isAdmin || isCeoExec || perms?.personnel?.documents || perms?.ceoDashboard?.view);
 
         if (needPayroll || needDocs) {
           Promise.allSettled([
@@ -637,13 +641,14 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) return;
     const isAdmin = currentUser.role === 'super_admin' || currentUser.username === 'javadabadiyan';
+    const isCeoExec = isCeoExecutiveUser(currentUser);
     const perms = isAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions);
     const isPermitted =
       isAdmin ||
-      (activeTab === 'dashboard' && perms.system?.dashboardStats) ||
-      (activeTab === 'smart-dashboard' && perms.smartDashboard?.view) ||
-      (activeTab === 'ceo-dashboard' && perms.ceoDashboard?.view) ||
-      (activeTab === 'unit-operations' && perms.unitOperations?.view) ||
+      (activeTab === 'dashboard' && (perms.system?.dashboardStats || isCeoExec)) ||
+      (activeTab === 'smart-dashboard' && (perms.smartDashboard?.view || isCeoExec)) ||
+      (activeTab === 'ceo-dashboard' && (perms.ceoDashboard?.view || isCeoExec)) ||
+      (activeTab === 'unit-operations' && (perms.unitOperations?.view || isCeoExec)) ||
       (activeTab === 'personnel' && perms.personnel?.view) ||
       (activeTab === 'karaneh' && perms.karaneh?.view) ||
       (activeTab === 'final-karaneh' && perms.finalKaraneh?.view) ||
@@ -667,8 +672,9 @@ export default function App() {
     if (payrollList.length > 0) return;
     if (Number(dbStatus?.totalPayrollRecords || 0) <= 0) return;
     const isAdmin = currentUser.role === 'super_admin' || currentUser.username === 'javadabadiyan';
+    const isCeoExec = isCeoExecutiveUser(currentUser);
     const perms = isAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions);
-    if (!isAdmin && !perms.payroll?.view && !perms.ceoDashboard?.view) return;
+    if (!isAdmin && !isCeoExec && !perms.payroll?.view && !perms.ceoDashboard?.view) return;
     api.getPayroll()
       .then((payData) => {
         if (!isBatchImportActive() && Array.isArray(payData)) setPayrollList(payData);
@@ -2702,6 +2708,7 @@ export default function App() {
 
   // Permissions check
   const isSuperAdmin = currentUser.role === 'super_admin' || currentUser.username === 'javadabadiyan';
+  const isCeoExec = isCeoExecutiveUser(currentUser);
   const userPerms = isSuperAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions);
 
   const canManagePersonnel = isSuperAdmin || (userPerms.personnel.create || userPerms.personnel.edit);
@@ -2841,7 +2848,7 @@ export default function App() {
             )}
 
             {activeTab === 'ceo-dashboard' && (
-              (isSuperAdmin || userPerms.ceoDashboard?.view) ? (
+              (isSuperAdmin || isCeoExec || userPerms.ceoDashboard?.view) ? (
                 <CeoDashboardModule
                   users={users}
                   currentUser={currentUser}
@@ -3084,7 +3091,7 @@ export default function App() {
             )}
 
             {activeTab === 'users' && (
-              (isSuperAdmin || userPerms.users.view || userPerms.system?.securityLogs) ? (
+              (isSuperAdmin || userPerms.users.view || userPerms.system?.securityLogs || isCeoExec) ? (
                 <UsersModule
                   users={users}
                   currentUser={currentUser}
@@ -3095,7 +3102,7 @@ export default function App() {
                   onBatchImportUsers={handleBatchImportUsers}
                   granularPermissions={userPerms.users}
                   canViewUsers={isSuperAdmin || Boolean(userPerms.users?.view)}
-                  canViewSecurityLogs={isSuperAdmin || Boolean(userPerms.system?.securityLogs)}
+                  canViewSecurityLogs={isSuperAdmin || isCeoExec || Boolean(userPerms.system?.securityLogs)}
                   onRefreshData={() => handleManualRefreshData('users')}
                   isRefreshing={syncingData}
                 />
