@@ -280,11 +280,11 @@ export async function detectStorageEngine(): Promise<StorageEngine> {
 
   if (!engineDetectPromise) {
     engineDetectPromise = (async () => {
-      if (await probeJsonEndpoint('./api/health', 'node', 2500)) {
+      if (await probeJsonEndpoint('./api/health', 'node', 1200)) {
         detectedEngine = 'node';
         return 'node';
       }
-      if (await probeJsonEndpoint('./api.php?r=/health', 'php', 2500)) {
+      if (await probeJsonEndpoint('./api.php?r=/health', 'php', 1200)) {
         detectedEngine = 'php';
         return 'php';
       }
@@ -1830,8 +1830,8 @@ export const api = {
 
     if (engine === 'cloudflare') {
       const json = await callBackend(wantLite ? '/bootstrap?lite=1' : '/bootstrap', {
-        timeoutMs: wantLite ? 22000 : 45000,
-        retries: wantLite ? 1 : 2,
+        timeoutMs: wantLite ? 11000 : 45000,
+        retries: wantLite ? 0 : 2,
       });
 
       let d: any = null;
@@ -2204,10 +2204,16 @@ export const api = {
           });
         }
 
-        // Run domain hydration sequentially in priority order so mobile connections never choke on 10 concurrent streams
+        // Hydrate priority-0 active view first, then run remaining background domain slices in pairs of 2 for fast multi-device load
         tasks.sort((a, b) => a.priority - b.priority);
-        for (const task of tasks) {
-          await task.run();
+        const primaryTasks = tasks.filter((t) => t.priority === 0);
+        const secondaryTasks = tasks.filter((t) => t.priority > 0);
+        if (primaryTasks.length > 0) {
+          await Promise.allSettled(primaryTasks.map((t) => t.run()));
+        }
+        for (let i = 0; i < secondaryTasks.length; i += 2) {
+          const pair = secondaryTasks.slice(i, i + 2);
+          await Promise.allSettled(pair.map((t) => t.run()));
         }
 
         return {

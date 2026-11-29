@@ -36,6 +36,7 @@ import {
 } from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
 import { TablePagination } from './TablePagination';
+import { EditorStampCell } from './EditorStampCell';
 import { buildDuplicateIndex, normalizeDuplicateKey } from '../utils/duplicates';
 
 interface CommitmentsModuleProps {
@@ -621,13 +622,14 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
                 <th className="py-3 px-3">تاریخ سررسید</th>
                 <th className="py-3 px-3">نام ضامن</th>
                 <th className="py-3 px-3 text-center">وضعیت / بایگانی</th>
+                <th className="py-3 px-3">ثبت / آخرین ویرایش</th>
                 <th className="py-3 px-3 text-center w-36">عملیات و چاپ</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={canDelete ? 13 : 12} className="py-12 text-center text-slate-600">
+                  <td colSpan={canDelete ? 14 : 13} className="py-12 text-center text-slate-600">
                     تعهدی با شرایط انتخاب‌شده یافت نشد.
                   </td>
                 </tr>
@@ -727,6 +729,9 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
                             </span>
                           )}
                         </div>
+                      </td>
+                      <td className="py-3.5 px-3">
+                        <EditorStampCell record={c} />
                       </td>
                       <td className="py-3.5 px-3 text-center">
                         <div className="flex items-center justify-center gap-1">

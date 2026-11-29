@@ -14,6 +14,7 @@ import {
   exportCeoVolumesToExcel,
 } from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
+import { EditorStampCell } from './EditorStampCell';
 import {
   ResponsiveContainer,
   BarChart,
@@ -47,34 +48,41 @@ import {
 interface CeoVolumesPanelProps {
   records: MiningVolumeRecord[];
   unitNames: string[];
-  canCreate: boolean;
-  canEdit: boolean;
-  canDelete: boolean;
-  canDeleteAll: boolean;
-  canImportExcel: boolean;
-  canExportExcel: boolean;
-  onSave: (record: Partial<MiningVolumeRecord>) => Promise<{ success: boolean; message?: string }>;
-  onBatchImport: (items: any[]) => Promise<{ success: boolean; message?: string }>;
-  onDelete: (id: string) => Promise<void>;
-  onBatchDelete: (ids: string[]) => Promise<void>;
-  onDeleteAll: () => Promise<void>;
+  readOnly?: boolean;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
+  canDeleteAll?: boolean;
+  canImportExcel?: boolean;
+  canExportExcel?: boolean;
+  onSave?: (record: Partial<MiningVolumeRecord>) => Promise<{ success: boolean; message?: string }>;
+  onBatchImport?: (items: any[]) => Promise<{ success: boolean; message?: string }>;
+  onDelete?: (id: string) => Promise<void>;
+  onBatchDelete?: (ids: string[]) => Promise<void>;
+  onDeleteAll?: () => Promise<void>;
 }
 
 export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
   records,
   unitNames,
-  canCreate,
-  canEdit,
-  canDelete,
-  canDeleteAll,
-  canImportExcel,
-  canExportExcel,
+  readOnly = false,
+  canCreate = false,
+  canEdit = false,
+  canDelete = false,
+  canDeleteAll = false,
+  canImportExcel = false,
+  canExportExcel = true,
   onSave,
   onBatchImport,
   onDelete,
   onBatchDelete,
   onDeleteAll,
 }) => {
+  const effectiveCanCreate = !readOnly && canCreate && Boolean(onSave);
+  const effectiveCanEdit = !readOnly && canEdit && Boolean(onSave);
+  const effectiveCanDelete = !readOnly && canDelete && Boolean(onDelete);
+  const effectiveCanDeleteAll = !readOnly && canDeleteAll && Boolean(onDeleteAll);
+  const effectiveCanImportExcel = !readOnly && canImportExcel && Boolean(onBatchImport);
   const availablePeriods = useMemo(() => {
     const set = new Set<string>(records.map((r) => r.period).filter(Boolean));
     if (set.size === 0) {
@@ -253,7 +261,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
 
   const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingRecord) return;
+    if (!editingRecord || !onSave) return;
     const res = await onSave(editingRecord);
     if (res.success) {
       setFeedback({ type: 'success', text: res.message || 'ذخیره شد.' });
@@ -336,106 +344,110 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
       </div>
 
       {/* Action Buttons Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {canCreate && (
-            <button
-              onClick={() =>
-                setEditingRecord({
-                  period: effectiveCurrentPeriod,
-                  unitName: unitNames[0] || 'استخراج و معدن‌کاری',
-                  activityType: 'استخراج ماده معدنی',
-                  metricTitle: '',
-                  volumeValue: 0,
-                  targetVolume: 0,
-                  unitLabel: 'تن',
-                  status: 'در حال اجرا',
-                  notes: '',
-                })
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              ثبت آمار حجم ماهانه
-            </button>
-          )}
-
-          {canImportExcel && (
-            <button
-              onClick={() => setShowSmartImport((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              ورود اکسل آمار حجم
-            </button>
-          )}
-
-          <button
-            onClick={() => downloadCeoVolumesTemplate()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-indigo-600" />
-            دانلود نمونه اکسل
-          </button>
-
-          {canExportExcel && (
-            <button
-              onClick={() => exportCeoVolumesToExcel(records)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded-xl text-xs font-semibold transition-all cursor-pointer"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              خروجی اکسل حجم
-            </button>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {canDelete && selectedIds.length > 0 && (
-            <button
-              onClick={async () => {
-                await onBatchDelete(selectedIds);
-                setSelectedIds([]);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              حذف انتخاب‌شده‌ها ({toPersianDigits(selectedIds.length)})
-            </button>
-          )}
-
-          {canDeleteAll && records.length > 0 && (
-            confirmClearAll ? (
-              <div className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1">
-                <span className="text-[11px] font-bold text-rose-700">کل آمار حجم حذف شود؟</span>
-                <button
-                  onClick={async () => {
-                    await onDeleteAll();
-                    setConfirmClearAll(false);
-                    setSelectedIds([]);
-                  }}
-                  className="px-2 py-0.5 bg-rose-600 text-white rounded-lg text-[11px] font-bold cursor-pointer"
-                >
-                  بله، پاک شود
-                </button>
-                <button
-                  onClick={() => setConfirmClearAll(false)}
-                  className="px-2 py-0.5 bg-white text-slate-600 rounded-lg text-[11px] border cursor-pointer"
-                >
-                  انصراف
-                </button>
-              </div>
-            ) : (
+      {(effectiveCanCreate || effectiveCanImportExcel || canExportExcel || (effectiveCanDelete && selectedIds.length > 0) || (effectiveCanDeleteAll && records.length > 0)) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {effectiveCanCreate && (
               <button
-                onClick={() => setConfirmClearAll(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold cursor-pointer"
+                onClick={() =>
+                  setEditingRecord({
+                    period: effectiveCurrentPeriod,
+                    unitName: unitNames[0] || 'استخراج و معدن‌کاری',
+                    activityType: 'استخراج ماده معدنی',
+                    metricTitle: '',
+                    volumeValue: 0,
+                    targetVolume: 0,
+                    unitLabel: 'تن',
+                    status: 'در حال اجرا',
+                    notes: '',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                ثبت آمار حجم ماهانه
+              </button>
+            )}
+
+            {effectiveCanImportExcel && (
+              <button
+                onClick={() => setShowSmartImport((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                ورود اکسل آمار حجم
+              </button>
+            )}
+
+            {!readOnly && (effectiveCanCreate || effectiveCanImportExcel) && (
+              <button
+                onClick={() => downloadCeoVolumesTemplate()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-indigo-600" />
+                دانلود نمونه اکسل
+              </button>
+            )}
+
+            {canExportExcel && (
+              <button
+                onClick={() => exportCeoVolumesToExcel(records)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                خروجی اکسل حجم
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {effectiveCanDelete && onBatchDelete && selectedIds.length > 0 && (
+              <button
+                onClick={async () => {
+                  await onBatchDelete(selectedIds);
+                  setSelectedIds([]);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                پاک کردن کل آمار حجم
+                حذف انتخاب‌شده‌ها ({toPersianDigits(selectedIds.length)})
               </button>
-            )
-          )}
+            )}
+
+            {effectiveCanDeleteAll && onDeleteAll && records.length > 0 && (
+              confirmClearAll ? (
+                <div className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1">
+                  <span className="text-[11px] font-bold text-rose-700">کل آمار حجم حذف شود؟</span>
+                  <button
+                    onClick={async () => {
+                      await onDeleteAll();
+                      setConfirmClearAll(false);
+                      setSelectedIds([]);
+                    }}
+                    className="px-2 py-0.5 bg-rose-600 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                  >
+                    بله، پاک شود
+                  </button>
+                  <button
+                    onClick={() => setConfirmClearAll(false)}
+                    className="px-2 py-0.5 bg-white text-slate-600 rounded-lg text-[11px] border cursor-pointer"
+                  >
+                    انصراف
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setConfirmClearAll(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  پاک کردن کل آمار حجم
+                </button>
+              )
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {feedback && (
         <div
@@ -456,7 +468,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
       )}
 
       {/* Smart Excel Import */}
-      {showSmartImport && (
+      {effectiveCanImportExcel && showSmartImport && onBatchImport && (
         <SmartExcelImportMapper
           moduleType="ceoVolumes"
           title="ورود هوشمند اکسل آمار حجم عملیات ماهانه معدن"
@@ -642,7 +654,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
         <table className="w-full text-right text-xs">
           <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
             <tr>
-              {canDelete && (
+              {effectiveCanDelete && (
                 <th className="p-3 w-8">
                   <input
                     type="checkbox"
@@ -661,14 +673,17 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
               <th className="p-3 font-bold">تغییر ماهانه</th>
               <th className="p-3 font-bold">برنامه هدف</th>
               <th className="p-3 font-bold">تحقق هدف</th>
-              <th className="p-3 font-bold text-center">جزئیات و عملیات</th>
+              <th className="p-3 font-bold">ثبت / آخرین ویرایش</th>
+              <th className="p-3 font-bold text-center">{readOnly ? 'آنالیز' : 'جزئیات و عملیات'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {comparisonRows.length === 0 ? (
               <tr>
-                <td colSpan={9} className="p-8 text-center text-slate-400">
-                  آماری برای این دوره ثبت نشده است. از دکمه «ثبت آمار حجم ماهانه» یا «ورود اکسل» استفاده کنید.
+                <td colSpan={effectiveCanDelete ? 10 : 9} className="p-8 text-center text-slate-400">
+                  {readOnly
+                    ? 'آماری برای این دوره توسط واحدها ثبت نشده است.'
+                    : 'آماری برای این دوره ثبت نشده است. از دکمه «ثبت آمار حجم ماهانه» یا «ورود اکسل» استفاده کنید.'}
                 </td>
               </tr>
             ) : (
@@ -680,7 +695,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
                     onClick={() => openDrilldown(row)}
                     className="hover:bg-indigo-50/40 transition-colors cursor-pointer"
                   >
-                    {canDelete && (
+                    {effectiveCanDelete && (
                       <td className="p-3" onClick={(e) => e.stopPropagation()}>
                         {!isVirtual && (
                           <input
@@ -697,15 +712,15 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
                       <div className="font-semibold">{row.metricTitle || row.activityType}</div>
                       <div className="text-[11px] text-slate-400">{row.activityType}</div>
                     </td>
-                    <td className="p-3 text-slate-600">
+                    <td className="p-3 text-slate-600 tabular-nums persian-num">
                       {toPersianDigits(row.prevVolume.toLocaleString('en-US'))} {row.unitLabel}
                     </td>
-                    <td className="p-3 font-extrabold text-indigo-700">
+                    <td className="p-3 font-extrabold text-indigo-700 tabular-nums persian-num">
                       {toPersianDigits(row.volumeValue.toLocaleString('en-US'))} {row.unitLabel}
                     </td>
                     <td className="p-3">
                       <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums persian-num ${
                           row.diffAmount > 0
                             ? 'bg-emerald-100 text-emerald-800'
                             : row.diffAmount < 0
@@ -717,13 +732,16 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
                         {toPersianDigits(row.diffAmount.toLocaleString('en-US'))})
                       </span>
                     </td>
-                    <td className="p-3 text-slate-600">
+                    <td className="p-3 text-slate-600 tabular-nums persian-num">
                       {toPersianDigits(Number(row.targetVolume || 0).toLocaleString('en-US'))} {row.unitLabel}
                     </td>
-                    <td className="p-3">
+                    <td className="p-3 tabular-nums persian-num">
                       <span className="font-bold text-slate-800">
                         {row.targetVolume > 0 ? `${toPersianDigits(row.achievementPct.toFixed(1))}٪` : '-'}
                       </span>
+                    </td>
+                    <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                      <EditorStampCell record={row} />
                     </td>
                     <td className="p-3" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-1">
@@ -734,7 +752,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
                         >
                           <Eye className="w-4 h-4" />
                         </button>
-                        {!isVirtual && canEdit && (
+                        {!isVirtual && effectiveCanEdit && (
                           <button
                             onClick={() => setEditingRecord(row)}
                             title="ویرایش"
@@ -743,7 +761,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
                             <Edit3 className="w-4 h-4" />
                           </button>
                         )}
-                        {!isVirtual && canDelete && (
+                        {!isVirtual && effectiveCanDelete && onDelete && (
                           <button
                             onClick={() => onDelete(row.id)}
                             title="حذف"
@@ -853,7 +871,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
       )}
 
       {/* Create / Edit Modal */}
-      {editingRecord && (
+      {!readOnly && editingRecord && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveForm}

@@ -1361,9 +1361,7 @@ function getKaranehAllowedUnitsForUser(user: any): string[] {
 }
 
 function hasFullKaranehScope(user: any): boolean {
-  if (!user || !user.isActive) return false;
-  if (isSuperAdminUser(user) || checkPermission(user, 'finalKaraneh', 'view')) return true;
-  return getKaranehAllowedUnitsForUser(user).length === 0;
+  return Boolean(user && user.isActive && isSuperAdminUser(user));
 }
 
 function isKaranehUnitAllowedForUser(user: any, deptName?: string): boolean {
@@ -1377,6 +1375,40 @@ function isKaranehUnitAllowedForUser(user: any, deptName?: string): boolean {
     const na = normPayrollKey(a);
     return na === norm || norm.includes(na) || na.includes(norm);
   });
+}
+
+function isOwnKaranehRecord(rec: any, user: any): boolean {
+  if (!rec || !user) return false;
+  const uid = String(user.id || '').trim();
+  const uname = String(user.username || '').trim().toLowerCase();
+  const createdById = String(rec.createdByUserId || '').trim();
+  if (createdById) {
+    return Boolean(uid && createdById === uid);
+  }
+  const updatedById = String(rec.updatedByUserId || '').trim();
+  if (updatedById) {
+    return Boolean(uid && updatedById === uid);
+  }
+  const createdByU = String(rec.createdByUsername || '').trim().toLowerCase();
+  if (createdByU) {
+    return Boolean(uname && createdByU === uname);
+  }
+  const updatedByU = String(rec.updatedByUsername || '').trim().toLowerCase();
+  if (updatedByU) {
+    return Boolean(uname && updatedByU === uname);
+  }
+  return false;
+}
+
+function buildCreatedByMetaServer(authUser: any, existing?: any) {
+  const existingUid = String(existing?.createdByUserId || '').trim();
+  const existingUname = String(existing?.createdByUsername || '').trim();
+  const existingName = String(existing?.createdByName || '').trim();
+  return {
+    createdByUserId: existingUid || String(authUser?.id || ''),
+    createdByUsername: existingUname || String(authUser?.username || ''),
+    createdByName: existingName || String(authUser?.fullName || authUser?.username || ''),
+  };
 }
 
 async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -2524,11 +2556,11 @@ app.get('/api/karaneh', requireAuth, (req: AuthenticatedRequest, res: Response) 
     list =
       canFinalView || isSuperAdminUser(req.authUser)
         ? list.filter((k: any) => k.status === 'submitted')
-        : list.filter((k: any) => k.status === 'submitted' && isKaranehUnitAllowedForUser(req.authUser, k.department));
+        : list.filter((k: any) => k.status === 'submitted' && isOwnKaranehRecord(k, req.authUser) && isKaranehUnitAllowedForUser(req.authUser, k.department));
   } else if (!hasFullKaranehScope(req.authUser) || !canKarView) {
     list = list.filter(
       (k: any) =>
-        (canKarView && isKaranehUnitAllowedForUser(req.authUser, k.department)) ||
+        (canKarView && isOwnKaranehRecord(k, req.authUser) && isKaranehUnitAllowedForUser(req.authUser, k.department)) ||
         (canFinalView && k.status === 'submitted')
     );
   }
@@ -2551,12 +2583,12 @@ app.get('/api/karaneh/comparison', requireAuth, (req: AuthenticatedRequest, res:
     if (scope === 'submitted') {
       return canFinalView || isSuperAdminUser(req.authUser)
         ? list.filter((k: any) => k.status === 'submitted')
-        : list.filter((k: any) => k.status === 'submitted' && isKaranehUnitAllowedForUser(req.authUser, k.department));
+        : list.filter((k: any) => k.status === 'submitted' && isOwnKaranehRecord(k, req.authUser) && isKaranehUnitAllowedForUser(req.authUser, k.department));
     }
     if (canKarView && hasFullKaranehScope(req.authUser)) return list;
     return list.filter(
       (k: any) =>
-        (canKarView && isKaranehUnitAllowedForUser(req.authUser, k.department)) ||
+        (canKarView && isOwnKaranehRecord(k, req.authUser) && isKaranehUnitAllowedForUser(req.authUser, k.department)) ||
         (canFinalView && k.status === 'submitted')
     );
   };
@@ -2593,11 +2625,18 @@ app.get('/api/karaneh/comparison', requireAuth, (req: AuthenticatedRequest, res:
       trend = 'decrease';
     }
 
+    const rawFull = String(curr.fullName || '').trim();
+    const nameParts = rawFull ? rawFull.split(/\s+/).filter(Boolean) : [];
+    const firstName = String(curr.firstName || '').trim() || nameParts[0] || '';
+    const lastName = String(curr.lastName || '').trim() || nameParts.slice(1).join(' ') || '';
+
     return {
       id: curr.id,
       personnelId: curr.personnelId,
       personnelCode: curr.personnelCode,
-      fullName: curr.fullName,
+      firstName,
+      lastName,
+      fullName: `${firstName} ${lastName}`.trim() || rawFull,
       department: curr.department,
       position: curr.position,
       currentKaraneh: currFinal,
@@ -2614,6 +2653,9 @@ app.get('/api/karaneh/comparison', requireAuth, (req: AuthenticatedRequest, res:
       updatedByUserId: curr.updatedByUserId || '',
       updatedByUsername: curr.updatedByUsername || '',
       updatedByName: curr.updatedByName || '',
+      createdByUserId: curr.createdByUserId || '',
+      createdByUsername: curr.createdByUsername || '',
+      createdByName: curr.createdByName || '',
     };
   });
 
@@ -2657,13 +2699,28 @@ app.post('/api/karaneh', requireAuth, async (req: AuthenticatedRequest, res: Res
     return res.status(400).json({ success: false, message: 'کد پرسنلی و دوره کارانه الزامی است.' });
   }
 
-  const existingIndex = db.karaneh.findIndex(
-    (k: any) => String(k.personnelCode).trim() === String(kData.personnelCode).trim() && k.period === kData.period
-  );
+  const fullScope = hasFullKaranehScope(req.authUser);
+  let existingIndex = -1;
+  if (kData.id) {
+    existingIndex = db.karaneh.findIndex((k: any) => k.id === kData.id);
+    if (existingIndex >= 0) {
+      const targetRec = db.karaneh[existingIndex];
+      if (!fullScope && !isOwnKaranehRecord(targetRec, req.authUser) && !(hasFinalEditPerm && targetRec.status === 'submitted')) {
+        return res.status(403).json({ success: false, message: 'شما تنها مجاز به ویرایش رکوردهای کارانه ثبت‌شده توسط خودتان هستید.' });
+      }
+    }
+  } else {
+    existingIndex = db.karaneh.findIndex(
+      (k: any) =>
+        String(k.personnelCode).trim() === String(kData.personnelCode).trim() &&
+        k.period === kData.period &&
+        (fullScope || isOwnKaranehRecord(k, req.authUser))
+    );
+  }
   const existing = existingIndex >= 0 ? db.karaneh[existingIndex] : null;
 
   let effectiveDept = String(kData.department || existing?.department || '').trim();
-  if (!hasFullKaranehScope(req.authUser)) {
+  if (!fullScope) {
     const allowed = getKaranehAllowedUnitsForUser(req.authUser);
     if (!effectiveDept || effectiveDept === 'عمومی') {
       effectiveDept = allowed[0] || 'عمومی';
@@ -2689,11 +2746,19 @@ app.post('/api/karaneh', requireAuth, async (req: AuthenticatedRequest, res: Res
       ? 'submitted'
       : existing?.status || 'draft';
 
+  const rawFull = String(kData.fullName || existing?.fullName || '').trim();
+  const rawParts = rawFull ? rawFull.split(/\s+/).filter(Boolean) : [];
+  const firstName = String(kData.firstName ?? existing?.firstName ?? '').trim() || rawParts[0] || '';
+  const lastName = String(kData.lastName ?? existing?.lastName ?? '').trim() || rawParts.slice(1).join(' ') || '';
+  const fullName = `${firstName} ${lastName}`.trim() || rawFull || 'پرسنل';
+
   const record = {
     id: existing?.id || kData.id || `k-${Date.now()}`,
     personnelId: kData.personnelId || existing?.personnelId || '',
     personnelCode: String(kData.personnelCode).trim(),
-    fullName: kData.fullName || existing?.fullName || 'پرسنل',
+    firstName,
+    lastName,
+    fullName,
     department: effectiveDept,
     position: kData.position ?? existing?.position ?? '',
     period: kData.period,
@@ -2706,6 +2771,7 @@ app.post('/api/karaneh', requireAuth, async (req: AuthenticatedRequest, res: Res
     submittedAt: resolvedStatus === 'submitted' ? (kData.submittedAt || existing?.submittedAt || '') : '',
     submittedBy: resolvedStatus === 'submitted' ? (kData.submittedBy || existing?.submittedBy || '') : '',
     submittedByName: resolvedStatus === 'submitted' ? (kData.submittedByName || existing?.submittedByName || '') : '',
+    ...buildCreatedByMetaServer(req.authUser, existing),
     ...buildEditorMetaServer(req.authUser),
   };
 
@@ -2751,6 +2817,7 @@ app.post('/api/karaneh/batch-import', requireAuth, requirePerm('karaneh', 'impor
   }
   const kIdxMap = new Map<string, number>();
   (db.karaneh || []).forEach((k: any, i: number) => {
+    if (!fullScope && !isOwnKaranehRecord(k, req.authUser)) return;
     const key = `${String(k.personnelCode || '').trim()}::${k.period}`;
     if (!kIdxMap.has(key)) kIdxMap.set(key, i);
   });
@@ -2777,7 +2844,12 @@ app.post('/api/karaneh/batch-import', requireAuth, requirePerm('karaneh', 'impor
       continue;
     }
 
-    const fullName = row.fullName || row['نام و نام خانوادگی'] || row['نام'] || (matchingPersonnel ? matchingPersonnel.fullName : existing?.fullName || 'پرسنل');
+    const rawFullInput = String(row.fullName || row['نام و نام خانوادگی'] || '').trim();
+    const baseFallbackFull = rawFullInput || (matchingPersonnel ? matchingPersonnel.fullName : existing?.fullName || '');
+    const baseParts = baseFallbackFull ? baseFallbackFull.split(/\s+/).filter(Boolean) : [];
+    const firstName = String(row.firstName || row['نام'] || '').trim() || String(matchingPersonnel?.firstName || existing?.firstName || '').trim() || baseParts[0] || '';
+    const lastName = String(row.lastName || row['نام خانوادگی'] || row['فامیل'] || '').trim() || String(matchingPersonnel?.lastName || existing?.lastName || '').trim() || baseParts.slice(1).join(' ') || '';
+    const fullName = `${firstName} ${lastName}`.trim() || baseFallbackFull || 'پرسنل';
     const position = row.position || row['پست سازمانی'] || row['پست و سمت'] || row['پست'] || row['سمت'] || (matchingPersonnel ? matchingPersonnel.position : existing?.position || '');
 
     const baseKaraneh = Number(row.baseKaraneh || row['کارانه پایه (ریال)'] || row['کارانه پایه'] || 0);
@@ -2792,6 +2864,8 @@ app.post('/api/karaneh/batch-import', requireAuth, requirePerm('karaneh', 'impor
       id: existing ? existing.id : `k-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       personnelId: matchingPersonnel ? matchingPersonnel.id : (existing?.personnelId || ''),
       personnelCode: code,
+      firstName,
+      lastName,
       fullName,
       department,
       position,
@@ -2805,6 +2879,7 @@ app.post('/api/karaneh/batch-import', requireAuth, requirePerm('karaneh', 'impor
       submittedAt: existing?.status === 'submitted' && fullScope ? (existing.submittedAt || '') : '',
       submittedBy: existing?.status === 'submitted' && fullScope ? (existing.submittedBy || '') : '',
       submittedByName: existing?.status === 'submitted' && fullScope ? (existing.submittedByName || '') : '',
+      ...buildCreatedByMetaServer(req.authUser, existing),
       ...editorMeta,
     };
 
@@ -2873,7 +2948,7 @@ app.post('/api/karaneh/submit', requireAuth, async (req: AuthenticatedRequest, r
   db.karaneh = (db.karaneh || []).map((r: any) => {
     if (r.period !== period) return r;
     if (targetDept && normPayrollKey(String(r.department || '')) !== normPayrollKey(targetDept)) return r;
-    if (!fullScope && !isKaranehUnitAllowedForUser(req.authUser, r.department)) return r;
+    if (!fullScope && (!isOwnKaranehRecord(r, req.authUser) || !isKaranehUnitAllowedForUser(req.authUser, r.department))) return r;
     submittedCount++;
     return {
       ...r,
@@ -2881,6 +2956,7 @@ app.post('/api/karaneh/submit', requireAuth, async (req: AuthenticatedRequest, r
       submittedAt: nowTime,
       submittedBy: req.authUser.username,
       submittedByName: req.authUser.fullName,
+      ...buildCreatedByMetaServer(req.authUser, r),
       ...editorMeta,
     };
   });
@@ -2946,16 +3022,19 @@ app.post('/api/karaneh/reopen', requireAuth, async (req: AuthenticatedRequest, r
 });
 
 app.delete('/api/karaneh/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-  const canDel = checkPermission(req.authUser, 'karaneh', 'delete') || checkPermission(req.authUser, 'finalKaraneh', 'delete');
-  if (!canDel) {
+  const canKarDel = checkPermission(req.authUser, 'karaneh', 'delete');
+  const canFinalDel = checkPermission(req.authUser, 'finalKaraneh', 'delete');
+  if (!canKarDel && !canFinalDel) {
     return res.status(403).json({ success: false, message: 'شما مجوز حذف کارانه را ندارید.' });
   }
   const db = loadDatabase();
   const { id } = req.params;
   const target = (db.karaneh || []).find((k: any) => k.id === id);
-  if (!hasFullKaranehScope(req.authUser)) {
-    if (target && !isKaranehUnitAllowedForUser(req.authUser, target.department)) {
-      return res.status(403).json({ success: false, message: 'شما مجاز به حذف کارانه سایر واحدها نیستید.' });
+  if (!hasFullKaranehScope(req.authUser) && target) {
+    const allowFinalSubmitted = canFinalDel && target.status === 'submitted';
+    const allowOwn = canKarDel && isOwnKaranehRecord(target, req.authUser) && isKaranehUnitAllowedForUser(req.authUser, target.department);
+    if (!allowFinalSubmitted && !allowOwn) {
+      return res.status(403).json({ success: false, message: 'شما مجاز به حذف کارانه سایر کاربران یا واحدها نیستید.' });
     }
   }
   db.karaneh = db.karaneh.filter((k: any) => k.id !== id);
@@ -2978,8 +3057,9 @@ app.delete('/api/karaneh/:id', requireAuth, async (req: AuthenticatedRequest, re
 });
 
 app.post('/api/karaneh/batch-delete', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-  const canDel = checkPermission(req.authUser, 'karaneh', 'delete') || checkPermission(req.authUser, 'finalKaraneh', 'delete');
-  if (!canDel) {
+  const canKarDel = checkPermission(req.authUser, 'karaneh', 'delete');
+  const canFinalDel = checkPermission(req.authUser, 'finalKaraneh', 'delete');
+  if (!canKarDel && !canFinalDel) {
     return res.status(403).json({ success: false, message: 'شما مجوز حذف گروهی کارانه را ندارید.' });
   }
   const db = loadDatabase();
@@ -2992,7 +3072,10 @@ app.post('/api/karaneh/batch-delete', requireAuth, async (req: AuthenticatedRequ
   const before = (db.karaneh || []).length;
   db.karaneh = (db.karaneh || []).filter((k: any) => {
     if (!idSet.has(k.id)) return true;
-    if (!fullScope && !isKaranehUnitAllowedForUser(req.authUser, k.department)) return true;
+    if (fullScope) return false;
+    const allowFinalSubmitted = canFinalDel && k.status === 'submitted';
+    const allowOwn = canKarDel && isOwnKaranehRecord(k, req.authUser) && isKaranehUnitAllowedForUser(req.authUser, k.department);
+    if (!allowFinalSubmitted && !allowOwn) return true;
     return false;
   });
   const deletedCount = before - db.karaneh.length;
@@ -3016,10 +3099,9 @@ app.post('/api/karaneh/batch-delete', requireAuth, async (req: AuthenticatedRequ
 app.post('/api/karaneh/delete-all', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const { period, scope } = req.body || {};
   const targetScope = scope === 'submitted' ? 'submitted' : 'all';
-  const hasPerm =
-    targetScope === 'submitted'
-      ? checkPermission(req.authUser, 'finalKaraneh', 'deleteAll') || checkPermission(req.authUser, 'karaneh', 'deleteAll')
-      : checkPermission(req.authUser, 'karaneh', 'deleteAll');
+  const canFinalDelAll = checkPermission(req.authUser, 'finalKaraneh', 'deleteAll');
+  const canKarDelAll = checkPermission(req.authUser, 'karaneh', 'deleteAll');
+  const hasPerm = targetScope === 'submitted' ? (canFinalDelAll || canKarDelAll) : canKarDelAll;
   if (!hasPerm) {
     return res.status(403).json({ success: false, message: 'شما مجوز پاکسازی کامل کارانه را ندارید.' });
   }
@@ -3029,8 +3111,14 @@ app.post('/api/karaneh/delete-all', requireAuth, async (req: AuthenticatedReques
   const before = (db.karaneh || []).length;
   db.karaneh = (db.karaneh || []).filter((k: any) => {
     if (period && k.period !== period) return true;
-    if (targetScope === 'submitted' && k.status !== 'submitted') return true;
-    if (!fullScope && !isKaranehUnitAllowedForUser(req.authUser, k.department)) return true;
+    if (targetScope === 'submitted') {
+      if (k.status !== 'submitted') return true;
+      if (!fullScope && !canFinalDelAll && !(isOwnKaranehRecord(k, req.authUser) && isKaranehUnitAllowedForUser(req.authUser, k.department))) {
+        return true;
+      }
+      return false;
+    }
+    if (!fullScope && (!isOwnKaranehRecord(k, req.authUser) || !isKaranehUnitAllowedForUser(req.authUser, k.department))) return true;
     return false;
   });
   const deletedCount = before - db.karaneh.length;
@@ -3116,7 +3204,7 @@ app.put('/api/job-groups/:id', requireAuth, requirePerm('jobGroups', 'edit'), as
     ...req.body,
     ...buildEditorMetaServer(req.authUser),
   };
-  const changes = computeAuditDiffServer(prev, db.jobGroups[index]);
+  const changes = computeAuditDiffServer(prev, db.jobGroups[index], 'jobGroups');
   recordAuditLogServer(db, req.authUser, {
     module: 'jobGroups',
     action: 'update',
@@ -3276,7 +3364,7 @@ app.put('/api/job-classifications/:id', requireAuth, requirePerm('jobGroups', 'e
     ...req.body,
     ...buildEditorMetaServer(req.authUser),
   };
-  const changes = computeAuditDiffServer(prev, db.jobClassifications[index]);
+  const changes = computeAuditDiffServer(prev, db.jobClassifications[index], 'jobClassifications');
   recordAuditLogServer(db, req.authUser, {
     module: 'jobClassifications',
     action: 'update',
@@ -3531,7 +3619,7 @@ app.put('/api/commitments/:id', requireAuth, async (req: AuthenticatedRequest, r
     archiveCode: nextArchived ? (req.body.archiveCode || prev.archiveCode || `ARC-${Date.now().toString().slice(-5)}`) : undefined,
     ...buildEditorMetaServer(req.authUser),
   };
-  const changes = computeAuditDiffServer(prev, db.commitments[index]);
+  const changes = computeAuditDiffServer(prev, db.commitments[index], 'commitments');
   recordAuditLogServer(db, req.authUser, {
     module: 'commitments',
     action: 'update',
@@ -4028,7 +4116,7 @@ app.post('/api/mining-volumes', requireAuth, async (req: AuthenticatedRequest, r
     targetId: rec.id,
     targetLabel: `${rec.unitName} - ${rec.metricTitle} (${rec.period})`,
     summary: `${idx >= 0 ? 'ویرایش' : 'ثبت'} آمار حجم عملیات «${rec.metricTitle}» واحد ${rec.unitName}`,
-    changes: prev ? computeAuditDiffServer(prev, rec) : undefined,
+    changes: prev ? computeAuditDiffServer(prev, rec, 'miningVolumes') : undefined,
   });
   await persistDatabase(db);
   return res.json({ success: true, data: rec, message: 'آمار حجم عملیات ماهانه با موفقیت ذخیره شد.' });
@@ -4213,7 +4301,7 @@ app.post('/api/mining-machinery', requireAuth, async (req: AuthenticatedRequest,
     targetId: rec.id,
     targetLabel: `${rec.machineName} (${rec.machineCode})`,
     summary: `${idx >= 0 ? 'ویرایش' : 'ثبت'} وضعیت تجهیز «${rec.machineName}»`,
-    changes: prev ? computeAuditDiffServer(prev, rec) : undefined,
+    changes: prev ? computeAuditDiffServer(prev, rec, 'miningMachinery') : undefined,
   });
   await persistDatabase(db);
   return res.json({ success: true, data: rec, message: 'وضعیت دستگاه و تعمیرگاه ذخیره شد.' });
@@ -4413,7 +4501,7 @@ app.post('/api/unit-reports', requireAuth, async (req: AuthenticatedRequest, res
     targetId: rec.id,
     targetLabel: `${rec.unitName} - ${rec.metricName} (${rec.period})`,
     summary: `${idx >= 0 ? 'ویرایش' : 'ثبت'} گزارش عملیاتی «${rec.metricName}» واحد ${rec.unitName}`,
-    changes: prev ? computeAuditDiffServer(prev, rec) : undefined,
+    changes: prev ? computeAuditDiffServer(prev, rec, 'unitReports') : undefined,
   });
   await persistDatabase(db);
   return res.json({ success: true, data: rec, message: 'گزارش عملیاتی واحد با موفقیت ذخیره شد.' });

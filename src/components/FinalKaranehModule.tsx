@@ -36,6 +36,7 @@ import {
 } from '../utils/persian';
 import { exportFinalKaranehToExcel, exportAllFinalKaranehMonthsToExcel } from '../utils/excel';
 import { TablePagination } from './TablePagination';
+import { EditorStampCell } from './EditorStampCell';
 import { buildDuplicateIndex, normalizeDuplicateKey } from '../utils/duplicates';
 
 interface FinalKaranehModuleProps {
@@ -1080,13 +1081,14 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
                 <th className="py-3 px-3 text-center">درصد تغییر</th>
                 <th className="py-3 px-3 text-center">وضعیت</th>
                 <th className="py-3 px-4">توضیحات</th>
+                <th className="py-3 px-3">ثبت / آخرین ویرایش</th>
                 {(canEdit || canDelete) && <th className="py-3 px-3 text-center w-24">عملیات</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={(canEdit || canDelete) ? (canDelete ? 14 : 13) : 12} className="py-12 text-center text-slate-500">
+                  <td colSpan={13 + (canDelete ? 1 : 0) + ((canEdit || canDelete) ? 1 : 0)} className="py-12 text-center text-slate-500">
                     ردیف کارانه ارسالی برای این دوره یا فیلتر یافت نشد.
                   </td>
                 </tr>
@@ -1186,6 +1188,13 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
                       </td>
                       <td className="py-3 px-4 text-slate-600 max-w-xs truncate" title={row.notes}>
                         {row.notes || '—'}
+                      </td>
+                      <td className="py-3 px-3">
+                        <EditorStampCell
+                          record={orig || row}
+                          fallbackName={orig?.submittedByName}
+                          fallbackAt={orig?.submittedAt}
+                        />
                       </td>
                       {(canEdit || canDelete) && (
                         <td className="py-3 px-3 text-center">

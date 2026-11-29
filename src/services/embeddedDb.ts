@@ -647,9 +647,7 @@ function getKaranehAllowedUnitsEmb(user: User | null): string[] {
 }
 
 function hasFullKaranehScopeEmb(user: User | null): boolean {
-  if (!user || !user.isActive) return false;
-  if (isSuperAdmin(user) || hasPerm(user, 'finalKaraneh', 'view')) return true;
-  return getKaranehAllowedUnitsEmb(user).length === 0;
+  return Boolean(user && user.isActive && isSuperAdmin(user));
 }
 
 function isKaranehUnitAllowedEmb(user: User | null, unitName?: string): boolean {
@@ -657,12 +655,47 @@ function isKaranehUnitAllowedEmb(user: User | null, unitName?: string): boolean 
   if (hasFullKaranehScopeEmb(user)) return true;
   if (!hasPerm(user, 'karaneh', 'view')) return false;
   const allowed = getKaranehAllowedUnitsEmb(user);
+  if (allowed.length === 0) return true;
   const target = normalizeUnitTextEmb(unitName);
   if (!target) return false;
   return allowed.some((a) => {
     const na = normalizeUnitTextEmb(a);
     return na === target || target.includes(na) || na.includes(target);
   });
+}
+
+function isOwnKaranehRecordEmb(rec: any, user: User | null): boolean {
+  if (!rec || !user) return false;
+  const uid = String(user.id || '').trim();
+  const uname = String(user.username || '').trim().toLowerCase();
+  const createdById = String(rec.createdByUserId || '').trim();
+  if (createdById) {
+    return Boolean(uid && createdById === uid);
+  }
+  const updatedById = String(rec.updatedByUserId || '').trim();
+  if (updatedById) {
+    return Boolean(uid && updatedById === uid);
+  }
+  const createdByU = String(rec.createdByUsername || '').trim().toLowerCase();
+  if (createdByU) {
+    return Boolean(uname && createdByU === uname);
+  }
+  const updatedByU = String(rec.updatedByUsername || '').trim().toLowerCase();
+  if (updatedByU) {
+    return Boolean(uname && updatedByU === uname);
+  }
+  return false;
+}
+
+function buildCreatedByMetaEmb(auth: User | null, existing?: any) {
+  const existingUid = String(existing?.createdByUserId || '').trim();
+  const existingUname = String(existing?.createdByUsername || '').trim();
+  const existingName = String(existing?.createdByName || '').trim();
+  return {
+    createdByUserId: existingUid || String(auth?.id || ''),
+    createdByUsername: existingUname || String(auth?.username || ''),
+    createdByName: existingName || String(auth?.fullName || auth?.username || ''),
+  };
 }
 
 function stripPass(u: any): User {
@@ -1422,13 +1455,23 @@ export const embeddedDb = {
   async getKaraneh(period?: string, scope?: 'all' | 'submitted'): Promise<KaranehRecord[]> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    if (!hasPerm(auth, 'karaneh', 'view') && !hasPerm(auth, 'finalKaraneh', 'view')) return [];
+    const canKarView = hasPerm(auth, 'karaneh', 'view');
+    const canFinalView = hasPerm(auth, 'finalKaraneh', 'view');
+    if (!canKarView && !canFinalView) return [];
     let rows = period ? db.karaneh.filter((k) => k.period === period) : db.karaneh;
     if (scope === 'submitted') {
-      rows = rows.filter((k) => k.status === 'submitted');
+      rows =
+        canFinalView || isSuperAdmin(auth)
+          ? rows.filter((k) => k.status === 'submitted')
+          : rows.filter((k) => k.status === 'submitted' && isOwnKaranehRecordEmb(k, auth) && isKaranehUnitAllowedEmb(auth, k.department));
+      return rows;
     }
     if (!hasFullKaranehScopeEmb(auth)) {
-      rows = rows.filter((k) => isKaranehUnitAllowedEmb(auth, k.department));
+      rows = rows.filter(
+        (k) =>
+          (canKarView && isOwnKaranehRecordEmb(k, auth) && isKaranehUnitAllowedEmb(auth, k.department)) ||
+          (canFinalView && k.status === 'submitted')
+      );
     }
     return rows;
   },
@@ -1456,7 +1499,9 @@ export const embeddedDb = {
   }> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    if (!hasPerm(auth, 'karaneh', 'view') && !hasPerm(auth, 'finalKaraneh', 'view')) {
+    const canKarView = hasPerm(auth, 'karaneh', 'view');
+    const canFinalView = hasPerm(auth, 'finalKaraneh', 'view');
+    if (!canKarView && !canFinalView) {
       return {
         currentPeriod,
         previousPeriod,
@@ -1467,16 +1512,21 @@ export const embeddedDb = {
         },
       };
     }
-    const unitAllowed = (dept?: string) => hasFullKaranehScopeEmb(auth) || isKaranehUnitAllowedEmb(auth, dept);
-    const currentRecords = db.karaneh.filter(
-      (k) =>
-        k.period === currentPeriod &&
-        unitAllowed(k.department) &&
-        (scope === 'submitted' ? k.status === 'submitted' : true)
-    );
-    const previousRecords = db.karaneh.filter(
-      (k) => k.period === previousPeriod && unitAllowed(k.department)
-    );
+    const filterForUser = (list: KaranehRecord[]) => {
+      if (scope === 'submitted') {
+        return canFinalView || isSuperAdmin(auth)
+          ? list.filter((k) => k.status === 'submitted')
+          : list.filter((k) => k.status === 'submitted' && isOwnKaranehRecordEmb(k, auth) && isKaranehUnitAllowedEmb(auth, k.department));
+      }
+      if (canKarView && hasFullKaranehScopeEmb(auth)) return list;
+      return list.filter(
+        (k) =>
+          (canKarView && isOwnKaranehRecordEmb(k, auth) && isKaranehUnitAllowedEmb(auth, k.department)) ||
+          (canFinalView && k.status === 'submitted')
+      );
+    };
+    const currentRecords = filterForUser(db.karaneh.filter((k) => k.period === currentPeriod));
+    const previousRecords = filterForUser(db.karaneh.filter((k) => k.period === previousPeriod));
     const prevMap = new Map(previousRecords.map((p) => [String(p.personnelCode).trim(), p]));
     const comparisonRows: any[] = currentRecords.map((curr) => {
       const prev = prevMap.get(String(curr.personnelCode).trim());
@@ -1485,12 +1535,18 @@ export const embeddedDb = {
       const diffAmount = currFinal - prevFinal;
       const diffPercent = prevFinal > 0 ? Number(((diffAmount / prevFinal) * 100).toFixed(1)) : (currFinal > 0 ? 100 : 0);
       const trend: 'increase' | 'decrease' | 'unchanged' | 'new' = !prev ? 'new' : diffAmount > 0 ? 'increase' : diffAmount < 0 ? 'decrease' : 'unchanged';
+      const rawFull = String(curr.fullName || '').trim();
+      const nameParts = rawFull ? rawFull.split(/\s+/).filter(Boolean) : [];
+      const firstName = String(curr.firstName || '').trim() || nameParts[0] || '';
+      const lastName = String(curr.lastName || '').trim() || nameParts.slice(1).join(' ') || '';
       return {
-        id: curr.id, personnelId: curr.personnelId, personnelCode: curr.personnelCode, fullName: curr.fullName,
+        id: curr.id, personnelId: curr.personnelId, personnelCode: curr.personnelCode,
+        firstName, lastName, fullName: `${firstName} ${lastName}`.trim() || rawFull,
         department: curr.department, position: curr.position, currentKaraneh: currFinal, previousKaraneh: prevFinal,
         diffAmount, diffPercent, trend, notes: curr.notes || '',
         status: curr.status || 'draft', submittedAt: curr.submittedAt, submittedByName: curr.submittedByName,
         updatedAt: curr.updatedAt, updatedByName: curr.updatedByName, updatedByUsername: curr.updatedByUsername,
+        createdByUserId: curr.createdByUserId, createdByUsername: curr.createdByUsername, createdByName: curr.createdByName,
       };
     });
     const totalCurrent = comparisonRows.reduce((s, r) => s + r.currentKaraneh, 0);
@@ -1516,11 +1572,26 @@ export const embeddedDb = {
     if (!canSave) return { success: false, message: 'عدم دسترسی ثبت کارانه.' };
     if (!record.personnelCode || !record.period) return { success: false, message: 'کد پرسنلی و دوره الزامی است.' };
     const code = String(record.personnelCode).trim();
-    const idx = db.karaneh.findIndex((k) => String(k.personnelCode).trim() === code && k.period === record.period);
+    const fullScope = hasFullKaranehScopeEmb(auth);
+    const hasFinalEdit = hasPerm(auth, 'finalKaraneh', 'edit');
+    let idx = -1;
+    if (record.id) {
+      idx = db.karaneh.findIndex((k) => k.id === record.id);
+      if (idx >= 0 && !fullScope) {
+        const targetRec = db.karaneh[idx];
+        if (!isOwnKaranehRecordEmb(targetRec, auth) && !(hasFinalEdit && targetRec.status === 'submitted')) {
+          return { success: false, message: 'شما تنها مجاز به ویرایش رکوردهای کارانه ثبت‌شده توسط خودتان هستید.' };
+        }
+      }
+    } else {
+      idx = db.karaneh.findIndex(
+        (k) => String(k.personnelCode).trim() === code && k.period === record.period && (fullScope || isOwnKaranehRecordEmb(k, auth))
+      );
+    }
     const existing = idx >= 0 ? db.karaneh[idx] : null;
     const allowedUnits = getKaranehAllowedUnitsEmb(auth);
     const targetDept = String(record.department || existing?.department || (allowedUnits[0] || 'عمومی')).trim();
-    if (!hasFullKaranehScopeEmb(auth)) {
+    if (!fullScope) {
       if (!isKaranehUnitAllowedEmb(auth, targetDept) || (existing && !isKaranehUnitAllowedEmb(auth, existing.department))) {
         return { success: false, message: 'امکان ثبت یا ویرایش کارانه برای واحد سازمانی دیگر وجود ندارد.' };
       }
@@ -1530,12 +1601,19 @@ export const embeddedDb = {
     const deductions = Number(record.deductions || 0);
     const finalKaraneh = record.finalKaraneh !== undefined ? Number(record.finalKaraneh) : (baseKaraneh + overtimeBonus - deductions);
     const nextStatus: 'draft' | 'submitted' = record.status === 'submitted' ? 'submitted' : (existing?.status === 'submitted' ? 'submitted' : 'draft');
+    const rawFull = String(record.fullName || existing?.fullName || '').trim();
+    const rawParts = rawFull ? rawFull.split(/\s+/).filter(Boolean) : [];
+    const firstName = String(record.firstName ?? existing?.firstName ?? '').trim() || rawParts[0] || '';
+    const lastName = String(record.lastName ?? existing?.lastName ?? '').trim() || rawParts.slice(1).join(' ') || '';
+    const fullName = `${firstName} ${lastName}`.trim() || rawFull || 'پرسنل';
     const stamp = buildEditorStamp(auth);
     const rec: any = {
       id: existing ? existing.id : `k-${Date.now()}`,
       personnelId: record.personnelId || existing?.personnelId || '',
       personnelCode: code,
-      fullName: record.fullName || existing?.fullName || 'پرسنل',
+      firstName,
+      lastName,
+      fullName,
       department: targetDept,
       position: record.position || existing?.position || '',
       period: record.period,
@@ -1548,6 +1626,7 @@ export const embeddedDb = {
       submittedAt: nextStatus === 'submitted' ? (record.submittedAt || existing?.submittedAt) : undefined,
       submittedBy: nextStatus === 'submitted' ? (record.submittedBy || existing?.submittedBy) : undefined,
       submittedByName: nextStatus === 'submitted' ? (record.submittedByName || existing?.submittedByName) : undefined,
+      ...buildCreatedByMetaEmb(auth, existing),
       ...stamp,
     };
     const changes = existing ? computeRecordChanges(existing, rec, EMB_AUDIT_LABELS) : undefined;
@@ -1577,7 +1656,7 @@ export const embeddedDb = {
     }
     const kIdxMap = new Map<string, number>();
     db.karaneh.forEach((k, i) => {
-      if (k.period === period) {
+      if (k.period === period && (fullScope || isOwnKaranehRecordEmb(k, auth))) {
         const c = String(k.personnelCode || '').trim();
         if (c && !kIdxMap.has(c)) kIdxMap.set(c, i);
       }
@@ -1604,23 +1683,32 @@ export const embeddedDb = {
       const finalKaraneh = explicitFinal !== undefined ? Number(explicitFinal) : (baseKaraneh + overtimeBonus - deductions);
       const idx = kIdxMap.get(code) ?? -1;
       const existing = idx >= 0 ? db.karaneh[idx] : null;
+      const rawFullInput = String(row.fullName || row['نام و نام خانوادگی'] || '').trim();
+      const baseFallbackFull = rawFullInput || (mp ? mp.fullName : existing?.fullName || '');
+      const baseParts = baseFallbackFull ? baseFallbackFull.split(/\s+/).filter(Boolean) : [];
+      const firstName = String(row.firstName || row['نام'] || '').trim() || String(mp?.firstName || existing?.firstName || '').trim() || baseParts[0] || '';
+      const lastName = String(row.lastName || row['نام خانوادگی'] || row['فامیل'] || '').trim() || String(mp?.lastName || existing?.lastName || '').trim() || baseParts.slice(1).join(' ') || '';
+      const fullName = `${firstName} ${lastName}`.trim() || baseFallbackFull || 'پرسنل';
       const rec: any = {
         id: existing ? existing.id : `k-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        personnelId: mp ? mp.id : '',
+        personnelId: mp ? mp.id : (existing?.personnelId || ''),
         personnelCode: code,
-        fullName: row.fullName || row['نام و نام خانوادگی'] || row['نام'] || (mp ? mp.fullName : 'پرسنل'),
+        firstName,
+        lastName,
+        fullName,
         department: dept,
-        position: row.position || row['پست سازمانی'] || row['پست و سمت'] || row['پست'] || row['سمت'] || (mp ? mp.position : ''),
+        position: row.position || row['پست سازمانی'] || row['پست و سمت'] || row['پست'] || row['سمت'] || (mp ? mp.position : (existing?.position || '')),
         period,
         baseKaraneh,
         overtimeBonus,
         deductions,
         finalKaraneh,
         notes: row.notes || row['توضیحات'] || row['یادداشت'] || '',
-        status: existing?.status === 'submitted' ? 'submitted' : 'draft',
-        submittedAt: existing?.submittedAt,
-        submittedBy: existing?.submittedBy,
-        submittedByName: existing?.submittedByName,
+        status: existing?.status === 'submitted' && fullScope ? 'submitted' : 'draft',
+        submittedAt: existing?.status === 'submitted' && fullScope ? existing?.submittedAt : undefined,
+        submittedBy: existing?.status === 'submitted' && fullScope ? existing?.submittedBy : undefined,
+        submittedByName: existing?.status === 'submitted' && fullScope ? existing?.submittedByName : undefined,
+        ...buildCreatedByMetaEmb(auth, existing),
         ...stamp,
       };
       if (idx >= 0) { db.karaneh[idx] = rec; updated++; }
@@ -1653,7 +1741,7 @@ export const embeddedDb = {
     let submittedCount = 0;
     db.karaneh = db.karaneh.map((k) => {
       if (k.period !== period) return k;
-      if (!fullScope && !isKaranehUnitAllowedEmb(auth, k.department)) return k;
+      if (!fullScope && (!isOwnKaranehRecordEmb(k, auth) || !isKaranehUnitAllowedEmb(auth, k.department))) return k;
       if (targetNorm && normalizeUnitTextEmb(k.department) !== targetNorm) return k;
       submittedCount++;
       return {
@@ -1662,6 +1750,7 @@ export const embeddedDb = {
         submittedAt: stamp.updatedAt,
         submittedBy: auth.id,
         submittedByName: auth.fullName,
+        ...buildCreatedByMetaEmb(auth, k),
         ...stamp,
       };
     });
@@ -1718,11 +1807,16 @@ export const embeddedDb = {
   async deleteKaraneh(id: string) {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    const canDel = hasPerm(auth, 'karaneh', 'delete') || hasPerm(auth, 'finalKaraneh', 'delete');
-    if (!canDel) return { success: false, message: 'عدم دسترسی حذف.' };
+    const canKarDel = hasPerm(auth, 'karaneh', 'delete');
+    const canFinalDel = hasPerm(auth, 'finalKaraneh', 'delete');
+    if (!canKarDel && !canFinalDel) return { success: false, message: 'عدم دسترسی حذف.' };
     const target = db.karaneh.find((k) => k.id === id);
-    if (target && !hasFullKaranehScopeEmb(auth) && !isKaranehUnitAllowedEmb(auth, target.department)) {
-      return { success: false, message: 'امکان حذف کارانه سایر واحدها وجود ندارد.' };
+    if (target && !hasFullKaranehScopeEmb(auth)) {
+      const allowFinalSubmitted = canFinalDel && target.status === 'submitted';
+      const allowOwn = canKarDel && isOwnKaranehRecordEmb(target, auth) && isKaranehUnitAllowedEmb(auth, target.department);
+      if (!allowFinalSubmitted && !allowOwn) {
+        return { success: false, message: 'امکان حذف کارانه سایر کاربران یا واحدها وجود ندارد.' };
+      }
     }
     db.karaneh = db.karaneh.filter((k) => k.id !== id);
     if (target) {
@@ -1741,14 +1835,18 @@ export const embeddedDb = {
   async batchDeleteKaraneh(ids: string[]) {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
-    const canDel = hasPerm(auth, 'karaneh', 'delete') || hasPerm(auth, 'finalKaraneh', 'delete');
-    if (!canDel) return { success: false, message: 'عدم دسترسی حذف.' };
+    const canKarDel = hasPerm(auth, 'karaneh', 'delete');
+    const canFinalDel = hasPerm(auth, 'finalKaraneh', 'delete');
+    if (!canKarDel && !canFinalDel) return { success: false, message: 'عدم دسترسی حذف.' };
     const idSet = new Set(ids.map(String));
     const fullScope = hasFullKaranehScopeEmb(auth);
     const before = db.karaneh.length;
     db.karaneh = db.karaneh.filter((k) => {
       if (!idSet.has(k.id)) return true;
-      if (!fullScope && !isKaranehUnitAllowedEmb(auth, k.department)) return true;
+      if (fullScope) return false;
+      const allowFinalSubmitted = canFinalDel && k.status === 'submitted';
+      const allowOwn = canKarDel && isOwnKaranehRecordEmb(k, auth) && isKaranehUnitAllowedEmb(auth, k.department);
+      if (!allowFinalSubmitted && !allowOwn) return true;
       return false;
     });
     const deletedCount = before - db.karaneh.length;
@@ -1766,18 +1864,24 @@ export const embeddedDb = {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
     const isSubmittedOnly = scope === 'submitted';
-    const canDelAll = isSubmittedOnly
-      ? (hasPerm(auth, 'finalKaraneh', 'deleteAll') || hasPerm(auth, 'karaneh', 'deleteAll'))
-      : hasPerm(auth, 'karaneh', 'deleteAll');
+    const canFinalDelAll = hasPerm(auth, 'finalKaraneh', 'deleteAll');
+    const canKarDelAll = hasPerm(auth, 'karaneh', 'deleteAll');
+    const canDelAll = isSubmittedOnly ? (canFinalDelAll || canKarDelAll) : canKarDelAll;
     if (!canDelAll) return { success: false, message: 'عدم دسترسی پاکسازی کارانه.' };
     const fullScope = hasFullKaranehScopeEmb(auth);
     const before = db.karaneh.length;
     db.karaneh = db.karaneh.filter((k) => {
       const matchesPeriod = !period || k.period === period;
-      const matchesScope = !isSubmittedOnly || k.status === 'submitted';
-      const matchesUnit = fullScope || isKaranehUnitAllowedEmb(auth, k.department);
-      if (matchesPeriod && matchesScope && matchesUnit) return false;
-      return true;
+      if (!matchesPeriod) return true;
+      if (isSubmittedOnly) {
+        if (k.status !== 'submitted') return true;
+        if (!fullScope && !canFinalDelAll && !(isOwnKaranehRecordEmb(k, auth) && isKaranehUnitAllowedEmb(auth, k.department))) {
+          return true;
+        }
+        return false;
+      }
+      if (!fullScope && (!isOwnKaranehRecordEmb(k, auth) || !isKaranehUnitAllowedEmb(auth, k.department))) return true;
+      return false;
     });
     const deletedCount = before - db.karaneh.length;
     recordAuditLogEmb(db, auth, {

@@ -32,6 +32,10 @@ import {
   FileCheck,
   X,
   Crown,
+  BarChart3,
+  Layers,
+  Wrench,
+  Mountain,
 } from 'lucide-react';
 import {
   User,
@@ -71,16 +75,6 @@ interface CeoDashboardModuleProps {
   miningVolumes: MiningVolumeRecord[];
   miningMachinery: MiningMachineryRecord[];
   unitReports?: UnitOperationalReport[];
-  onSaveVolume: (record: Partial<MiningVolumeRecord>) => Promise<{ success: boolean; message?: string }>;
-  onBatchImportVolumes: (items: any[]) => Promise<{ success: boolean; message?: string }>;
-  onDeleteVolume: (id: string) => Promise<void>;
-  onBatchDeleteVolumes: (ids: string[]) => Promise<void>;
-  onDeleteAllVolumes: () => Promise<void>;
-  onSaveMachinery: (record: Partial<MiningMachineryRecord>) => Promise<{ success: boolean; message?: string }>;
-  onBatchImportMachinery: (items: any[]) => Promise<{ success: boolean; message?: string }>;
-  onDeleteMachinery: (id: string) => Promise<void>;
-  onBatchDeleteMachinery: (ids: string[]) => Promise<void>;
-  onDeleteAllMachinery: () => Promise<void>;
   granularPermissions?: GranularDashboardReportPermissions;
   isSuperAdmin?: boolean;
 }
@@ -152,27 +146,13 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
   miningVolumes,
   miningMachinery,
   unitReports = [],
-  onSaveVolume,
-  onBatchImportVolumes,
-  onDeleteVolume,
-  onBatchDeleteVolumes,
-  onDeleteAllVolumes,
-  onSaveMachinery,
-  onBatchImportMachinery,
-  onDeleteMachinery,
-  onBatchDeleteMachinery,
-  onDeleteAllMachinery,
   granularPermissions,
   isSuperAdmin = false,
 }) => {
-  const canCreate = isSuperAdmin || (granularPermissions?.create ?? false);
-  const canEdit = isSuperAdmin || (granularPermissions?.edit ?? false);
-  const canDelete = isSuperAdmin || (granularPermissions?.delete ?? false);
-  const canDeleteAll = isSuperAdmin || (granularPermissions?.deleteAll ?? false);
-  const canImportExcel = isSuperAdmin || (granularPermissions?.importExcel ?? false);
   const canExport = isSuperAdmin || (granularPermissions?.exportExcel ?? false);
   const canPrint = isSuperAdmin || (granularPermissions?.print ?? false);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
+  const [activeSectionTab, setActiveSectionTab] = useState<'overview' | 'volumes' | 'machinery' | 'units' | 'risks'>('overview');
 
   const ceoDisplayName = useMemo(() => {
     const candidates = (users || []).filter((u) => u.isActive !== false);
@@ -1310,7 +1290,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                 <span>{ceoDisplayName} — مدیرعامل محترم شرکت</span>
               </div>
               <p className="text-xs text-slate-300 mt-1.5">
-                پایش یکپارچه عملیات و حجم استخراج، ناوگان و دستگاه‌های تعمیرگاه، واحدهای معدنی و سرمایه انسانی شرکت نگین پرتو نصر
+                گزارش‌های تحلیلی یکپارچه عملیات و حجم استخراج، ناوگان، واحدهای معدنی و سرمایه انسانی شرکت نگین پرتو نصر (خروجی چاپ، PDF و اکسل)
               </p>
             </div>
           </div>
@@ -1529,128 +1509,216 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         </div>
       </div>
 
-      {/* Monthly Operational Volumes Comparison + Excel Input */}
-      <CeoVolumesPanel
-        records={miningVolumes}
-        unitNames={MINING_UNITS_CATALOG.map((u) => u.unitName)}
-        canCreate={canCreate}
-        canEdit={canEdit}
-        canDelete={canDelete}
-        canDeleteAll={canDeleteAll}
-        canImportExcel={canImportExcel}
-        canExportExcel={canExport}
-        onSave={onSaveVolume}
-        onBatchImport={onBatchImportVolumes}
-        onDelete={onDeleteVolume}
-        onBatchDelete={onBatchDeleteVolumes}
-        onDeleteAll={onDeleteAllVolumes}
-      />
+      {/* Executive Section Tabs Bar */}
+      <div className="bg-white p-2 rounded-2xl border border-slate-200 flex items-center gap-1.5 overflow-x-auto no-print">
+        <button
+          type="button"
+          onClick={() => setActiveSectionTab('overview')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSectionTab === 'overview'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <BarChart3 className="w-4 h-4" />
+          <span>نمای کلی و تحلیل مالی</span>
+        </button>
 
-      {/* Workshop & Fleet Machinery Readiness + Excel Input */}
-      <CeoMachineryPanel
-        records={miningMachinery}
-        unitNames={MINING_UNITS_CATALOG.map((u) => u.unitName)}
-        canCreate={canCreate}
-        canEdit={canEdit}
-        canDelete={canDelete}
-        canDeleteAll={canDeleteAll}
-        canImportExcel={canImportExcel}
-        canExportExcel={canExport}
-        onSave={onSaveMachinery}
-        onBatchImport={onBatchImportMachinery}
-        onDelete={onDeleteMachinery}
-        onBatchDelete={onBatchDeleteMachinery}
-        onDeleteAll={onDeleteAllMachinery}
-      />
-
-      {/* 12 Mining Operational & Support Units Monitoring Panel */}
-      <CeoMiningUnitsPanel
-        units={miningUnitsBreakdown}
-        payrollPeriodLabel={activePayrollPeriod}
-        karanehPeriodLabel={activeKaranehPeriod}
-      />
-
-      {/* Aggregated Per-Unit Excel Reports Analytics Panel */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-          <div>
-            <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
-              <FileSpreadsheet className="w-5 h-5 text-indigo-600" />
-              تجمیع، پایش و مقایسه گزارش‌های اکسل ارسالی واحدهای عملیاتی معدن
-            </h3>
-            <p className="text-[11px] text-slate-600 mt-0.5">
-              داده‌هایی که سرپرستان واحدهای معدن از پنل عملیات واحدها بارگذاری می‌کنند، به‌صورت لحظه‌ای در این نمودار و جدول برای مدیرعامل مقایسه و رصد می‌شوند.
-            </p>
-          </div>
-          <span className="text-xs font-bold bg-indigo-50 text-indigo-700 px-3 py-1 rounded-xl border border-indigo-200 persian-num shrink-0">
-            کل گزارش‌های تجمیع‌شده: {toPersianDigits(unitReports.length)} ردیف
+        <button
+          type="button"
+          onClick={() => setActiveSectionTab('volumes')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 persian-num ${
+            activeSectionTab === 'volumes'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Mountain className="w-4 h-4" />
+          <span>حجم عملیات معدن</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+              activeSectionTab === 'volumes' ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {toPersianDigits(miningVolumes.length)}
           </span>
-        </div>
+        </button>
 
-        {unitReportsSummaryByUnit.length > 0 ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-6 h-64 min-w-0" dir="ltr">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={unitReportsSummaryByUnit} margin={{ top: 10, right: 12, left: 4, bottom: 20 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis
-                    dataKey="unitName"
-                    tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
-                    axisLine={{ stroke: '#cbd5e1' }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: '#475569', fontSize: 10.5, fontFamily: 'Vazirmatn' }}
-                    axisLine={false}
-                    tickLine={false}
-                    tickFormatter={(v) => toPersianDigits(v)}
-                  />
-                  <Tooltip
-                    formatter={(val: any, name: any) => [toPersianDigits(Math.round(Number(val || 0))), name]}
-                    contentStyle={{ direction: 'rtl', fontFamily: 'Vazirmatn', fontSize: '11px', borderRadius: '12px' }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                  <Bar dataKey="prevSum" name="جمع ماه قبل" fill="#94a3b8" radius={[5, 5, 0, 0]} maxBarSize={26} />
-                  <Bar dataKey="actualSum" name="عملکرد محقق‌شده" fill="#4338ca" radius={[5, 5, 0, 0]} maxBarSize={26} />
-                  <Bar dataKey="targetSum" name="هدف مصوب" fill="#10b981" radius={[5, 5, 0, 0]} maxBarSize={26} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="lg:col-span-6 overflow-x-auto border border-slate-200 rounded-xl">
-              <table className="w-full text-right text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 font-bold text-slate-700">
-                    <th className="p-2.5">واحد معدن</th>
-                    <th className="p-2.5 text-center">تعداد گزارش</th>
-                    <th className="p-2.5">جمع ماه قبل</th>
-                    <th className="p-2.5">جمع عملکرد</th>
-                    <th className="p-2.5">تحقق هدف</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 persian-num">
-                  {unitReportsSummaryByUnit.map((row) => {
-                    const pct = row.targetSum > 0 ? Math.round((row.actualSum / row.targetSum) * 100) : 0;
-                    return (
-                      <tr key={row.unitName} className="hover:bg-slate-50">
-                        <td className="p-2.5 font-bold text-slate-900">{row.unitName}</td>
-                        <td className="p-2.5 text-center">{toPersianDigits(row.reportsCount)}</td>
-                        <td className="p-2.5 text-slate-600">{toPersianDigits(Math.round(row.prevSum))}</td>
-                        <td className="p-2.5 font-bold text-indigo-700">{toPersianDigits(Math.round(row.actualSum))}</td>
-                        <td className="p-2.5 font-bold text-teal-700">{toPersianDigits(pct)}٪</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ) : (
-          <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">
-            هنوز گزارش اکسل/عملکردی از پنل واحدها ثبت نشده است. با آپلود فایل اکسل در بخش «عملیات واحدها، دیسپچینگ و تعمیرگاه»، گزارش‌ها بلافاصله در این بخش تجمیع می‌شوند.
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => setActiveSectionTab('machinery')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 persian-num ${
+            activeSectionTab === 'machinery'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Wrench className="w-4 h-4" />
+          <span>ماشین‌آلات و ناوگان</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+              activeSectionTab === 'machinery' ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {toPersianDigits(miningMachinery.length)}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSectionTab('units')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 persian-num ${
+            activeSectionTab === 'units'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          <span>واحدها و گزارش‌های تجمیعی</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+              activeSectionTab === 'units' ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {toPersianDigits(unitReports.length)}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSectionTab('risks')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 persian-num ${
+            activeSectionTab === 'risks'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <ShieldAlert className="w-4 h-4" />
+          <span>کارتابل ریسک و مراکز هزینه</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+              activeSectionTab === 'risks' ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {toPersianDigits(executiveAlerts.length)}
+          </span>
+        </button>
       </div>
 
+      {/* Tab 2: Monthly Operational Volumes Comparison (Read-Only + Excel Export) */}
+      {activeSectionTab === 'volumes' && (
+        <CeoVolumesPanel
+          readOnly
+          records={miningVolumes}
+          unitNames={MINING_UNITS_CATALOG.map((u) => u.unitName)}
+          canExportExcel={canExport}
+        />
+      )}
+
+      {/* Tab 3: Workshop & Fleet Machinery Readiness (Read-Only + Excel Export) */}
+      {activeSectionTab === 'machinery' && (
+        <CeoMachineryPanel
+          readOnly
+          records={miningMachinery}
+          unitNames={MINING_UNITS_CATALOG.map((u) => u.unitName)}
+          canExportExcel={canExport}
+        />
+      )}
+
+      {/* Tab 4: 12 Mining Units + Aggregated Reports */}
+      {activeSectionTab === 'units' && (
+        <div className="space-y-5">
+          <CeoMiningUnitsPanel
+            units={miningUnitsBreakdown}
+            payrollPeriodLabel={activePayrollPeriod}
+            karanehPeriodLabel={activeKaranehPeriod}
+          />
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-indigo-600" />
+                  تجمیع، پایش و مقایسه گزارش‌های ارسالی واحدهای عملیاتی معدن
+                </h3>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  خلاصه و مقایسه لحظه‌ای داده‌های ثبت‌شده توسط سرپرستان واحدهای عملیاتی معدن
+                </p>
+              </div>
+              <span className="text-xs font-bold bg-indigo-50 text-indigo-700 px-3 py-1 rounded-xl border border-indigo-200 persian-num shrink-0">
+                کل گزارش‌های تجمیع‌شده: {toPersianDigits(unitReports.length)} ردیف
+              </span>
+            </div>
+
+            {unitReportsSummaryByUnit.length > 0 ? (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-6 h-64 min-w-0" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={unitReportsSummaryByUnit} margin={{ top: 10, right: 12, left: 4, bottom: 20 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis
+                        dataKey="unitName"
+                        tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
+                        axisLine={{ stroke: '#cbd5e1' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: '#475569', fontSize: 10.5, fontFamily: 'Vazirmatn' }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(v) => toPersianDigits(v)}
+                      />
+                      <Tooltip
+                        formatter={(val: any, name: any) => [toPersianDigits(Math.round(Number(val || 0))), name]}
+                        contentStyle={{ direction: 'rtl', fontFamily: 'Vazirmatn', fontSize: '11px', borderRadius: '12px' }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
+                      <Bar dataKey="prevSum" name="جمع ماه قبل" fill="#94a3b8" radius={[5, 5, 0, 0]} maxBarSize={26} />
+                      <Bar dataKey="actualSum" name="عملکرد محقق‌شده" fill="#4338ca" radius={[5, 5, 0, 0]} maxBarSize={26} />
+                      <Bar dataKey="targetSum" name="هدف مصوب" fill="#10b981" radius={[5, 5, 0, 0]} maxBarSize={26} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="lg:col-span-6 overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-right text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 font-bold text-slate-700">
+                        <th className="p-2.5">واحد معدن</th>
+                        <th className="p-2.5 text-center">تعداد گزارش</th>
+                        <th className="p-2.5">جمع ماه قبل</th>
+                        <th className="p-2.5">جمع عملکرد</th>
+                        <th className="p-2.5">تحقق هدف</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 tabular-nums persian-num">
+                      {unitReportsSummaryByUnit.map((row) => {
+                        const pct = row.targetSum > 0 ? Math.round((row.actualSum / row.targetSum) * 100) : 0;
+                        return (
+                          <tr key={row.unitName} className="hover:bg-slate-50">
+                            <td className="p-2.5 font-bold text-slate-900">{row.unitName}</td>
+                            <td className="p-2.5 text-center">{toPersianDigits(row.reportsCount)}</td>
+                            <td className="p-2.5 text-slate-600">{toPersianDigits(Math.round(row.prevSum))}</td>
+                            <td className="p-2.5 font-bold text-indigo-700">{toPersianDigits(Math.round(row.actualSum))}</td>
+                            <td className="p-2.5 font-bold text-teal-700">{toPersianDigits(pct)}٪</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">
+                هنوز گزارشی از پنل عملیات واحدها ثبت نشده است.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 1: Overview & Financial Charts */}
+      {activeSectionTab === 'overview' && (
+        <div className="space-y-5">
       {/* Charts Row 1: Cost Centers / Mining Sites & Multi-Period Trend */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
@@ -1833,8 +1901,11 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
           </div>
         </div>
       </div>
+        </div>
+      )}
 
-      {/* Executive Registers (Alerts, Site Financial Matrix, Mining Classification Readiness) */}
+      {/* Tab 5: Executive Registers (Alerts, Site Financial Matrix, Mining Classification Readiness) */}
+      {activeSectionTab === 'risks' && (
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -1995,6 +2066,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
           </div>
         )}
       </div>
+      )}
       </div>
 
       {/* A4 Official Print Preview Modal (Interactive, hidden during actual print) */}

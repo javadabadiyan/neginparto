@@ -320,6 +320,9 @@ export interface KaranehRecord {
   updatedByUserId?: string;
   updatedByUsername?: string;
   updatedByName?: string;
+  createdByUserId?: string;
+  createdByUsername?: string;
+  createdByName?: string;
 }
 
 export interface KaranehComparisonRow {

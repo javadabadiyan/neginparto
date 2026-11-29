@@ -35,7 +35,7 @@ import {
   Tooltip,
   Legend
 } from 'recharts';
-import { KaranehRecord, Personnel, KaranehComparisonRow, GranularKaranehPermissions, UserPermissions } from '../types';
+import { KaranehRecord, Personnel, KaranehComparisonRow, GranularKaranehPermissions, UserPermissions, User } from '../types';
 import { normalizePermissions, canUserAccessKaranehUnit } from '../utils/permissions';
 import {
   formatRial,
@@ -61,9 +61,11 @@ import {
 } from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
 import { TablePagination } from './TablePagination';
+import { EditorStampCell } from './EditorStampCell';
 import { buildDuplicateIndex, normalizeDuplicateKey } from '../utils/duplicates';
 
 interface KaranehModuleProps {
+  currentUser?: User | null;
   personnelList: Personnel[];
   karanehList: KaranehRecord[];
   onSaveKaraneh: (record: Partial<KaranehRecord>) => Promise<boolean>;
@@ -82,7 +84,19 @@ interface KaranehModuleProps {
   isRefreshing?: boolean;
 }
 
+const isOwnKaranehRecordClient = (rec: KaranehRecord, user?: User | null): boolean => {
+  if (!user) return false;
+  const recUid = String(rec.createdByUserId || rec.updatedByUserId || '').trim();
+  const recUname = String(rec.createdByUsername || rec.updatedByUsername || '').trim().toLowerCase();
+  const uid = String(user.id || '').trim();
+  const uname = String(user.username || '').trim().toLowerCase();
+  if (recUid && uid && recUid === uid) return true;
+  if (recUname && uname && recUname === uname) return true;
+  return false;
+};
+
 export const KaranehModule: React.FC<KaranehModuleProps> = ({
+  currentUser,
   personnelList,
   karanehList,
   onSaveKaraneh,
@@ -124,7 +138,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     const raw = Array.isArray(fromGranular) ? fromGranular : effectivePerms.karaneh.allowedUnits;
     return (raw || []).map((u) => String(u || '').trim()).filter(Boolean);
   }, [granularPermissions?.allowedUnits, effectivePerms]);
-  const hasFullAccess = isAdmin || Boolean(effectivePerms.finalKaraneh?.view) || allowedUnits.length === 0;
+  const hasFullAccess = isAdmin || allowedUnits.length === 0;
 
   const unitPermsCheck = useMemo<UserPermissions>(
     () => ({
@@ -138,12 +152,16 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     [effectivePerms, allowedUnits]
   );
 
+  // Strict privacy isolation: Only admin sees all users' Karaneh entries;
+  // every non-admin user sees ONLY the Karaneh records created/imported by themselves.
   const scopedKaranehList = useMemo(() => {
-    if (hasFullAccess) return karanehList;
-    return karanehList.filter((k) =>
-      canUserAccessKaranehUnit(unitPermsCheck, false, k.department || '')
+    if (isAdmin) return karanehList;
+    return karanehList.filter(
+      (k) =>
+        isOwnKaranehRecordClient(k, currentUser) &&
+        (allowedUnits.length === 0 || canUserAccessKaranehUnit(unitPermsCheck, false, k.department || ''))
     );
-  }, [karanehList, hasFullAccess, unitPermsCheck]);
+  }, [karanehList, isAdmin, currentUser, allowedUnits, unitPermsCheck]);
 
   const scopedPersonnelList = useMemo(() => {
     if (hasFullAccess) return personnelList;
@@ -1859,19 +1877,21 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
                 <th className="py-3 px-3 text-center font-bold">وضعیت روند</th>
                 <th className="py-3 px-3 text-center font-bold">وضعیت ارسال</th>
                 <th className="py-3 px-4">توضیحات و علت تغییر</th>
+                <th className="py-3 px-3">ثبت / آخرین ویرایش</th>
                 <th className="py-3 px-3 text-center w-24">عملیات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={canDelete ? 15 : 14} className="py-12 text-center text-slate-600">
+                  <td colSpan={canDelete ? 16 : 15} className="py-12 text-center text-slate-600">
                     رکوردی برای دوره {getPeriodLabel(currentPeriod)} با فیلترهای انتخابی یافت نشد.
                   </td>
                 </tr>
               ) : (
                 paginatedRows.map((row, idx) => {
-                  const rowRecordId = row.id || currentRecords.find(k => k.personnelCode === row.personnelCode)?.id;
+                  const origRec = currentRecords.find(k => (row.id ? k.id === row.id : k.personnelCode === row.personnelCode));
+                  const rowRecordId = row.id || origRec?.id;
                   const isSelected = !!rowRecordId && selectedIds.includes(rowRecordId);
                   const dupReasons = duplicateIndex.getRowDuplicateReasons(row);
                   const isDup = dupReasons.length > 0;
@@ -2013,6 +2033,14 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
 
                     <td className="py-3.5 px-4 text-slate-600 max-w-xs truncate" title={row.notes}>
                       {row.notes || '—'}
+                    </td>
+
+                    <td className="py-3.5 px-3">
+                      <EditorStampCell
+                        record={origRec || row}
+                        fallbackName={origRec?.createdByName}
+                        fallbackAt={origRec?.updatedAt || origRec?.submittedAt}
+                      />
                     </td>
 
                     <td className="py-3.5 px-3 text-center">

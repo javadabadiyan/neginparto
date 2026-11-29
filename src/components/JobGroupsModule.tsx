@@ -30,6 +30,7 @@ import {
 } from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
 import { TablePagination } from './TablePagination';
+import { EditorStampCell } from './EditorStampCell';
 import { buildDuplicateIndex } from '../utils/duplicates';
 
 interface JobGroupsModuleProps {
@@ -645,13 +646,14 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
                   <th className="py-3 px-2.5">فاصله گروه بعدی</th>
                   <th className="py-3 px-2.5">شغل</th>
                   <th className="py-3 px-2.5">پست</th>
+                  <th className="py-3 px-2.5">ثبت / آخرین ویرایش</th>
                   <th className="py-3 px-2.5 text-center">عملیات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredClassifications.length === 0 ? (
                   <tr>
-                    <td colSpan={canDelete ? 21 : 20} className="py-12 text-center text-slate-600">
+                    <td colSpan={canDelete ? 22 : 21} className="py-12 text-center text-slate-600">
                       رکوردی در جدول طبقه‌بندی مشاغل ثبت نشده است. از دکمه «ثبت ردیف طبقه‌بندی» یا «آپلود اکسل طبقه‌بندی» استفاده نمایید.
                     </td>
                   </tr>
@@ -714,6 +716,9 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
                       <td className="py-3 px-2.5 text-slate-700">{toPersianDigits(c.nextGroupGap)}</td>
                       <td className="py-3 px-2.5 text-slate-800 font-medium">{c.jobTitle}</td>
                       <td className="py-3 px-2.5 text-slate-800 font-medium">{c.position}</td>
+                      <td className="py-3 px-2.5">
+                        <EditorStampCell record={c} />
+                      </td>
                       <td className="py-3 px-2.5 text-center">
                         {(canEdit || canDelete) && (
                           <div className="flex items-center justify-center gap-1">
@@ -884,9 +889,9 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
                   )}
                 </div>
 
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600">
-                  <span>رتبه رسمی در چارت</span>
-                  <span className="font-bold text-slate-700 persian-num">رتبه {toPersianDigits(group.grade)}</span>
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                  <EditorStampCell record={group} compact emptyLabel="رتبه رسمی در چارت" />
+                  <span className="font-bold text-slate-700 persian-num shrink-0">رتبه {toPersianDigits(group.grade)}</span>
                 </div>
               </div>
               );

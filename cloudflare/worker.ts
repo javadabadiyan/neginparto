@@ -701,9 +701,7 @@ function getKaranehAllowedUnitsForUser(user: any): string[] {
 }
 
 function hasFullKaranehScope(user: any): boolean {
-  if (!user || !user.isActive) return false;
-  if (isSuperAdminUser(user) || checkPermission(user, 'finalKaraneh', 'view')) return true;
-  return getKaranehAllowedUnitsForUser(user).length === 0;
+  return Boolean(user && user.isActive && isSuperAdminUser(user));
 }
 
 function isKaranehUnitAllowedForUser(user: any, deptName?: string): boolean {
@@ -717,6 +715,53 @@ function isKaranehUnitAllowedForUser(user: any, deptName?: string): boolean {
     const na = normKey(a);
     return na === norm || norm.includes(na) || na.includes(norm);
   });
+}
+
+function isOwnKaranehRecord(rec: any, user: any): boolean {
+  if (!rec || !user) return false;
+  const uid = String(user.id || '').trim();
+  const uname = String(user.username || '').trim().toLowerCase();
+  const createdById = String(rec.createdByUserId || '').trim();
+  if (createdById) {
+    return Boolean(uid && createdById === uid);
+  }
+  const updatedById = String(rec.updatedByUserId || '').trim();
+  if (updatedById) {
+    return Boolean(uid && updatedById === uid);
+  }
+  const createdByU = String(rec.createdByUsername || '').trim().toLowerCase();
+  if (createdByU) {
+    return Boolean(uname && createdByU === uname);
+  }
+  const updatedByU = String(rec.updatedByUsername || '').trim().toLowerCase();
+  if (updatedByU) {
+    return Boolean(uname && updatedByU === uname);
+  }
+  return false;
+}
+
+function buildKaranehUserSqlFilter(user: any, includeSubmitted: boolean): { clause: string; binds: string[] } {
+  const uid = escapeSqlLike(String(user?.id || '').trim());
+  const uname = escapeSqlLike(String(user?.username || '').trim());
+  const parts: string[] = [];
+  const binds: string[] = [];
+  if (uid) {
+    parts.push(`data_json LIKE ? ESCAPE '\\'`);
+    binds.push(`%"createdByUserId":"${uid}"%`);
+    parts.push(`data_json LIKE ? ESCAPE '\\'`);
+    binds.push(`%"updatedByUserId":"${uid}"%`);
+  }
+  if (uname) {
+    parts.push(`data_json LIKE ? ESCAPE '\\'`);
+    binds.push(`%"createdByUsername":"${uname}"%`);
+    parts.push(`data_json LIKE ? ESCAPE '\\'`);
+    binds.push(`%"updatedByUsername":"${uname}"%`);
+  }
+  if (includeSubmitted) {
+    parts.push(`data_json LIKE '%"status":"submitted"%'`);
+  }
+  if (parts.length === 0) return { clause: '1=0', binds: [] };
+  return { clause: `(${parts.join(' OR ')})`, binds };
 }
 
 function buildPresetPermissions(presetName: string) {
@@ -814,6 +859,17 @@ function buildEditorMeta(authUser: any) {
     updatedByUsername: String(authUser?.username || ''),
     updatedByName: String(authUser?.fullName || authUser?.username || ''),
     updatedAt: faDateTime(),
+  };
+}
+
+function buildCreatedByMeta(authUser: any, existing?: any) {
+  const existingUid = String(existing?.createdByUserId || '').trim();
+  const existingUname = String(existing?.createdByUsername || '').trim();
+  const existingName = String(existing?.createdByName || '').trim();
+  return {
+    createdByUserId: existingUid || String(authUser?.id || ''),
+    createdByUsername: existingUname || String(authUser?.username || ''),
+    createdByName: existingName || String(authUser?.fullName || authUser?.username || ''),
   };
 }
 
@@ -1375,7 +1431,7 @@ async function getSyncMeta(db: D1Database): Promise<{ syncVersion: string; lastS
   return { syncVersion, lastSaved: lastSaved || faDateTime() };
 }
 
-async function computeDatabaseStatus(db: D1Database, authUser: any) {
+async function computeDatabaseStatus(db: D1Database, authUser: any, lite = false) {
   const canStats =
     isSuperAdminUser(authUser) ||
     checkPermission(authUser, 'system', 'dashboardStats') ||
@@ -1389,6 +1445,9 @@ async function computeDatabaseStatus(db: D1Database, authUser: any) {
   const canCmt = canStats || checkPermission(authUser, 'commitments', 'view');
   const canMining = canStats || hasMiningOrUnitPerm(authUser, 'view');
   const canSecurityLogs = isSuperAdminUser(authUser) || checkPermission(authUser, 'system', 'securityLogs');
+  const isAdminUser = isSuperAdminUser(authUser);
+  const canFinalKarView = isAdminUser || checkPermission(authUser, 'finalKaraneh', 'view');
+  const karScopeSql = canKar && !isAdminUser ? buildKaranehUserSqlFilter(authUser, canFinalKarView) : { clause: '', binds: [] as string[] };
 
   const [
     persTotalRow,
@@ -1410,16 +1469,18 @@ async function computeDatabaseStatus(db: D1Database, authUser: any) {
     canPers
       ? db
           .prepare(
-            `SELECT COUNT(*) as docsCount FROM personnel
-             WHERE data_json LIKE '%"nationalCardImage":"data:%'
-                OR data_json LIKE '%"nationalCardImage":"http%'
-                OR data_json LIKE '%"shenasnamehPages":["data:%'
-                OR data_json LIKE '%"shenasnamehPages":["http%'`
+            lite
+              ? `SELECT EXISTS(SELECT 1 FROM personnel WHERE data_json LIKE '%"nationalCardImage":"data:%' OR data_json LIKE '%"nationalCardImage":"http%' OR data_json LIKE '%"shenasnamehPages":["%' LIMIT 1) as docsCount`
+              : `SELECT COUNT(*) as docsCount FROM personnel
+                 WHERE data_json LIKE '%"nationalCardImage":"data:%'
+                    OR data_json LIKE '%"nationalCardImage":"http%'
+                    OR data_json LIKE '%"shenasnamehPages":["data:%'
+                    OR data_json LIKE '%"shenasnamehPages":["http%'`
           )
           .first<any>()
           .catch(() => null)
       : Promise.resolve(null),
-    canPers
+    canPers && !lite
       ? db
           .prepare(
             `SELECT COALESCE(SUM(json_array_length(json_extract(data_json, '$.relatives'))), 0) as relCount
@@ -1430,15 +1491,26 @@ async function computeDatabaseStatus(db: D1Database, authUser: any) {
           .catch(() => null)
       : Promise.resolve(null),
     canKar
-      ? db
-          .prepare(
-            `SELECT
-               COUNT(*) as total,
-               COUNT(DISTINCT NULLIF(period, '')) as periods,
-               COALESCE(SUM(CASE WHEN data_json LIKE '%"status":"submitted"%' THEN 1 ELSE 0 END), 0) as submittedTotal,
-               COUNT(DISTINCT CASE WHEN data_json LIKE '%"status":"submitted"%' THEN NULLIF(period, '') ELSE NULL END) as submittedPeriods
-             FROM karaneh`
-          )
+      ? (karScopeSql.clause
+          ? db
+              .prepare(
+                `SELECT
+                   COUNT(*) as total,
+                   COUNT(DISTINCT NULLIF(period, '')) as periods,
+                   COALESCE(SUM(CASE WHEN data_json LIKE '%"status":"submitted"%' THEN 1 ELSE 0 END), 0) as submittedTotal,
+                   COUNT(DISTINCT CASE WHEN data_json LIKE '%"status":"submitted"%' THEN NULLIF(period, '') ELSE NULL END) as submittedPeriods
+                 FROM karaneh WHERE ${karScopeSql.clause}`
+              )
+              .bind(...karScopeSql.binds)
+          : db.prepare(
+              `SELECT
+                 COUNT(*) as total,
+                 COUNT(DISTINCT NULLIF(period, '')) as periods,
+                 COALESCE(SUM(CASE WHEN data_json LIKE '%"status":"submitted"%' THEN 1 ELSE 0 END), 0) as submittedTotal,
+                 COUNT(DISTINCT CASE WHEN data_json LIKE '%"status":"submitted"%' THEN NULLIF(period, '') ELSE NULL END) as submittedPeriods
+               FROM karaneh`
+            )
+        )
           .first<any>()
           .catch(() => null)
       : Promise.resolve(null),
@@ -2025,23 +2097,19 @@ export default {
         const canUsers = checkPermission(authUser, 'users', 'view');
         const isCeoOrSuper = isSuperAdminUser(authUser) || checkPermission(authUser, 'ceoDashboard', 'view');
 
-        const persLimit = isLite ? 80 : 250;
-        const karLimit = isLite ? 100 : 400;
+        const persLimit = isLite ? 40 : 250;
+        const karLimit = isLite ? 50 : 400;
         const payLimit = canPay ? 150 : undefined;
-        const jcLimit = isLite ? 80 : 300;
-        const cmtLimit = isLite ? 80 : 300;
-        const urLimit = isLite ? 80 : 300;
+        const jcLimit = isLite ? 40 : 300;
+        const cmtLimit = isLite ? 40 : 300;
+        const urLimit = isLite ? 40 : 300;
 
         const karFilter = (() => {
           if (!canAnyKar || canKarFull) return { clause: '', binds: [] as string[] };
           if (!canKar && canFinalKar) {
             return { clause: `data_json LIKE '%"status":"submitted"%'`, binds: [] as string[] };
           }
-          const allowed = getKaranehAllowedUnitsForUser(authUser);
-          return buildJsonLikeFilter(
-            allowed,
-            canFinalKar ? [`data_json LIKE '%"status":"submitted"%'`] : []
-          );
+          return buildKaranehUserSqlFilter(authUser, canFinalKar);
         })();
 
         const mvFilter = (() => {
@@ -2111,22 +2179,29 @@ export default {
             ? Promise.resolve({ json: '[]', total: 0 })
             : canKarFull
             ? getRawJsonArrayString(env.DB, 'karaneh', '', [], 'data_json', karLimit, 0).then((json) => ({ json, total: -1 }))
-            : Promise.all([
-                env.DB.prepare(karFilter.clause ? `SELECT COUNT(*) as total FROM karaneh WHERE ${karFilter.clause}` : 'SELECT COUNT(*) as total FROM karaneh')
-                  .bind(...karFilter.binds)
-                  .first<{ total: number }>(),
+            : !canKar && canFinalKar
+            ? Promise.all([
+                env.DB.prepare(`SELECT COUNT(*) as total FROM karaneh WHERE ${karFilter.clause}`).first<{ total: number }>(),
                 getRawJsonArrayString(env.DB, 'karaneh', karFilter.clause, karFilter.binds, 'data_json', karLimit, 0),
-              ]).then(([cnt, json]) => ({ json, total: Number(cnt?.total || 0) })),
+              ]).then(([cnt, json]) => ({ json, total: Number(cnt?.total || 0) }))
+            : getJsonRows(env.DB, 'karaneh', karFilter.clause, karFilter.binds).then((rows) => {
+                const scoped = rows.filter(
+                  (k: any) =>
+                    (isOwnKaranehRecord(k, authUser) && isKaranehUnitAllowedForUser(authUser, k.department)) ||
+                    (canFinalKar && k.status === 'submitted')
+                );
+                return { json: JSON.stringify(scoped.slice(0, karLimit)), total: scoped.length };
+              }),
           canPay ? getRawJsonArrayString(env.DB, 'payroll', '', [], 'data_json', payLimit, 0) : Promise.resolve('[]'),
           canJg ? getRawJsonArrayString(env.DB, 'job_groups') : Promise.resolve('[]'),
           canJg ? getRawJsonArrayString(env.DB, 'job_classifications', '', [], 'data_json', jcLimit, 0) : Promise.resolve('[]'),
           canCmt ? getRawJsonArrayString(env.DB, 'commitments', '', [], 'data_json', cmtLimit, 0) : Promise.resolve('[]'),
           !canMining
             ? Promise.resolve('[]')
-            : getRawJsonArrayString(env.DB, 'mining_volumes', mvFilter.clause, mvFilter.binds, 'data_json', isLite ? 150 : 400, 0),
+            : getRawJsonArrayString(env.DB, 'mining_volumes', mvFilter.clause, mvFilter.binds, 'data_json', isLite ? 100 : 400, 0),
           !canMining
             ? Promise.resolve('[]')
-            : getRawJsonArrayString(env.DB, 'mining_machinery', mmFilter.clause, mmFilter.binds, 'data_json', isLite ? 150 : 400, 0),
+            : getRawJsonArrayString(env.DB, 'mining_machinery', mmFilter.clause, mmFilter.binds, 'data_json', isLite ? 100 : 400, 0),
           !canMining
             ? Promise.resolve({ json: '[]', total: 0 })
             : isCeoOrSuper
@@ -2138,7 +2213,7 @@ export default {
                 getRawJsonArrayString(env.DB, 'unit_reports', urFilter.clause, urFilter.binds, 'data_json', urLimit, 0),
               ]).then(([cnt, json]) => ({ json, total: Number(cnt?.total || 0) })),
           canUsers ? getAllUsers(env.DB) : Promise.resolve([]),
-          computeDatabaseStatus(env.DB, authUser),
+          computeDatabaseStatus(env.DB, authUser, isLite),
         ]);
 
         const resolvedKarTotal =
@@ -3179,54 +3254,75 @@ export default {
         const period = url.searchParams.get('period');
         const scope = url.searchParams.get('scope');
         const fullScope = hasFullKaranehScope(authUser);
+        const pg = parsePagination(url);
 
+        if (fullScope || (scope === 'submitted' && canFinalView) || (!canKarView && canFinalView)) {
+          const whereParts: string[] = [];
+          const binds: any[] = [];
+          if (period) {
+            whereParts.push('period = ?');
+            binds.push(period);
+          }
+          if (scope === 'submitted' || (!canKarView && canFinalView)) {
+            whereParts.push(`data_json LIKE '%"status":"submitted"%'`);
+          }
+          const whereClause = whereParts.join(' AND ');
+          if (pg.hasPagination) {
+            const countSql = whereClause ? `SELECT COUNT(*) as total FROM karaneh WHERE ${whereClause}` : 'SELECT COUNT(*) as total FROM karaneh';
+            const countStmt = binds.length > 0 ? env.DB.prepare(countSql).bind(...binds) : env.DB.prepare(countSql);
+            const [countRow, rawArr] = await Promise.all([
+              countStmt.first<{ total: number }>(),
+              getRawJsonArrayString(env.DB, 'karaneh', whereClause, binds, 'data_json', pg.limit, pg.offset),
+            ]);
+            const total = Number(countRow?.total || 0);
+            const hasMore = pg.offset + pg.limit < total;
+            return rawJsonResponse(
+              request,
+              env,
+              `{"success":true,"data":${rawArr},"total":${total},"limit":${pg.limit},"offset":${pg.offset},"hasMore":${hasMore}}`
+            );
+          }
+          const rawArr = await getRawJsonArrayString(env.DB, 'karaneh', whereClause, binds);
+          return rawJsonResponse(request, env, `{"success":true,"data":${rawArr}}`);
+        }
+
+        // Strict per-user isolation for non-admin users: never leak other users' Karaneh records
         const whereParts: string[] = [];
         const binds: any[] = [];
         if (period) {
           whereParts.push('period = ?');
           binds.push(period);
         }
+        const includeSubmitted = scope !== 'submitted' ? canFinalView : false;
+        const userFilter = buildKaranehUserSqlFilter(authUser, includeSubmitted);
+        whereParts.push(userFilter.clause);
+        binds.push(...userFilter.binds);
         if (scope === 'submitted') {
           whereParts.push(`data_json LIKE '%"status":"submitted"%'`);
-          if (!canFinalView && !isSuperAdminUser(authUser) && !fullScope) {
-            const f = buildJsonLikeFilter(getKaranehAllowedUnitsForUser(authUser));
-            if (f.clause) {
-              whereParts.push(f.clause);
-              binds.push(...f.binds);
-            }
-          }
-        } else if (!canKarView && canFinalView) {
-          whereParts.push(`data_json LIKE '%"status":"submitted"%'`);
-        } else if (canKarView && !fullScope) {
-          const f = buildJsonLikeFilter(
-            getKaranehAllowedUnitsForUser(authUser),
-            canFinalView ? [`data_json LIKE '%"status":"submitted"%'`] : []
-          );
-          if (f.clause) {
-            whereParts.push(f.clause);
-            binds.push(...f.binds);
-          }
         }
+        const candidateRows = await getJsonRows(env.DB, 'karaneh', whereParts.join(' AND '), binds);
+        const scopedRows = candidateRows.filter((k: any) => {
+          if (scope === 'submitted') {
+            return k.status === 'submitted' && isOwnKaranehRecord(k, authUser) && isKaranehUnitAllowedForUser(authUser, k.department);
+          }
+          if (isOwnKaranehRecord(k, authUser) && isKaranehUnitAllowedForUser(authUser, k.department)) return true;
+          if (canFinalView && k.status === 'submitted') return true;
+          return false;
+        });
 
-        const whereClause = whereParts.join(' AND ');
-        const pg = parsePagination(url);
         if (pg.hasPagination) {
-          const countSql = whereClause ? `SELECT COUNT(*) as total FROM karaneh WHERE ${whereClause}` : 'SELECT COUNT(*) as total FROM karaneh';
-          const countStmt = binds.length > 0 ? env.DB.prepare(countSql).bind(...binds) : env.DB.prepare(countSql);
-          const [countRow, rawArr] = await Promise.all([
-            countStmt.first<{ total: number }>(),
-            getRawJsonArrayString(env.DB, 'karaneh', whereClause, binds, 'data_json', pg.limit, pg.offset),
-          ]);
-          const total = Number(countRow?.total || 0);
-          const hasMore = pg.offset + pg.limit < total;
-          return rawJsonResponse(
-            request,
-            env,
-            `{"success":true,"data":${rawArr},"total":${total},"limit":${pg.limit},"offset":${pg.offset},"hasMore":${hasMore}}`
-          );
+          const total = scopedRows.length;
+          const sliced = scopedRows.slice(pg.offset, pg.offset + pg.limit);
+          return jsonRes(request, env, {
+            success: true,
+            data: sliced,
+            total,
+            limit: pg.limit,
+            offset: pg.offset,
+            hasMore: pg.offset + pg.limit < total,
+          });
         }
-        const rawArr = await getRawJsonArrayString(env.DB, 'karaneh', whereClause, binds);
-        return rawJsonResponse(request, env, `{"success":true,"data":${rawArr}}`);
+        return jsonRes(request, env, { success: true, data: scopedRows });
       }
 
       if (path === '/karaneh/comparison' && method === 'GET') {
@@ -3243,12 +3339,12 @@ export default {
           if (scope === 'submitted') {
             return canFinalView || isSuperAdminUser(authUser)
               ? list.filter((k: any) => k.status === 'submitted')
-              : list.filter((k: any) => k.status === 'submitted' && isKaranehUnitAllowedForUser(authUser, k.department));
+              : list.filter((k: any) => k.status === 'submitted' && isOwnKaranehRecord(k, authUser) && isKaranehUnitAllowedForUser(authUser, k.department));
           }
           if (canKarView && hasFullKaranehScope(authUser)) return list;
           return list.filter(
             (k: any) =>
-              (canKarView && isKaranehUnitAllowedForUser(authUser, k.department)) ||
+              (canKarView && isOwnKaranehRecord(k, authUser) && isKaranehUnitAllowedForUser(authUser, k.department)) ||
               (canFinalView && k.status === 'submitted')
           );
         };
@@ -3293,6 +3389,9 @@ export default {
             updatedByUserId: curr.updatedByUserId || '',
             updatedByUsername: curr.updatedByUsername || '',
             updatedByName: curr.updatedByName || '',
+            createdByUserId: curr.createdByUserId || '',
+            createdByUsername: curr.createdByUsername || '',
+            createdByName: curr.createdByName || '',
           };
         });
         const totalCurrent = comparisonRows.reduce((s, r) => s + r.currentKaraneh, 0);
@@ -3330,13 +3429,44 @@ export default {
           return jsonRes(request, env, { success: false, message: 'کد پرسنلی و دوره کارانه الزامی است.' }, 400);
         }
         const cleanCode = toAsciiDigits(kData.personnelCode).trim();
-        const existingRow = await env.DB.prepare('SELECT id, data_json FROM karaneh WHERE period = ? AND personnel_code = ?')
-          .bind(kData.period, cleanCode)
-          .first<{ id: string; data_json?: string }>();
-        const existingParsed = existingRow?.data_json ? JSON.parse(existingRow.data_json) : null;
+        const fullScope = hasFullKaranehScope(authUser);
+
+        let existingRow: { id: string; data_json?: string } | null = null;
+        let existingParsed: any = null;
+        if (kData.id) {
+          const byIdRow = await env.DB.prepare('SELECT id, data_json FROM karaneh WHERE id = ?')
+            .bind(String(kData.id))
+            .first<{ id: string; data_json?: string }>();
+          if (byIdRow?.data_json) {
+            const p = JSON.parse(byIdRow.data_json);
+            if (!fullScope && !isOwnKaranehRecord(p, authUser) && !(hasFinalEditPerm && p.status === 'submitted')) {
+              return forbidden(request, env, 'شما تنها مجاز به ویرایش رکوردهای کارانه ثبت‌شده توسط خودتان هستید.');
+            }
+            existingRow = byIdRow;
+            existingParsed = p;
+          }
+        }
+        if (!existingRow) {
+          const { results: codeRows } = await env.DB.prepare('SELECT id, data_json FROM karaneh WHERE period = ? AND personnel_code = ?')
+            .bind(kData.period, cleanCode)
+            .all<{ id: string; data_json?: string }>();
+          for (const candidate of codeRows || []) {
+            if (!candidate?.data_json) continue;
+            try {
+              const p = JSON.parse(candidate.data_json);
+              if (fullScope || isOwnKaranehRecord(p, authUser)) {
+                existingRow = candidate;
+                existingParsed = p;
+                break;
+              }
+            } catch {
+              // ignore malformed row
+            }
+          }
+        }
 
         let effectiveDept = String(kData.department || existingParsed?.department || '').trim();
-        if (!hasFullKaranehScope(authUser)) {
+        if (!fullScope) {
           const allowed = getKaranehAllowedUnitsForUser(authUser);
           if (!effectiveDept || effectiveDept === 'عمومی') {
             effectiveDept = allowed[0] || 'عمومی';
@@ -3387,6 +3517,7 @@ export default {
           submittedAt: resolvedStatus === 'submitted' ? (kData.submittedAt || existingParsed?.submittedAt || '') : '',
           submittedBy: resolvedStatus === 'submitted' ? (kData.submittedBy || existingParsed?.submittedBy || '') : '',
           submittedByName: resolvedStatus === 'submitted' ? (kData.submittedByName || existingParsed?.submittedByName || '') : '',
+          ...buildCreatedByMeta(authUser, existingParsed),
           ...buildEditorMeta(authUser),
         };
         await env.DB.prepare(
@@ -3431,6 +3562,7 @@ export default {
           });
         }
 
+        const fullScope = hasFullKaranehScope(authUser);
         const byCode = new Map<string, any>();
         const karSlices: string[][] = [];
         for (let i = 0; i < incomingCodes.length; i += 90) {
@@ -3454,13 +3586,17 @@ export default {
             const c = toAsciiDigits(k.personnelCode).trim();
             if (!c) continue;
             try {
-              byCode.set(c, JSON.parse(k.data_json));
+              const parsed = JSON.parse(k.data_json);
+              if (fullScope || isOwnKaranehRecord(parsed, authUser)) {
+                byCode.set(c, parsed);
+              }
             } catch {
-              byCode.set(c, { id: k.id, personnelCode: c });
+              if (fullScope) {
+                byCode.set(c, { id: k.id, personnelCode: c });
+              }
             }
           }
         }
-        const fullScope = hasFullKaranehScope(authUser);
         const allowedUnits = getKaranehAllowedUnitsForUser(authUser);
         const defaultUnit = !fullScope && allowedUnits.length > 0 ? allowedUnits[0] : 'عمومی';
         const pendingMap = new Map<string, any[]>();
@@ -3521,6 +3657,7 @@ export default {
             submittedAt: prev?.status === 'submitted' && fullScope ? (prev.submittedAt || '') : '',
             submittedBy: prev?.status === 'submitted' && fullScope ? (prev.submittedBy || '') : '',
             submittedByName: prev?.status === 'submitted' && fullScope ? (prev.submittedByName || '') : '',
+            ...buildCreatedByMeta(authUser, prev),
             ...editorMeta,
           };
           if (prev) updated++;
@@ -3591,13 +3728,14 @@ export default {
 
         for (const r of rows) {
           if (targetDept && normKey(String(r.department || '')) !== normKey(targetDept)) continue;
-          if (!fullScope && !isKaranehUnitAllowedForUser(authUser, r.department)) continue;
+          if (!fullScope && (!isOwnKaranehRecord(r, authUser) || !isKaranehUnitAllowedForUser(authUser, r.department))) continue;
           const updatedRec = {
             ...r,
             status: 'submitted',
             submittedAt: nowTime,
             submittedBy: authUser.username,
             submittedByName: authUser.fullName,
+            ...buildCreatedByMeta(authUser, r),
             ...editorMeta,
           };
           pendingMap.set(updatedRec.id, [updatedRec.id, period, String(updatedRec.personnelCode || '').trim(), JSON.stringify(updatedRec)]);
@@ -3689,13 +3827,18 @@ export default {
       }
 
       if (path.startsWith('/karaneh/') && method === 'DELETE') {
-        const canDel = checkPermission(authUser, 'karaneh', 'delete') || checkPermission(authUser, 'finalKaraneh', 'delete');
-        if (!canDel) return forbidden(request, env);
+        const canKarDel = checkPermission(authUser, 'karaneh', 'delete');
+        const canFinalDel = checkPermission(authUser, 'finalKaraneh', 'delete');
+        if (!canKarDel && !canFinalDel) return forbidden(request, env);
         const id = decodeURIComponent(path.slice('/karaneh/'.length));
         const row = await env.DB.prepare('SELECT data_json FROM karaneh WHERE id = ?').bind(id).first<{ data_json: string }>();
         const parsed = row ? JSON.parse(row.data_json) : null;
-        if (!hasFullKaranehScope(authUser) && parsed && !isKaranehUnitAllowedForUser(authUser, parsed.department)) {
-          return forbidden(request, env);
+        if (!hasFullKaranehScope(authUser) && parsed) {
+          const allowFinalSubmitted = canFinalDel && parsed.status === 'submitted';
+          const allowOwn = canKarDel && isOwnKaranehRecord(parsed, authUser) && isKaranehUnitAllowedForUser(authUser, parsed.department);
+          if (!allowFinalSubmitted && !allowOwn) {
+            return forbidden(request, env);
+          }
         }
         await env.DB.prepare('DELETE FROM karaneh WHERE id = ?').bind(id).run();
         await recordAuditLog(env.DB, authUser, {
@@ -3710,8 +3853,9 @@ export default {
       }
 
       if (path === '/karaneh/batch-delete' && method === 'POST') {
-        const canDel = checkPermission(authUser, 'karaneh', 'delete') || checkPermission(authUser, 'finalKaraneh', 'delete');
-        if (!canDel) return forbidden(request, env);
+        const canKarDel = checkPermission(authUser, 'karaneh', 'delete');
+        const canFinalDel = checkPermission(authUser, 'finalKaraneh', 'delete');
+        if (!canKarDel && !canFinalDel) return forbidden(request, env);
         const body: any = await request.json().catch(() => ({}));
         let ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
         if (!hasFullKaranehScope(authUser) && ids.length > 0) {
@@ -3722,7 +3866,9 @@ export default {
             const { results } = await env.DB.prepare(`SELECT id, data_json FROM karaneh WHERE id IN (${ph})`).bind(...slice).all<any>();
             for (const r of results || []) {
               const parsed = JSON.parse(r.data_json);
-              if (isKaranehUnitAllowedForUser(authUser, parsed.department)) allowedIds.push(r.id);
+              const allowFinalSubmitted = canFinalDel && parsed.status === 'submitted';
+              const allowOwn = canKarDel && isOwnKaranehRecord(parsed, authUser) && isKaranehUnitAllowedForUser(authUser, parsed.department);
+              if (allowFinalSubmitted || allowOwn) allowedIds.push(r.id);
             }
           }
           ids = allowedIds;
@@ -3743,10 +3889,9 @@ export default {
       if (path === '/karaneh/delete-all' && method === 'POST') {
         const body: any = await request.json().catch(() => ({}));
         const scope = body.scope === 'submitted' ? 'submitted' : 'all';
-        const hasPerm =
-          scope === 'submitted'
-            ? checkPermission(authUser, 'finalKaraneh', 'deleteAll') || checkPermission(authUser, 'karaneh', 'deleteAll')
-            : checkPermission(authUser, 'karaneh', 'deleteAll');
+        const canFinalDelAll = checkPermission(authUser, 'finalKaraneh', 'deleteAll');
+        const canKarDelAll = checkPermission(authUser, 'karaneh', 'deleteAll');
+        const hasPerm = scope === 'submitted' ? (canFinalDelAll || canKarDelAll) : canKarDelAll;
         if (!hasPerm) return forbidden(request, env);
 
         let deletedCount = 0;
@@ -3757,8 +3902,14 @@ export default {
             : await getJsonRows(env.DB, 'karaneh');
           const idsToDelete = rows
             .filter((r: any) => {
-              if (scope === 'submitted' && r.status !== 'submitted') return false;
-              if (!fullScope && !isKaranehUnitAllowedForUser(authUser, r.department)) return false;
+              if (scope === 'submitted') {
+                if (r.status !== 'submitted') return false;
+                if (!fullScope && !canFinalDelAll && !(isOwnKaranehRecord(r, authUser) && isKaranehUnitAllowedForUser(authUser, r.department))) {
+                  return false;
+                }
+                return true;
+              }
+              if (!fullScope && (!isOwnKaranehRecord(r, authUser) || !isKaranehUnitAllowedForUser(authUser, r.department))) return false;
               return true;
             })
             .map((r: any) => r.id);

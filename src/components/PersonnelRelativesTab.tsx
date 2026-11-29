@@ -23,6 +23,7 @@ import {
 } from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
 import { TablePagination } from './TablePagination';
+import { EditorStampCell } from './EditorStampCell';
 import { buildDuplicateIndex, normalizeDuplicateKey } from '../utils/duplicates';
 
 interface PersonnelRelativesTabProps {
@@ -564,13 +565,14 @@ export const PersonnelRelativesTab: React.FC<PersonnelRelativesTabProps> = ({
                 <th className="py-3 px-3">تلفن تماس</th>
                 <th className="py-3 px-3 text-center">تحت تکفل</th>
                 <th className="py-3 px-3 text-center">بیمه تکمیلی</th>
+                <th className="py-3 px-3">ثبت / آخرین ویرایش</th>
                 <th className="py-3 px-3 text-center w-24">عملیات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredRelatives.length === 0 ? (
                 <tr>
-                  <td colSpan={canDelete ? 13 : 12} className="py-12 text-center text-slate-500">
+                  <td colSpan={canDelete ? 14 : 13} className="py-12 text-center text-slate-500">
                     هنوز اطلاعات بستگان با این فیلترها ثبت نشده است. می‌توانید به‌صورت دستی یا با اکسل هوشمند وارد نمایید.
                   </td>
                 </tr>
@@ -651,6 +653,9 @@ export const PersonnelRelativesTab: React.FC<PersonnelRelativesTabProps> = ({
                         ) : (
                           <span className="text-slate-400 text-[11px]">خیر</span>
                         )}
+                      </td>
+                      <td className="py-3 px-3">
+                        <EditorStampCell record={r} />
                       </td>
                       <td className="py-3 px-3 text-center">
                         <div className="flex items-center justify-center gap-1">

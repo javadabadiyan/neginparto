@@ -735,7 +735,7 @@ export default function App() {
           lastSyncVersionRef.current = incoming;
           await loadAllData({ silent: true });
           if (!disposed) {
-            showNotification('تغییرات جدید از پایگاه داده ابری کلودفلر همگام‌سازی شد.');
+            showNotification('تغییرات جدید پایگاه داده همگام‌سازی شد.');
           }
         }
       } catch {
@@ -1087,7 +1087,6 @@ export default function App() {
               notes: String(optVal(row, 'notes', 'یادداشت', 'توضیحات') ?? existing?.notes ?? ''),
               relatives: Array.isArray(existing?.relatives) ? existing.relatives : [],
               createdAt: existing?.createdAt || nowStr,
-              updatedAt: nowStr,
               ...buildEditorStamp(currentUser),
             };
             if (existingIdx !== undefined) {
@@ -1177,6 +1176,14 @@ export default function App() {
           });
           const idxByKey = new Map<string, number>();
           next.forEach((k, idx) => {
+            if (!isSuperAdmin) {
+              const ownerId = String(k.createdByUserId || k.updatedByUserId || '').trim();
+              const ownerUsername = String(k.createdByUsername || k.updatedByUsername || '').trim().toLowerCase();
+              const curId = String(currentUser?.id || '').trim();
+              const curUname = String(currentUser?.username || '').trim().toLowerCase();
+              const owns = ownerId ? ownerId === curId : Boolean(curUname && ownerUsername === curUname);
+              if (!owns) return;
+            }
             const c = toEnglishDigits(k.personnelCode || '').trim();
             if (k.period && c) idxByKey.set(`${k.period}__${c}`, idx);
           });
@@ -1225,7 +1232,9 @@ export default function App() {
               submittedAt: existing?.submittedAt || '',
               submittedBy: existing?.submittedBy || '',
               submittedByName: existing?.submittedByName || '',
-              updatedAt: nowStr,
+              createdByUserId: existing?.createdByUserId || currentUser?.id,
+              createdByUsername: existing?.createdByUsername || currentUser?.username,
+              createdByName: existing?.createdByName || currentUser?.fullName || currentUser?.username,
               ...buildEditorStamp(currentUser),
             };
             if (existingIdx !== undefined) {
@@ -1430,7 +1439,6 @@ export default function App() {
               nextGroupGap: String(optVal(row, 'nextGroupGap', 'فاصله گروه بعدی') || '').trim(),
               jobTitle: String(optVal(row, 'jobTitle', 'شغل') || '').trim(),
               position: String(optVal(row, 'position', 'پست', 'سمت') || '').trim(),
-              updatedAt: nowStr,
               ...buildEditorStamp(currentUser),
             };
             if (existingIdx !== undefined) {
@@ -1724,7 +1732,6 @@ export default function App() {
               bankName: String(optVal(row, 'نام بانک') || ''),
               bankAccount: String(optVal(row, 'شماره حساب') || ''),
               rawFields: row,
-              updatedAt: nowStr,
               ...buildEditorStamp(currentUser),
             };
             if (existingIdx !== undefined) {
@@ -2015,12 +2022,11 @@ export default function App() {
               isDependent: ['بله', 'آری', 'true', '1', 'دارد', 'تحت تکفل'].includes(depRaw),
               insuranceCovered: ['بله', 'آری', 'true', '1', 'دارد', 'تحت پوشش'].includes(insRaw),
               notes: String(optVal(row, 'notes', 'توضیحات', 'یادداشت') || '').trim(),
-              updatedAt: nowStr,
               ...buildEditorStamp(currentUser),
             };
             if (matchIdx >= 0) existingRels[matchIdx] = relObj;
             else existingRels.push(relObj);
-            next[parentIdx] = { ...parent, relatives: existingRels, updatedAt: nowStr, ...buildEditorStamp(currentUser) };
+            next[parentIdx] = { ...parent, relatives: existingRels, ...buildEditorStamp(currentUser) };
           });
           return next;
         });
@@ -2277,7 +2283,6 @@ export default function App() {
               unitLabel: String(optVal(row, 'unitLabel', 'واحد اندازه‌گیری', 'واحد اندازه گیری', 'یکا') || 'تن').trim(),
               status: String(optVal(row, 'status', 'وضعیت تحقق', 'وضعیت') || (targetVolume > 0 && volumeValue >= targetVolume ? 'فراتر از برنامه' : 'در حال اجرا')).trim(),
               notes: String(optVal(row, 'notes', 'توضیحات', 'یادداشت') || '').trim(),
-              updatedAt: nowStr,
               ...buildEditorStamp(currentUser),
             };
             if (existingIdx !== undefined) next[existingIdx] = rec;
@@ -2417,7 +2422,6 @@ export default function App() {
               estimatedReadyDate: toEnglishDigits(optVal(row, 'estimatedReadyDate', 'تاریخ تخمینی آماده‌به‌کار', 'تخمین آماده‌به‌کار', 'تاریخ تحویل') || '-').trim(),
               operatorName: String(optVal(row, 'operatorName', 'اپراتور / مسئول تعمیر', 'مسئول / اپراتور', 'اپراتور') || '').trim(),
               notes: String(optVal(row, 'notes', 'توضیحات', 'یادداشت') || '').trim(),
-              updatedAt: nowStr,
               ...buildEditorStamp(currentUser),
             };
             if (existingIdx !== undefined) next[existingIdx] = rec;
@@ -2554,7 +2558,6 @@ export default function App() {
               submittedBy: String(optVal(row, 'submittedBy', 'ثبت‌کننده / سرپرست واحد', 'ثبت‌کننده / مسئول واحد', 'مسئول واحد', 'ثبت‌کننده') || currentUser?.fullName || '').trim(),
               notes: String(optVal(row, 'notes', 'توضیحات / تحلیل واحد', 'توضیحات', 'یادداشت') || '').trim(),
               rawFields: row.rawFields || row,
-              updatedAt: nowStr,
               ...buildEditorStamp(currentUser),
             };
             if (existingIdx !== undefined) next[existingIdx] = rec;
@@ -2733,7 +2736,7 @@ export default function App() {
           <div className="mb-3 px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-between gap-2 text-xs text-indigo-700 font-semibold">
             <div className="flex items-center gap-2">
               <div className="w-3.5 h-3.5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin shrink-0"></div>
-              <span>در حال دریافت آخرین اطلاعات از پایگاه داده ابری کلودفلر...</span>
+              <span>در حال دریافت اطلاعات ....</span>
             </div>
           </div>
         )}
@@ -2818,16 +2821,6 @@ export default function App() {
                   miningVolumes={miningVolumes}
                   miningMachinery={miningMachinery}
                   unitReports={unitReports}
-                  onSaveVolume={handleSaveMiningVolume}
-                  onBatchImportVolumes={handleBatchImportMiningVolumes}
-                  onDeleteVolume={handleDeleteMiningVolume}
-                  onBatchDeleteVolumes={handleBatchDeleteMiningVolumes}
-                  onDeleteAllVolumes={handleDeleteAllMiningVolumes}
-                  onSaveMachinery={handleSaveMiningMachinery}
-                  onBatchImportMachinery={handleBatchImportMiningMachinery}
-                  onDeleteMachinery={handleDeleteMiningMachinery}
-                  onBatchDeleteMachinery={handleBatchDeleteMiningMachinery}
-                  onDeleteAllMachinery={handleDeleteAllMiningMachinery}
                   granularPermissions={userPerms.ceoDashboard}
                   isSuperAdmin={isSuperAdmin}
                 />
@@ -2863,8 +2856,6 @@ export default function App() {
                   onDeleteUnitReport={handleDeleteUnitReport}
                   onBatchDeleteUnitReports={handleBatchDeleteUnitReports}
                   onDeleteAllUnitReports={handleDeleteAllUnitReports}
-                  onNavigateToCeoDashboard={() => setActiveTab('ceo-dashboard')}
-                  canViewCeoDashboard={isSuperAdmin || Boolean(userPerms.ceoDashboard?.view)}
                   onRefreshData={() => handleManualRefreshData('unitOperations')}
                   isRefreshing={syncingData}
                 />
@@ -2919,6 +2910,7 @@ export default function App() {
                   canImport={isSuperAdmin || Boolean(userPerms.karaneh.importExcel)}
                   granularPermissions={userPerms.karaneh}
                   userPermissions={userPerms}
+                  currentUser={currentUser}
                   isAdmin={isSuperAdmin}
                   onRefreshData={() => handleManualRefreshData('karaneh')}
                   isRefreshing={syncingData}

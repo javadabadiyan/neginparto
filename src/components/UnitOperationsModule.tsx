@@ -22,6 +22,7 @@ import { MINING_UNITS_CATALOG } from './CeoMiningUnitsPanel';
 import { CeoVolumesPanel } from './CeoVolumesPanel';
 import { CeoMachineryPanel } from './CeoMachineryPanel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
+import { EditorStampCell } from './EditorStampCell';
 import {
   ResponsiveContainer,
   BarChart,
@@ -53,7 +54,6 @@ import {
   TrendingDown,
   Truck,
   Clock,
-  Crown,
   RefreshCw
 } from 'lucide-react';
 
@@ -79,8 +79,6 @@ interface UnitOperationsModuleProps {
   onDeleteUnitReport: (id: string) => Promise<void>;
   onBatchDeleteUnitReports: (ids: string[]) => Promise<void>;
   onDeleteAllUnitReports: () => Promise<void>;
-  onNavigateToCeoDashboard?: () => void;
-  canViewCeoDashboard?: boolean;
   onRefreshData?: () => Promise<void> | void;
   isRefreshing?: boolean;
 }
@@ -109,8 +107,6 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
   onDeleteUnitReport,
   onBatchDeleteUnitReports,
   onDeleteAllUnitReports,
-  onNavigateToCeoDashboard,
-  canViewCeoDashboard = false,
   onRefreshData,
   isRefreshing = false,
 }) => {
@@ -408,7 +404,7 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                 پنل یکپارچه عملیات واحدهای معدن، دیسپچینگ و تعمیرگاه
               </h2>
               <p className="text-xs text-slate-300 mt-1 max-w-3xl leading-relaxed">
-                هر واحد عملیاتی شرکت نگین پرتو نصر (دیسپچینگ، تعمیرگاه، استخراج، فرآوری، حفاری، حمل‌ونقل، نت، زمین‌شناسی، HSE، انبار، حراست و ستاد) اطلاعات و اکسل خود را اینجا بارگذاری می‌کند و داده‌ها به‌صورت خودکار در داشبورد راهبردی مدیرعامل تجمیع و پایش می‌شوند.
+                هر واحد عملیاتی شرکت نگین پرتو نصر (دیسپچینگ، تعمیرگاه، استخراج، فرآوری، حفاری، حمل‌ونقل، نت، زمین‌شناسی، HSE، انبار، حراست و ستاد) اطلاعات و اکسل خود را اینجا بارگذاری می‌کند و داده‌ها به‌صورت یکپارچه ثبت و پایش می‌شوند.
               </p>
             </div>
           </div>
@@ -419,20 +415,10 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                 type="button"
                 onClick={() => onRefreshData()}
                 disabled={Boolean(isRefreshing)}
-                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
                 <span>بروزرسانی اطلاعات</span>
-              </button>
-            )}
-            {canViewCeoDashboard && onNavigateToCeoDashboard && (
-              <button
-                type="button"
-                onClick={onNavigateToCeoDashboard}
-                className="flex items-center gap-1.5 px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl text-xs font-extrabold transition-colors cursor-pointer"
-              >
-                <Crown className="w-4 h-4" />
-                <span>مشاهده تجمیع در داشبورد مدیرعامل</span>
               </button>
             )}
           </div>
@@ -996,13 +982,14 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                     <th className="p-3">هدف مصوب</th>
                     <th className="p-3">تنظیم‌کننده</th>
                     <th className="p-3">وضعیت</th>
+                    <th className="p-3">ثبت / آخرین ویرایش</th>
                     <th className="p-3 text-center">عملیات</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {visibleTableRows.length === 0 ? (
                     <tr>
-                      <td colSpan={canDelete ? 10 : 9} className="p-8 text-center text-slate-500">
+                      <td colSpan={canDelete ? 11 : 10} className="p-8 text-center text-slate-500">
                         هیچ گزارشی برای واحد یا فیلتر انتخاب‌شده ثبت نشده است. از دکمه‌های «آپلود هوشمند اکسل واحد» یا «ثبت دستی گزارش واحد» استفاده کنید.
                       </td>
                     </tr>
@@ -1065,6 +1052,9 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                             <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-slate-100 text-slate-700">
                               {r.status || 'ثبت‌شده'}
                             </span>
+                          </td>
+                          <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                            <EditorStampCell record={r} fallbackName={r.submittedBy} />
                           </td>
                           <td
                             className="p-3 text-center"

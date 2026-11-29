@@ -9,6 +9,7 @@ import {
   exportCeoMachineryToExcel,
 } from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
+import { EditorStampCell } from './EditorStampCell';
 import {
   ResponsiveContainer,
   PieChart,
@@ -42,17 +43,18 @@ import {
 interface CeoMachineryPanelProps {
   records: MiningMachineryRecord[];
   unitNames: string[];
-  canCreate: boolean;
-  canEdit: boolean;
-  canDelete: boolean;
-  canDeleteAll: boolean;
-  canImportExcel: boolean;
-  canExportExcel: boolean;
-  onSave: (record: Partial<MiningMachineryRecord>) => Promise<{ success: boolean; message?: string }>;
-  onBatchImport: (items: any[]) => Promise<{ success: boolean; message?: string }>;
-  onDelete: (id: string) => Promise<void>;
-  onBatchDelete: (ids: string[]) => Promise<void>;
-  onDeleteAll: () => Promise<void>;
+  readOnly?: boolean;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
+  canDeleteAll?: boolean;
+  canImportExcel?: boolean;
+  canExportExcel?: boolean;
+  onSave?: (record: Partial<MiningMachineryRecord>) => Promise<{ success: boolean; message?: string }>;
+  onBatchImport?: (items: any[]) => Promise<{ success: boolean; message?: string }>;
+  onDelete?: (id: string) => Promise<void>;
+  onBatchDelete?: (ids: string[]) => Promise<void>;
+  onDeleteAll?: () => Promise<void>;
 }
 
 const STATUS_OPTIONS: MiningMachineryStatus[] = [
@@ -72,18 +74,24 @@ const STATUS_COLORS: Record<MiningMachineryStatus, string> = {
 export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
   records,
   unitNames,
-  canCreate,
-  canEdit,
-  canDelete,
-  canDeleteAll,
-  canImportExcel,
-  canExportExcel,
+  readOnly = false,
+  canCreate = false,
+  canEdit = false,
+  canDelete = false,
+  canDeleteAll = false,
+  canImportExcel = false,
+  canExportExcel = true,
   onSave,
   onBatchImport,
   onDelete,
   onBatchDelete,
   onDeleteAll,
 }) => {
+  const effectiveCanCreate = !readOnly && canCreate && Boolean(onSave);
+  const effectiveCanEdit = !readOnly && canEdit && Boolean(onSave);
+  const effectiveCanDelete = !readOnly && canDelete && Boolean(onDelete);
+  const effectiveCanDeleteAll = !readOnly && canDeleteAll && Boolean(onDeleteAll);
+  const effectiveCanImportExcel = !readOnly && canImportExcel && Boolean(onBatchImport);
   const [statusFilter, setStatusFilter] = useState<'ALL' | MiningMachineryStatus>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [showSmartImport, setShowSmartImport] = useState(false);
@@ -161,7 +169,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
 
   const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingRecord) return;
+    if (!editingRecord || !onSave) return;
     const res = await onSave(editingRecord);
     if (res.success) {
       setFeedback({ type: 'success', text: res.message || 'ذخیره شد.' });
@@ -188,7 +196,9 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
               پایش وضعیت ماشین‌آلات، دستگاه‌های خراب در تعمیرگاه و تجهیزات آماده به کار
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              گزارش زنده آماده‌به‌کاری ناوگان معدن، تجهیزات متوقف‌شده در تعمیرگاه و قابلیت ورود مستقیم با اکسل
+              {readOnly
+                ? 'گزارش زنده آماده‌به‌کاری ناوگان معدن و تجهیزات متوقف‌شده در تعمیرگاه بر اساس آخرین ثبت واحدها'
+                : 'گزارش زنده آماده‌به‌کاری ناوگان معدن، تجهیزات متوقف‌شده در تعمیرگاه و قابلیت ورود مستقیم با اکسل'}
             </p>
           </div>
         </div>
@@ -208,107 +218,111 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
       </div>
 
       {/* Action Buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {canCreate && (
-            <button
-              onClick={() =>
-                setEditingRecord({
-                  machineCode: '',
-                  machineName: '',
-                  machineType: 'دامپتراک',
-                  unitName: unitNames[0] || 'استخراج و معدن‌کاری',
-                  status: 'آماده به کار',
-                  issueDescription: '',
-                  stoppedSince: '',
-                  estimatedReadyDate: '',
-                  operatorName: '',
-                  notes: '',
-                })
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              ثبت دستگاه / وضعیت تعمیرگاه
-            </button>
-          )}
-
-          {canImportExcel && (
-            <button
-              onClick={() => setShowSmartImport((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              ورود اکسل ماشین‌آلات و تعمیرگاه
-            </button>
-          )}
-
-          <button
-            onClick={() => downloadCeoMachineryTemplate()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-indigo-600" />
-            دانلود نمونه اکسل تعمیرگاه
-          </button>
-
-          {canExportExcel && (
-            <button
-              onClick={() => exportCeoMachineryToExcel(records)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded-xl text-xs font-semibold transition-all cursor-pointer"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              خروجی اکسل ماشین‌آلات
-            </button>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {canDelete && selectedIds.length > 0 && (
-            <button
-              onClick={async () => {
-                await onBatchDelete(selectedIds);
-                setSelectedIds([]);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              حذف انتخاب‌شده‌ها ({toPersianDigits(selectedIds.length)})
-            </button>
-          )}
-
-          {canDeleteAll && records.length > 0 && (
-            confirmClearAll ? (
-              <div className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1">
-                <span className="text-[11px] font-bold text-rose-700">کل جدول ماشین‌آلات پاک شود؟</span>
-                <button
-                  onClick={async () => {
-                    await onDeleteAll();
-                    setConfirmClearAll(false);
-                    setSelectedIds([]);
-                  }}
-                  className="px-2 py-0.5 bg-rose-600 text-white rounded-lg text-[11px] font-bold cursor-pointer"
-                >
-                  بله، پاک شود
-                </button>
-                <button
-                  onClick={() => setConfirmClearAll(false)}
-                  className="px-2 py-0.5 bg-white text-slate-600 rounded-lg text-[11px] border cursor-pointer"
-                >
-                  انصراف
-                </button>
-              </div>
-            ) : (
+      {(effectiveCanCreate || effectiveCanImportExcel || canExportExcel || (effectiveCanDelete && selectedIds.length > 0) || (effectiveCanDeleteAll && records.length > 0)) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {effectiveCanCreate && (
               <button
-                onClick={() => setConfirmClearAll(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold cursor-pointer"
+                onClick={() =>
+                  setEditingRecord({
+                    machineCode: '',
+                    machineName: '',
+                    machineType: 'دامپتراک',
+                    unitName: unitNames[0] || 'استخراج و معدن‌کاری',
+                    status: 'آماده به کار',
+                    issueDescription: '',
+                    stoppedSince: '',
+                    estimatedReadyDate: '',
+                    operatorName: '',
+                    notes: '',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                ثبت دستگاه / وضعیت تعمیرگاه
+              </button>
+            )}
+
+            {effectiveCanImportExcel && (
+              <button
+                onClick={() => setShowSmartImport((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                ورود اکسل ماشین‌آلات و تعمیرگاه
+              </button>
+            )}
+
+            {!readOnly && (effectiveCanCreate || effectiveCanImportExcel) && (
+              <button
+                onClick={() => downloadCeoMachineryTemplate()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-indigo-600" />
+                دانلود نمونه اکسل تعمیرگاه
+              </button>
+            )}
+
+            {canExportExcel && (
+              <button
+                onClick={() => exportCeoMachineryToExcel(records)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                خروجی اکسل ماشین‌آلات
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {effectiveCanDelete && onBatchDelete && selectedIds.length > 0 && (
+              <button
+                onClick={async () => {
+                  await onBatchDelete(selectedIds);
+                  setSelectedIds([]);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                پاک کردن کل لیست ماشین‌آلات
+                حذف انتخاب‌شده‌ها ({toPersianDigits(selectedIds.length)})
               </button>
-            )
-          )}
+            )}
+
+            {effectiveCanDeleteAll && onDeleteAll && records.length > 0 && (
+              confirmClearAll ? (
+                <div className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1">
+                  <span className="text-[11px] font-bold text-rose-700">کل جدول ماشین‌آلات پاک شود؟</span>
+                  <button
+                    onClick={async () => {
+                      await onDeleteAll();
+                      setConfirmClearAll(false);
+                      setSelectedIds([]);
+                    }}
+                    className="px-2 py-0.5 bg-rose-600 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                  >
+                    بله، پاک شود
+                  </button>
+                  <button
+                    onClick={() => setConfirmClearAll(false)}
+                    className="px-2 py-0.5 bg-white text-slate-600 rounded-lg text-[11px] border cursor-pointer"
+                  >
+                    انصراف
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setConfirmClearAll(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  پاک کردن کل لیست ماشین‌آلات
+                </button>
+              )
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {feedback && (
         <div
@@ -325,7 +339,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
         </div>
       )}
 
-      {showSmartImport && (
+      {effectiveCanImportExcel && showSmartImport && onBatchImport && (
         <SmartExcelImportMapper
           moduleType="ceoMachinery"
           title="ورود هوشمند اکسل ماشین‌آلات آماده به کار و دستگاه‌های تعمیرگاه"
@@ -482,7 +496,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
         <table className="w-full text-right text-xs">
           <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
             <tr>
-              {canDelete && (
+              {effectiveCanDelete && (
                 <th className="p-3 w-8">
                   <input
                     type="checkbox"
@@ -504,13 +518,14 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
               <th className="p-3 font-bold">شرح خرابی / وضعیت تعمیرگاه</th>
               <th className="p-3 font-bold">تاریخ توقف / تحویل</th>
               <th className="p-3 font-bold">مسئول / اپراتور</th>
-              <th className="p-3 font-bold text-center">عملیات</th>
+              <th className="p-3 font-bold">ثبت / آخرین ویرایش</th>
+              <th className="p-3 font-bold text-center">{readOnly ? 'جزئیات' : 'عملیات'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {filteredRecords.length === 0 ? (
               <tr>
-                <td colSpan={9} className="p-8 text-center text-slate-400">
+                <td colSpan={effectiveCanDelete ? 10 : 9} className="p-8 text-center text-slate-400">
                   دستگاهی با فیلتر فعلی ثبت نشده است.
                 </td>
               </tr>
@@ -521,7 +536,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
                   onClick={() => setDetailMachine(m)}
                   className="hover:bg-amber-50/40 transition-colors cursor-pointer"
                 >
-                  {canDelete && (
+                  {effectiveCanDelete && (
                     <td className="p-3" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
@@ -543,11 +558,14 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
                     </span>
                   </td>
                   <td className="p-3 text-slate-600 max-w-xs truncate">{m.issueDescription || '-'}</td>
-                  <td className="p-3 text-slate-600">
+                  <td className="p-3 text-slate-600 tabular-nums persian-num">
                     <div>توقف: {toPersianDigits(m.stoppedSince || '-')}</div>
                     <div className="text-[11px] text-indigo-700">تحویل: {toPersianDigits(m.estimatedReadyDate || '-')}</div>
                   </td>
                   <td className="p-3 text-slate-700">{m.operatorName || '-'}</td>
+                  <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                    <EditorStampCell record={m} fallbackName={m.operatorName} />
+                  </td>
                   <td className="p-3" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center justify-center gap-1">
                       <button
@@ -557,7 +575,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
                       >
                         <Eye className="w-4 h-4" />
                       </button>
-                      {canEdit && (
+                      {effectiveCanEdit && (
                         <button
                           onClick={() => setEditingRecord(m)}
                           title="ویرایش"
@@ -566,7 +584,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
                           <Edit3 className="w-4 h-4" />
                         </button>
                       )}
-                      {canDelete && (
+                      {effectiveCanDelete && onDelete && (
                         <button
                           onClick={() => onDelete(m.id)}
                           title="حذف"
@@ -633,7 +651,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
       )}
 
       {/* Create / Edit Modal */}
-      {editingRecord && (
+      {!readOnly && editingRecord && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveForm}

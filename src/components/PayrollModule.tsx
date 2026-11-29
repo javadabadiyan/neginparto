@@ -74,6 +74,7 @@ import {
 } from '../utils/payrollAnalytics';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
 import { TablePagination } from './TablePagination';
+import { EditorStampCell } from './EditorStampCell';
 import { buildDuplicateIndex, normalizeDuplicateKey } from '../utils/duplicates';
 
 interface PayrollSliceInfo {
@@ -1797,13 +1798,14 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({
                 </th>
                 <th className="py-3 px-3">تغییرات {metricLabel}</th>
                 <th className="py-3 px-3 text-center">درصد / روند</th>
+                <th className="py-3 px-3">ثبت / آخرین ویرایش</th>
                 <th className="py-3 px-3 text-center w-24">عملیات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={canDelete ? 15 : 14} className="py-12 text-center text-slate-600 space-y-2">
+                  <td colSpan={canDelete ? 16 : 15} className="py-12 text-center text-slate-600 space-y-2">
                     <div className="font-bold text-slate-800">
                       رکوردی با فیلترهای انتخابی در دوره {getPeriodLabel(currentPeriod)} یافت نشد.
                     </div>
@@ -1914,6 +1916,9 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({
                           {m.trend === 'decrease' && <ArrowDownRight className="w-3 h-3" />}
                           {m.trend === 'new' ? 'جدید' : formatPercent(m.diffPercent)}
                         </span>
+                      </td>
+                      <td className="py-3 px-3">
+                        <EditorStampCell record={row.currentRecord} />
                       </td>
                       <td className="py-3 px-3 text-center">
                         <div className="flex items-center justify-center gap-1">

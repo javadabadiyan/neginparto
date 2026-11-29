@@ -41,6 +41,7 @@ import { readAndCompressDocument } from '../utils/image';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
 import { PersonnelRelativesTab } from './PersonnelRelativesTab';
 import { TablePagination } from './TablePagination';
+import { EditorStampCell } from './EditorStampCell';
 import { buildDuplicateIndex } from '../utils/duplicates';
 
 interface PersonnelModuleProps {
@@ -834,13 +835,14 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
                 <th className="py-3 px-3 text-center">مدارک هویتی</th>
                 <th className="py-3 px-4">حقوق پایه (ریال)</th>
                 <th className="py-3 px-3 text-center">وضعیت</th>
+                <th className="py-3 px-3">ثبت / آخرین ویرایش</th>
                 <th className="py-3 px-3 text-center w-28">عملیات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredList.length === 0 ? (
                 <tr>
-                  <td colSpan={tableViewMode === 'full28' ? (canDelete ? 35 : 34) : (canDelete ? 13 : 12)} className="py-12 text-center text-slate-600">
+                  <td colSpan={tableViewMode === 'full28' ? (canDelete ? 36 : 35) : (canDelete ? 14 : 13)} className="py-12 text-center text-slate-600">
                     پرسنلی با مشخصات جستجو شده یافت نشد.
                   </td>
                 </tr>
@@ -1002,6 +1004,9 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
                         }`}>
                           {p.status}
                         </span>
+                      </td>
+                      <td className="py-3.5 px-3 whitespace-nowrap">
+                        <EditorStampCell record={p} />
                       </td>
                       <td className="py-3.5 px-3 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1">
