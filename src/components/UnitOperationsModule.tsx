@@ -4,6 +4,7 @@ import {
   MiningVolumeRecord,
   MiningMachineryRecord,
   UnitOperationalReport,
+  KaranehRecord,
   GranularUnitOperationsPermissions,
   UserPermissions,
 } from '../types';
@@ -16,11 +17,14 @@ import {
 import {
   DISPATCHING_UNIT_NAME,
   WORKSHOP_UNIT_NAME,
+  UNIT_OPERATIONS_CATALOG,
   resolveUnitFromTabId,
   getFirstAccessibleUnitTab,
   canAccessAllUnitsSummary,
   unitNamesMatch,
+  getUnitTabId,
 } from '../utils/unitCatalog';
+import { getUnitWorkProfile } from '../utils/unitWorkTemplates';
 import {
   toPersianDigits,
   formatPercent,
@@ -76,6 +80,8 @@ interface UnitOperationsModuleProps {
   miningVolumes: MiningVolumeRecord[];
   miningMachinery: MiningMachineryRecord[];
   unitReports: UnitOperationalReport[];
+  karanehList?: KaranehRecord[];
+  extraUnitNames?: string[];
   granularPermissions?: GranularUnitOperationsPermissions;
   isSuperAdmin?: boolean;
   onSaveVolume: (record: Partial<MiningVolumeRecord>) => Promise<{ success: boolean; message?: string }>;
@@ -105,6 +111,8 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
   miningVolumes,
   miningMachinery,
   unitReports,
+  karanehList = [],
+  extraUnitNames = [],
   granularPermissions,
   isSuperAdmin = false,
   onSaveVolume,
@@ -138,20 +146,26 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
   const canImportExcel = isSuperAdmin || Boolean(effectivePerms?.importExcel);
   const canExportExcel = isSuperAdmin || Boolean(effectivePerms?.exportExcel);
 
-  // Build accessible mining units list (catalog + any custom unit names registered in reports/volumes)
+  // Build accessible mining units list (catalog + Karaneh units + any custom unit names registered in reports/volumes)
   const accessibleUnitNames = useMemo(() => {
-    const allUnitsSet = new Set<string>(MINING_UNITS_CATALOG.map((u) => u.unitName));
-    unitReports.forEach((r) => {
-      if (r.unitName && r.unitName.trim()) allUnitsSet.add(r.unitName.trim());
-    });
-    miningVolumes.forEach((v) => {
-      if (v.unitName && v.unitName.trim()) allUnitsSet.add(v.unitName.trim());
-    });
-    const list = Array.from(allUnitsSet);
-    return list.filter((unitName) =>
+    const result: string[] = [];
+    const addUnique = (raw?: string) => {
+      const clean = String(raw || '').trim();
+      if (!clean) return;
+      if (!result.some((existing) => unitNamesMatch(existing, clean))) {
+        result.push(clean);
+      }
+    };
+    UNIT_OPERATIONS_CATALOG.forEach((u) => addUnique(u.unitName));
+    extraUnitNames.forEach((u) => addUnique(u));
+    karanehList.forEach((k) => addUnique(k.department));
+    unitReports.forEach((r) => addUnique(r.unitName));
+    miningVolumes.forEach((v) => addUnique(v.unitName));
+
+    return result.filter((unitName) =>
       canUserAccessMiningUnit(normalizedUserPerms, isSuperAdmin, unitName)
     );
-  }, [unitReports, miningVolumes, normalizedUserPerms, isSuperAdmin]);
+  }, [extraUnitNames, karanehList, unitReports, miningVolumes, normalizedUserPerms, isSuperAdmin]);
 
   const specializedUnitSet = useMemo(
     () => new Set([DISPATCHING_UNIT_NAME, WORKSHOP_UNIT_NAME]),
@@ -183,8 +197,8 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
     if (activeUnitTab && activeUnitTab !== 'unit-operations' && resolveUnitFromTabId(activeUnitTab)) {
       return activeUnitTab;
     }
-    return getFirstAccessibleUnitTab(normalizedUserPerms, isSuperAdmin);
-  }, [activeUnitTab, normalizedUserPerms, isSuperAdmin]);
+    return getFirstAccessibleUnitTab(normalizedUserPerms, isSuperAdmin, extraUnitNames);
+  }, [activeUnitTab, normalizedUserPerms, isSuperAdmin, extraUnitNames]);
 
   const resolvedTab = useMemo(() => resolveUnitFromTabId(effectiveUnitTab), [effectiveUnitTab]);
 
@@ -269,6 +283,55 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
     if (selectedUnit === 'ALL') return null;
     return MINING_UNITS_CATALOG.find((u) => unitNamesMatch(u.unitName, selectedUnit)) || null;
   }, [selectedUnit]);
+
+  const activeUnitWorkProfile = useMemo(
+    () => getUnitWorkProfile(selectedUnit, resolvedTab?.unitId),
+    [selectedUnit, resolvedTab?.unitId]
+  );
+
+  // Karaneh sync stats per unit (matching Karaneh table departments to Operational Units)
+  const karanehUnitSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      { unitName: string; recordsCount: number; uniquePersonnel: Set<string>; totalKaraneh: number; reportsCount: number }
+    >();
+    karanehList.forEach((k) => {
+      const dept = (k.department || '').trim();
+      if (!dept) return;
+      const matchedName = accessibleUnitNames.find((u) => unitNamesMatch(u, dept)) || dept;
+      if (!map.has(matchedName)) {
+        map.set(matchedName, {
+          unitName: matchedName,
+          recordsCount: 0,
+          uniquePersonnel: new Set<string>(),
+          totalKaraneh: 0,
+          reportsCount: 0,
+        });
+      }
+      const bucket = map.get(matchedName)!;
+      bucket.recordsCount += 1;
+      if (k.personnelCode) bucket.uniquePersonnel.add(String(k.personnelCode).trim());
+      bucket.totalKaraneh += Number(k.finalKaraneh || 0);
+    });
+    map.forEach((bucket) => {
+      bucket.reportsCount = unitReports.filter((r) => unitNamesMatch(r.unitName, bucket.unitName)).length;
+    });
+    return Array.from(map.values())
+      .map((b) => ({
+        unitName: b.unitName,
+        tabId: getUnitTabId(b.unitName),
+        recordsCount: b.recordsCount,
+        personnelCount: b.uniquePersonnel.size,
+        totalKaraneh: b.totalKaraneh,
+        reportsCount: b.reportsCount,
+      }))
+      .sort((a, b) => b.recordsCount - a.recordsCount);
+  }, [karanehList, accessibleUnitNames, unitReports]);
+
+  const selectedUnitKaranehInfo = useMemo(() => {
+    if (selectedUnit === 'ALL') return null;
+    return karanehUnitSummary.find((x) => unitNamesMatch(x.unitName, selectedUnit)) || null;
+  }, [karanehUnitSummary, selectedUnit]);
 
   const unitFilteredReports = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -381,22 +444,31 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const handleOpenNewReport = () => {
+  const handleOpenNewReport = (preset?: {
+    reportCategory: string;
+    metricName: string;
+    unitLabel: string;
+    defaultTarget: number;
+    suggestedActivityDetail: string;
+  }) => {
+    const targetUnit =
+      selectedUnit !== 'ALL'
+        ? selectedUnit
+        : (individualUnitNames[0] || accessibleUnitNames[0] || 'کارخانه فرآوری و سنگ‌شکن');
+    const prof = getUnitWorkProfile(targetUnit);
+    const chosenPreset = preset || prof.presets[0];
     setEditingReport({
       period: currentPeriod || '1403-08',
-      unitName:
-        selectedUnit !== 'ALL'
-          ? selectedUnit
-          : (individualUnitNames[0] || accessibleUnitNames[0] || 'کارخانه فرآوری و سنگ‌شکن'),
-      reportCategory: 'عملکرد تولید و عملیات',
-      metricName: '',
+      unitName: targetUnit,
+      reportCategory: chosenPreset?.reportCategory || prof.categories[0] || 'عملکرد تولید و عملیات',
+      metricName: preset ? preset.metricName : '',
       actualValue: 0,
       previousValue: 0,
-      targetValue: 0,
-      unitLabel: 'تن',
+      targetValue: preset ? preset.defaultTarget : 0,
+      unitLabel: chosenPreset?.unitLabel || 'مورد',
       status: 'ثبت‌شده',
       submittedBy: currentUser?.fullName || '',
-      notes: '',
+      notes: preset ? preset.suggestedActivityDetail : '',
     });
   };
 
@@ -695,7 +767,7 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                 {canCreate && (
                   <button
                     type="button"
-                    onClick={handleOpenNewReport}
+                    onClick={() => handleOpenNewReport()}
                     className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -720,6 +792,85 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Unit-Specific Work Scope & Quick Report Presets */}
+            {selectedUnit !== 'ALL' ? (
+              <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+                  <div>
+                    <div className="font-extrabold text-slate-900 flex flex-wrap items-center gap-2">
+                      <span>مأموریت، وظایف تخصصی و شاخص‌های قابل ثبت {selectedUnit}</span>
+                      {selectedUnitKaranehInfo && (
+                        <span className="text-[10.5px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md persian-num">
+                          متصل به جدول کارانه ({toPersianDigits(selectedUnitKaranehInfo.personnelCount)} نفر)
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-1">{activeUnitWorkProfile.dutySummary}</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                  {activeUnitWorkProfile.workScopeBullets.map((b, i) => (
+                    <div key={i} className="bg-white border border-slate-200/80 rounded-lg px-3 py-2 text-slate-700 leading-relaxed">
+                      • {b}
+                    </div>
+                  ))}
+                </div>
+
+                {canCreate && activeUnitWorkProfile.presets.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200/80 space-y-2">
+                    <div className="text-[11px] font-bold text-indigo-900">
+                      ثبت سریع گزارش بر اساس کارهای واقعی این واحد (برای پیش‌تنظیم فرم کلیک کنید):
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {activeUnitWorkProfile.presets.map((preset, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleOpenNewReport(preset)}
+                          className="text-right px-3 py-1.5 bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 rounded-xl text-[11px] font-semibold text-slate-800 transition-colors cursor-pointer"
+                        >
+                          <span className="text-indigo-700 font-bold">+ {preset.metricName}</span>
+                          <span className="text-[10px] text-slate-500 mr-1.5">({preset.unitLabel})</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              karanehUnitSummary.length > 0 && (
+                <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-extrabold text-slate-900">
+                      انطباق و همگام‌سازی واحدهای جدول کارانه با صفحات عملیات واحدها ({toPersianDigits(karanehUnitSummary.length)} واحد فعال در کارانه)
+                    </span>
+                    <span className="text-[10.5px] text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md font-bold">
+                      تمامی واحدهای جدول کارانه دارای صفحه اختصاصی هستند
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 persian-num">
+                    {karanehUnitSummary.map((ku) => (
+                      <div
+                        key={ku.unitName}
+                        className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 truncate">{ku.unitName}</div>
+                          <div className="text-[10px] text-slate-500">
+                            {toPersianDigits(ku.personnelCount)} پرسنل کارانه · {toPersianDigits(ku.reportsCount)} گزارش ثبت‌شده
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 shrink-0">
+                          تطبیق‌شده
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            )}
 
             {/* Period Comparison & Search Controls */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 text-xs">
@@ -1052,6 +1203,11 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                               {r.reportCategory || 'عملیاتی'}
                               {extraColsCount > 0 && ` · +${toPersianDigits(extraColsCount)} ستون اکسل`}
                             </div>
+                            {r.notes && (
+                              <div className="text-[10.5px] text-slate-700 mt-1 max-w-md line-clamp-2">
+                                شرح کار: {r.notes}
+                              </div>
+                            )}
                           </td>
                           <td className="p-3 font-extrabold text-slate-900 persian-num">
                             {formatNum(r.actualValue)} {r.unitLabel}
@@ -1194,16 +1350,22 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">دسته‌بندی گزارش</label>
+                  <label className="block font-semibold text-slate-700 mb-1">دسته‌بندی گزارش (مطابق وظایف واحد)</label>
                   <input
                     type="text"
+                    list="unit-report-categories"
                     value={editingReport.reportCategory || ''}
                     onChange={(e) =>
                       setEditingReport({ ...editingReport, reportCategory: e.target.value })
                     }
-                    placeholder="تولید / ایمنی / انبار / فنی..."
+                    placeholder={activeUnitWorkProfile.categories[0] || 'تولید / ایمنی / انبار / فنی...'}
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl"
                   />
+                  <datalist id="unit-report-categories">
+                    {activeUnitWorkProfile.categories.map((c) => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">واحد سنجش (یکا)</label>
@@ -1213,22 +1375,28 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                     onChange={(e) =>
                       setEditingReport({ ...editingReport, unitLabel: e.target.value })
                     }
-                    placeholder="تن / متر / ساعت / عدد"
+                    placeholder="تن / متر / ساعت / درصد / عدد"
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block font-semibold text-slate-700 mb-1">عنوان شاخص / موضوع گزارش *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">عنوان شاخص / کار انجام‌شده *</label>
                   <input
                     type="text"
                     required
+                    list="unit-metric-presets"
                     value={editingReport.metricName || ''}
                     onChange={(e) =>
                       setEditingReport({ ...editingReport, metricName: e.target.value })
                     }
-                    placeholder="مثلاً: تناژ خوراک ورودی سنگ‌شکن یا تعداد بازرسی ایمنی"
+                    placeholder={activeUnitWorkProfile.presets[0]?.metricName || 'مثلاً: تناژ خوراک ورودی سنگ‌شکن یا تعداد بازرسی ایمنی'}
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl"
                   />
+                  <datalist id="unit-metric-presets">
+                    {activeUnitWorkProfile.presets.map((p, idx) => (
+                      <option key={idx} value={p.metricName} />
+                    ))}
+                  </datalist>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">مقدار محقق‌شده ماه *</label>
@@ -1289,11 +1457,14 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block font-semibold text-slate-700 mb-1">توضیحات</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    شرح کار و اقدامات انجام‌شده واحد (نمایش مستقیم برای مدیرعامل)
+                  </label>
                   <textarea
-                    rows={2}
+                    rows={3}
                     value={editingReport.notes || ''}
                     onChange={(e) => setEditingReport({ ...editingReport, notes: e.target.value })}
+                    placeholder={activeUnitWorkProfile.presets[0]?.suggestedActivityDetail || 'توضیح دقیق کارهایی که این واحد در دوره جاری انجام داده است...'}
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl"
                   />
                 </div>

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { Navbar } from './components/Navbar';
 import { LoginScreen } from './components/LoginScreen';
 import { DashboardOverview } from './components/DashboardOverview';
@@ -35,7 +35,7 @@ import {
   CeoProfileInfo
 } from './types';
 import { normalizePermissions, getFullAdminPermissions, getFirstAccessibleTab, isCeoExecutiveUser } from './utils/permissions';
-import { isUnitOperationsTabId, isUnitTabPermitted, getFirstAccessibleUnitTab } from './utils/unitCatalog';
+import { isUnitOperationsTabId, isUnitTabPermitted, getFirstAccessibleUnitTab, collectDynamicUnitNames } from './utils/unitCatalog';
 import { getCachedSnapshot, saveCachedSnapshot, clearCachedSnapshot } from './services/clientCache';
 import { buildEditorStamp } from './utils/audit';
 import { toEnglishDigits } from './utils/persian';
@@ -97,6 +97,18 @@ export default function App() {
     error: '',
   });
   const [dbStatus, setDbStatus] = useState<DatabaseStatus | null>(null);
+  const dynamicUnitInfo = useMemo(
+    () =>
+      collectDynamicUnitNames({
+        karanehList,
+        unitReports,
+        miningVolumes,
+        miningMachinery,
+        personnelList,
+        payrollList,
+      }),
+    [karanehList, unitReports, miningVolumes, miningMachinery, personnelList, payrollList]
+  );
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firebaseSyncing, setFirebaseSyncing] = useState<boolean>(false);
   const githubAutoPulledRef = useRef<boolean>(false);
@@ -656,7 +668,7 @@ export default function App() {
       (activeTab === 'dashboard' && (perms.system?.dashboardStats || isCeoExec)) ||
       (activeTab === 'smart-dashboard' && (perms.smartDashboard?.view || isCeoExec)) ||
       (activeTab === 'ceo-dashboard' && (perms.ceoDashboard?.view || isCeoExec)) ||
-      (isUnitOperationsTabId(activeTab) && (isCeoExec || isUnitTabPermitted(activeTab, perms, isAdmin))) ||
+      (isUnitOperationsTabId(activeTab) && (isCeoExec || isUnitTabPermitted(activeTab, perms, isAdmin, dynamicUnitInfo.allExtraUnitNames))) ||
       (activeTab === 'personnel' && perms.personnel?.view) ||
       (activeTab === 'karaneh' && perms.karaneh?.view) ||
       (activeTab === 'final-karaneh' && perms.finalKaraneh?.view) ||
@@ -671,7 +683,7 @@ export default function App() {
         setActiveTab(nextTab);
       }
     }
-  }, [currentUser, activeTab]);
+  }, [currentUser, activeTab, dynamicUnitInfo.allExtraUnitNames]);
 
   // Lazy-load full payroll slice ONLY when user navigates to payroll or ceo-dashboard and payrollList is still empty
   useEffect(() => {
@@ -2788,6 +2800,8 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onLogout={handleLogout}
+        extraUnitNames={dynamicUnitInfo.allExtraUnitNames}
+        karanehUnitNames={dynamicUnitInfo.karanehUnitNames}
         onOpenDatabaseModal={() => setActiveTab('database')}
         onOpenChangePassword={() => {
           setPwdForm({
@@ -2885,7 +2899,7 @@ export default function App() {
                 canViewSecurityLogs={isSuperAdmin || Boolean(userPerms.system?.securityLogs)}
                 canBackupDatabase={isSuperAdmin || Boolean(userPerms.system?.backupDatabase)}
                 canRestoreDatabase={isSuperAdmin || Boolean(userPerms.system?.restoreDatabase)}
-                unitOperationsTargetTab={getFirstAccessibleUnitTab(userPerms, isSuperAdmin)}
+                unitOperationsTargetTab={getFirstAccessibleUnitTab(userPerms, isSuperAdmin, dynamicUnitInfo.allExtraUnitNames)}
                 onNavigate={setActiveTab}
                 onOpenAddPersonnel={() => setActiveTab('personnel')}
                 onOpenUploadKaraneh={() => setActiveTab('karaneh')}
@@ -2939,13 +2953,15 @@ export default function App() {
             )}
 
             {isUnitOperationsTabId(activeTab) && (
-              (isSuperAdmin || isCeoExec || isUnitTabPermitted(activeTab, userPerms, isSuperAdmin)) ? (
+              (isSuperAdmin || isCeoExec || isUnitTabPermitted(activeTab, userPerms, isSuperAdmin, dynamicUnitInfo.allExtraUnitNames)) ? (
                 <UnitOperationsModule
                   activeUnitTab={activeTab}
                   currentUser={currentUser}
                   miningVolumes={miningVolumes}
                   miningMachinery={miningMachinery}
                   unitReports={unitReports}
+                  karanehList={karanehList}
+                  extraUnitNames={dynamicUnitInfo.allExtraUnitNames}
                   granularPermissions={userPerms.unitOperations}
                   isSuperAdmin={isSuperAdmin}
                   onSaveVolume={handleSaveMiningVolume}
@@ -3169,6 +3185,7 @@ export default function App() {
                   granularPermissions={userPerms.users}
                   canViewUsers={isSuperAdmin || Boolean(userPerms.users?.view)}
                   canViewSecurityLogs={isSuperAdmin || isCeoExec || Boolean(userPerms.system?.securityLogs)}
+                  extraUnitNames={dynamicUnitInfo.allExtraUnitNames}
                   onRefreshData={() => handleManualRefreshData('users')}
                   isRefreshing={syncingData}
                 />
