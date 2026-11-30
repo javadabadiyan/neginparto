@@ -21,6 +21,15 @@ import {
 import { normalizePermissions, getFirstAccessibleTab, isCeoExecutiveUser } from '../utils/permissions';
 import { getDayIranCalendarInfo, getCurrentJalaliMonthEvents } from '../utils/iranCalendar';
 import { toPersianDigits } from '../utils/persian';
+import {
+  UNIT_ALL_TAB_ID,
+  UNIT_TAB_PREFIX,
+  isUnitOperationsTabId,
+  getAccessibleUnitCatalogEntries,
+  canAccessAllUnitsSummary,
+  getFirstAccessibleUnitTab,
+  resolveUnitFromTabId,
+} from '../utils/unitCatalog';
 
 interface NavbarProps {
   currentUser: User | null;
@@ -64,9 +73,25 @@ export const Navbar: React.FC<NavbarProps> = ({
   const defaultTab = isCeoExec && !isAdmin && !perms.system?.dashboardStats ? 'ceo-dashboard' : getFirstAccessibleTab(perms, isAdmin);
 
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [unitMenuOpen, setUnitMenuOpen] = useState(false);
+  const [unitMenuRect, setUnitMenuRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
   const calendarRef = useRef<HTMLDivElement | null>(null);
+  const unitMenuRef = useRef<HTMLDivElement | null>(null);
   const tabButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  const accessibleUnits = useMemo(
+    () => getAccessibleUnitCatalogEntries(perms, isAdmin),
+    [perms, isAdmin]
+  );
+  const allowAllUnitsSummary = useMemo(
+    () => canAccessAllUnitsSummary(perms, isAdmin),
+    [perms, isAdmin]
+  );
+  const activeUnitInfo = useMemo(
+    () => (isUnitOperationsTabId(activeTab) ? resolveUnitFromTabId(activeTab) : null),
+    [activeTab]
+  );
 
   // Refresh Iranian calendar date every 60 seconds
   useEffect(() => {
@@ -118,22 +143,37 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   // Auto-center active navigation tab smoothly on mobile & tablet horizontal scroll bars
   useEffect(() => {
-    const btn = tabButtonRefs.current[activeTab];
+    const key = isUnitOperationsTabId(activeTab) ? 'unit-operations' : activeTab;
+    const btn = tabButtonRefs.current[key];
     if (btn && typeof btn.scrollIntoView === 'function') {
       btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
   }, [activeTab]);
 
-  // Close Calendar popover on outside click or Escape
+  // Close Calendar & Unit Operations sub-menu popovers on outside click or Escape
   useEffect(() => {
-    if (!calendarOpen) return;
+    if (!calendarOpen && !unitMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (calendarRef.current && !calendarRef.current.contains(e.target as Node)) {
+      if (calendarOpen && calendarRef.current && !calendarRef.current.contains(e.target as Node)) {
         setCalendarOpen(false);
+      }
+      if (unitMenuOpen) {
+        const target = e.target as Node;
+        const unitBtn = tabButtonRefs.current['unit-operations'];
+        if (
+          unitMenuRef.current &&
+          !unitMenuRef.current.contains(target) &&
+          (!unitBtn || !unitBtn.contains(target))
+        ) {
+          setUnitMenuOpen(false);
+        }
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCalendarOpen(false);
+      if (e.key === 'Escape') {
+        setCalendarOpen(false);
+        setUnitMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     window.addEventListener('keydown', handleEsc);
@@ -141,7 +181,27 @@ export const Navbar: React.FC<NavbarProps> = ({
       document.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [calendarOpen]);
+  }, [calendarOpen, unitMenuOpen]);
+
+  const handleUnitOperationsClick = () => {
+    if (accessibleUnits.length === 1 && !allowAllUnitsSummary) {
+      const singleTab = `${UNIT_TAB_PREFIX}${accessibleUnits[0].id}`;
+      if (activeTab !== singleTab) {
+        onSelectTab(singleTab);
+        setUnitMenuOpen(false);
+        return;
+      }
+    }
+    const btn = tabButtonRefs.current['unit-operations'];
+    if (btn && typeof btn.getBoundingClientRect === 'function') {
+      const rect = btn.getBoundingClientRect();
+      const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1200;
+      const menuW = Math.min(340, Math.max(250, viewportW - 24));
+      const clampedLeft = Math.max(12, Math.min(rect.right - menuW, viewportW - menuW - 12));
+      setUnitMenuRect({ top: rect.bottom + 6, left: clampedLeft, width: menuW });
+    }
+    setUnitMenuOpen((prev) => !prev);
+  };
 
   const getTabButtonClass = (isActive: boolean, accent: NavItemConfig['accent'] = 'default') => {
     const base =
@@ -402,7 +462,13 @@ export const Navbar: React.FC<NavbarProps> = ({
               <div className="flex items-center gap-1">
                 {navItems.map((item) => {
                   const Icon = item.icon;
-                  const isActive = activeTab === item.id;
+                  const isUnitItem = item.id === 'unit-operations';
+                  const isActive = isUnitItem ? isUnitOperationsTabId(activeTab) : activeTab === item.id;
+                  const displayLabel = isUnitItem && activeUnitInfo
+                    ? activeUnitInfo.mode === 'all'
+                      ? 'عملیات واحدها · همه'
+                      : `عملیات: ${activeUnitInfo.entry?.shortTitle || activeUnitInfo.unitName}`
+                    : item.label;
                   return (
                     <button
                       key={item.id}
@@ -410,17 +476,114 @@ export const Navbar: React.FC<NavbarProps> = ({
                         tabButtonRefs.current[item.id] = el;
                       }}
                       type="button"
-                      onClick={() => onSelectTab(item.id)}
+                      onClick={() => {
+                        if (isUnitItem) {
+                          handleUnitOperationsClick();
+                        } else {
+                          setUnitMenuOpen(false);
+                          onSelectTab(item.id);
+                        }
+                      }}
                       aria-current={isActive ? 'page' : undefined}
+                      aria-expanded={isUnitItem ? unitMenuOpen : undefined}
+                      aria-haspopup={isUnitItem ? 'menu' : undefined}
                       className={getTabButtonClass(isActive, item.accent)}
                     >
                       <Icon className={getIconClass(isActive, item.accent)} />
-                      <span>{item.label}</span>
+                      <span>{displayLabel}</span>
+                      {isUnitItem && (
+                        <ChevronDown
+                          className={`w-3 h-3 shrink-0 transition-transform ${
+                            unitMenuOpen ? 'rotate-180' : ''
+                          } ${isActive ? 'text-white' : 'text-emerald-700'}`}
+                        />
+                      )}
                     </button>
                   );
                 })}
               </div>
             </nav>
+          </div>
+        </div>
+      )}
+
+      {/* Unit Operations Sub-menu Popover (rendered outside overflow-x-auto nav so never clipped) */}
+      {unitMenuOpen && canViewUnitOperations && (
+        <div
+          ref={unitMenuRef}
+          role="menu"
+          aria-label="زیرمنوی عملیات واحدهای معدن"
+          style={
+            unitMenuRect
+              ? { top: `${unitMenuRect.top}px`, left: `${unitMenuRect.left}px`, width: `${unitMenuRect.width}px` }
+              : undefined
+          }
+          className="fixed z-50 bg-white border border-slate-200 rounded-2xl shadow-xl p-2.5 space-y-1.5 text-right max-h-[75vh] overflow-y-auto"
+        >
+          <div className="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold text-slate-800">
+              انتخاب صفحه اختصاصی واحد عملیاتی
+            </span>
+            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md persian-num">
+              {toPersianDigits(accessibleUnits.length)} واحد مجاز
+            </span>
+          </div>
+
+          <div className="space-y-1">
+            {accessibleUnits.map((unit) => {
+              const targetTab = `${UNIT_TAB_PREFIX}${unit.id}`;
+              const isSubActive =
+                activeTab === targetTab ||
+                (activeTab === 'unit-operations' && targetTab === getFirstAccessibleUnitTab(perms, isAdmin));
+              return (
+                <button
+                  key={unit.id}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onSelectTab(targetTab);
+                    setUnitMenuOpen(false);
+                  }}
+                  className={`w-full text-right px-3 py-2 rounded-xl text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                    isSubActive
+                      ? 'bg-emerald-600 text-white font-bold shadow-xs'
+                      : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-900 font-semibold'
+                  }`}
+                >
+                  <span className="truncate">{unit.unitName}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded-md shrink-0 ${
+                      isSubActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {unit.mode === 'dispatching'
+                      ? 'دیسپچینگ'
+                      : unit.mode === 'workshop'
+                      ? 'تعمیرگاه'
+                      : 'گزارش واحد'}
+                  </span>
+                </button>
+              );
+            })}
+
+            {allowAllUnitsSummary && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onSelectTab(UNIT_ALL_TAB_ID);
+                  setUnitMenuOpen(false);
+                }}
+                className={`w-full text-right px-3 py-2 rounded-xl text-xs transition-colors flex items-center justify-between gap-2 border-t border-slate-100 mt-1 pt-2.5 cursor-pointer ${
+                  activeTab === UNIT_ALL_TAB_ID
+                    ? 'bg-indigo-600 text-white font-bold shadow-xs'
+                    : 'text-indigo-700 hover:bg-indigo-50 font-bold'
+                }`}
+              >
+                <span>تجمیع همه واحدهای مجاز</span>
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            )}
           </div>
         </div>
       )}

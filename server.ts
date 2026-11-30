@@ -1347,20 +1347,30 @@ function isUnitAllowedForUser(user: any, unitName?: string): boolean {
   });
 }
 
+function isDispatchingUnitExplicitlyAllowedServer(user: any): boolean {
+  if (!user || !user.isActive) return false;
+  if (isCeoExecutiveUser(user)) return true;
+  if (!checkPermission(user, 'unitOperations', 'view')) return false;
+  const allowed = getAllowedUnitsForUser(user);
+  if (allowed.length === 0) return true;
+  return allowed.some((a) => normPayrollKey(a).includes('دیسپچینگ'));
+}
+
+function isWorkshopUnitExplicitlyAllowedServer(user: any): boolean {
+  if (!user || !user.isActive) return false;
+  if (isCeoExecutiveUser(user)) return true;
+  if (!checkPermission(user, 'unitOperations', 'view')) return false;
+  const allowed = getAllowedUnitsForUser(user);
+  if (allowed.length === 0) return true;
+  return allowed.some((a) => normPayrollKey(a).includes('تعمیرگاه'));
+}
+
 function isWorkshopOrUnitAllowed(user: any, unitName?: string): boolean {
-  return (
-    isUnitAllowedForUser(user, unitName) ||
-    isUnitAllowedForUser(user, 'واحد تعمیرگاه و ماشین‌آلات سنگین') ||
-    isUnitAllowedForUser(user, 'تعمیرگاه')
-  );
+  return isWorkshopUnitExplicitlyAllowedServer(user) || isUnitAllowedForUser(user, unitName);
 }
 
 function isDispatchingOrUnitAllowed(user: any, unitName?: string): boolean {
-  return (
-    isUnitAllowedForUser(user, unitName) ||
-    isUnitAllowedForUser(user, 'واحد دیسپچینگ و کنترل تولید') ||
-    isUnitAllowedForUser(user, 'دیسپچینگ')
-  );
+  return isDispatchingUnitExplicitlyAllowedServer(user) || isUnitAllowedForUser(user, unitName);
 }
 
 function hasMiningOrUnitPerm(user: any, action: string): boolean {
@@ -1911,7 +1921,7 @@ function buildPresetPermissionsServer(presetName: string) {
         delete: true,
         importExcel: true,
         exportExcel: true,
-        allowedUnits: ['واحد دیسپچینگ و کنترل تولید', 'استخراج و معدن‌کاری', 'تراش و باطله‌برداری', 'حمل و نقل و بارگیری'],
+        allowedUnits: ['واحد دیسپچینگ و کنترل تولید'],
       },
       canExportExcel: true,
       canImportExcel: true,
@@ -1928,7 +1938,7 @@ function buildPresetPermissionsServer(presetName: string) {
         delete: true,
         importExcel: true,
         exportExcel: true,
-        allowedUnits: ['واحد تعمیرگاه و ماشین‌آلات سنگین'],
+        allowedUnits: ['تعمیرگاه و ماشین‌آلات سنگین'],
       },
       canExportExcel: true,
       canImportExcel: true,

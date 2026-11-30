@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   User,
   MiningVolumeRecord,
@@ -7,7 +7,20 @@ import {
   GranularUnitOperationsPermissions,
   UserPermissions,
 } from '../types';
-import { canUserAccessMiningUnit, normalizePermissions } from '../utils/permissions';
+import {
+  canUserAccessMiningUnit,
+  canUserAccessDispatching,
+  canUserAccessWorkshop,
+  normalizePermissions,
+} from '../utils/permissions';
+import {
+  DISPATCHING_UNIT_NAME,
+  WORKSHOP_UNIT_NAME,
+  resolveUnitFromTabId,
+  getFirstAccessibleUnitTab,
+  canAccessAllUnitsSummary,
+  unitNamesMatch,
+} from '../utils/unitCatalog';
 import {
   toPersianDigits,
   formatPercent,
@@ -58,6 +71,7 @@ import {
 } from 'lucide-react';
 
 interface UnitOperationsModuleProps {
+  activeUnitTab?: string;
   currentUser: User | null;
   miningVolumes: MiningVolumeRecord[];
   miningMachinery: MiningMachineryRecord[];
@@ -86,6 +100,7 @@ interface UnitOperationsModuleProps {
 const formatNum = (val: number) => toPersianDigits(Math.round((val || 0) * 100) / 100);
 
 export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
+  activeUnitTab = 'unit-operations',
   currentUser,
   miningVolumes,
   miningMachinery,
@@ -139,57 +154,57 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
   }, [unitReports, miningVolumes, normalizedUserPerms, isSuperAdmin]);
 
   const specializedUnitSet = useMemo(
-    () => new Set(['واحد دیسپچینگ و کنترل تولید', 'تعمیرگاه و ماشین‌آلات سنگین']),
+    () => new Set([DISPATCHING_UNIT_NAME, WORKSHOP_UNIT_NAME]),
     []
   );
 
-  // Separate individual mining/support units (Dispatching & Workshop have their own dedicated modules)
+  // Separate individual mining/support units (Dispatching & Workshop have their own dedicated pages)
   const individualUnitNames = useMemo(
     () => accessibleUnitNames.filter((u) => !specializedUnitSet.has(u)),
     [accessibleUnitNames, specializedUnitSet]
   );
 
   const canAccessDispatching = useMemo(
-    () =>
-      isSuperAdmin ||
-      Boolean(normalizedUserPerms.ceoDashboard?.view) ||
-      accessibleUnitNames.some(
-        (u) =>
-          u.includes('دیسپچینگ') ||
-          u.includes('استخراج') ||
-          u.includes('حمل') ||
-          u.includes('فرآوری')
-      ),
-    [isSuperAdmin, normalizedUserPerms.ceoDashboard?.view, accessibleUnitNames]
+    () => canUserAccessDispatching(normalizedUserPerms, isSuperAdmin),
+    [normalizedUserPerms, isSuperAdmin]
   );
 
   const canAccessWorkshop = useMemo(
-    () =>
-      isSuperAdmin ||
-      Boolean(normalizedUserPerms.ceoDashboard?.view) ||
-      accessibleUnitNames.some((u) => u.includes('تعمیرگاه') || u.includes('نگهداری')),
-    [isSuperAdmin, normalizedUserPerms.ceoDashboard?.view, accessibleUnitNames]
+    () => canUserAccessWorkshop(normalizedUserPerms, isSuperAdmin),
+    [normalizedUserPerms, isSuperAdmin]
   );
 
-  const defaultTab: string = useMemo(() => {
-    if (canAccessDispatching) return 'dispatching';
-    if (canAccessWorkshop) return 'workshop';
-    if (individualUnitNames.length === 1) return `unit:${individualUnitNames[0]}`;
-    if (individualUnitNames.length > 1) return `unit:${individualUnitNames[0]}`;
-    return 'all-units';
-  }, [canAccessDispatching, canAccessWorkshop, individualUnitNames]);
+  const canAccessAllUnits = useMemo(
+    () => canAccessAllUnitsSummary(normalizedUserPerms, isSuperAdmin),
+    [normalizedUserPerms, isSuperAdmin]
+  );
 
-  const [activeSubTab, setActiveSubTab] = useState<string>(defaultTab);
-  const isUnitBranchView = activeSubTab === 'all-units' || activeSubTab.startsWith('unit:');
-  const selectedUnit = activeSubTab.startsWith('unit:') ? activeSubTab.slice(5) : 'ALL';
+  const effectiveUnitTab = useMemo(() => {
+    if (activeUnitTab && activeUnitTab !== 'unit-operations' && resolveUnitFromTabId(activeUnitTab)) {
+      return activeUnitTab;
+    }
+    return getFirstAccessibleUnitTab(normalizedUserPerms, isSuperAdmin);
+  }, [activeUnitTab, normalizedUserPerms, isSuperAdmin]);
+
+  const resolvedTab = useMemo(() => resolveUnitFromTabId(effectiveUnitTab), [effectiveUnitTab]);
+
+  const isDispatchingView = resolvedTab?.mode === 'dispatching' && canAccessDispatching;
+  const isWorkshopView = resolvedTab?.mode === 'workshop' && canAccessWorkshop;
+  const isAllUnitsView = resolvedTab?.mode === 'all' && canAccessAllUnits;
+  const isSingleReportUnitView = Boolean(
+    resolvedTab?.mode === 'report' &&
+      canUserAccessMiningUnit(normalizedUserPerms, isSuperAdmin, resolvedTab.unitName)
+  );
+  const isUnitBranchView = isSingleReportUnitView || isAllUnitsView;
+  const selectedUnit = isSingleReportUnitView && resolvedTab ? resolvedTab.unitName : 'ALL';
 
   // Scoped datasets for volumes, machinery, and unit reports
   const accessibleVolumes = useMemo(() => {
-    if (isSuperAdmin || normalizedUserPerms.ceoDashboard?.view) return miningVolumes;
+    if (isSuperAdmin || normalizedUserPerms.ceoDashboard?.view || canAccessDispatching) return miningVolumes;
     return miningVolumes.filter((v) =>
       canUserAccessMiningUnit(normalizedUserPerms, false, v.unitName)
     );
-  }, [miningVolumes, normalizedUserPerms, isSuperAdmin]);
+  }, [miningVolumes, normalizedUserPerms, isSuperAdmin, canAccessDispatching]);
 
   const accessibleMachinery = useMemo(() => {
     if (isSuperAdmin || normalizedUserPerms.ceoDashboard?.view || canAccessWorkshop) {
@@ -218,7 +233,7 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
     return { total, ready, broken, waitingParts, periodic, readinessPct };
   }, [accessibleMachinery]);
 
-  // States for 'units' (all mining units Excel & reporting hub)
+  // States for dedicated single-unit or aggregated reports
   const availablePeriods = useMemo(() => {
     const set = new Set<string>(accessibleUnitReports.map((r) => r.period).filter(Boolean));
     if (set.size === 0) {
@@ -240,15 +255,25 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  useEffect(() => {
+    setSelectedIds([]);
+    setConfirmClearAll(false);
+    setFeedback(null);
+    setShowSmartImport(false);
+    setEditingReport(null);
+    setDetailReport(null);
+    setSearchTerm('');
+  }, [effectiveUnitTab]);
+
   const activeUnitCatalogInfo = useMemo(() => {
     if (selectedUnit === 'ALL') return null;
-    return MINING_UNITS_CATALOG.find((u) => u.unitName === selectedUnit) || null;
+    return MINING_UNITS_CATALOG.find((u) => unitNamesMatch(u.unitName, selectedUnit)) || null;
   }, [selectedUnit]);
 
   const unitFilteredReports = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return accessibleUnitReports.filter((r) => {
-      if (selectedUnit !== 'ALL' && r.unitName !== selectedUnit) return false;
+      if (selectedUnit !== 'ALL' && !unitNamesMatch(r.unitName, selectedUnit)) return false;
       if (q) {
         const text = `${r.unitName} ${r.reportCategory} ${r.metricName} ${r.submittedBy || ''} ${r.notes || ''}`.toLowerCase();
         if (!text.includes(q)) return false;
@@ -416,19 +441,58 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Executive Operational Units Header */}
-      <div className="bg-slate-900 text-white p-5 sm:p-6 rounded-2xl border border-slate-800 space-y-4">
+      {/* Dedicated Single-Unit Operational Page Header */}
+      <div className="bg-slate-900 text-white p-5 sm:p-6 rounded-2xl border border-slate-800">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 flex items-center justify-center shrink-0">
-              <Layers className="w-6 h-6" />
+            <div
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border ${
+                isDispatchingView
+                  ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-300'
+                  : isWorkshopView
+                  ? 'bg-amber-500/20 border-amber-400/30 text-amber-300'
+                  : 'bg-indigo-500/20 border-indigo-400/30 text-indigo-300'
+              }`}
+            >
+              {isDispatchingView ? (
+                <Mountain className="w-6 h-6" />
+              ) : isWorkshopView ? (
+                <Wrench className="w-6 h-6" />
+              ) : (
+                <Layers className="w-6 h-6" />
+              )}
             </div>
             <div>
-              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
-                عملیات واحدهای معدن و پشتیبانی
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
+                  {isDispatchingView
+                    ? DISPATCHING_UNIT_NAME
+                    : isWorkshopView
+                    ? WORKSHOP_UNIT_NAME
+                    : selectedUnit !== 'ALL'
+                    ? selectedUnit
+                    : 'تجمیع کل واحدهای عملیاتی مجاز'}
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-lg text-[10.5px] font-bold bg-slate-800 text-slate-200 border border-slate-700">
+                  {isDispatchingView
+                    ? 'صفحه اختصاصی دیسپچینگ'
+                    : isWorkshopView
+                    ? 'صفحه اختصاصی تعمیرگاه'
+                    : selectedUnit !== 'ALL'
+                    ? resolvedTab?.entry?.category || activeUnitCatalogInfo?.category || 'صفحه اختصاصی واحد'
+                    : 'نمای تجمیعی واحدهای مجاز'}
+                </span>
+              </div>
               <p className="text-xs text-slate-300 mt-1 max-w-3xl leading-relaxed">
-                بخش مجزای دیسپچینگ، بخش مجزای تعمیرگاه و زیرشاخه اختصاصی هر یک از واحدهای عملیاتی و ستادی شرکت نگین پرتو نصر جهت بارگذاری مستقیم اطلاعات و گزارش‌های ماهانه.
+                {isDispatchingView
+                  ? 'ثبت، بارگذاری اکسل و پایش اختصاصی حجم استخراج، باطله‌برداری، حمل و خردایش معدن برای کاربر دیسپچینگ (بدون دسترسی به پنل سایر واحدها).'
+                  : isWorkshopView
+                  ? 'پایش اختصاصی ناوگان، وضعیت دستگاه‌های آماده به‌کار، تعمیرات و ماشین‌آلات سنگین ویژه کاربر تعمیرگاه.'
+                  : selectedUnit !== 'ALL'
+                  ? activeUnitCatalogInfo?.description ||
+                    resolvedTab?.entry?.description ||
+                    'ثبت دستی و بارگذاری هوشمند اکسل گزارش‌های ماهانه این واحد با ایزوله‌سازی کامل از سایر واحدها.'
+                  : 'مشاهده تجمیعی و تحلیل مقایسه‌ای دوره جاری در برابر ماه قبل برای واحدهای عملیاتی مجاز شما.'}
               </p>
             </div>
           </div>
@@ -447,118 +511,10 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
             )}
           </div>
         </div>
-
-        {/* Tier 1: Specialized Independent Units (Dispatching & Workshop) */}
-        <div className="pt-3 border-t border-slate-800 space-y-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {canAccessDispatching && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSubTab('dispatching');
-                  setSelectedIds([]);
-                }}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all cursor-pointer persian-num ${
-                  activeSubTab === 'dispatching'
-                    ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
-                }`}
-              >
-                <Mountain className="w-4 h-4" />
-                <span>واحد دیسپچینگ و کنترل تولید</span>
-                <span className="px-2 py-0.5 rounded-lg text-[10px] bg-black/15 font-extrabold">
-                  {toPersianDigits(accessibleVolumes.length)} رکورد
-                </span>
-              </button>
-            )}
-
-            {canAccessWorkshop && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSubTab('workshop');
-                  setSelectedIds([]);
-                }}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all cursor-pointer persian-num ${
-                  activeSubTab === 'workshop'
-                    ? 'bg-amber-400 text-slate-950 shadow-sm'
-                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
-                }`}
-              >
-                <Wrench className="w-4 h-4" />
-                <span>واحد تعمیرگاه و ماشین‌آلات سنگین</span>
-                <span className="px-2 py-0.5 rounded-lg text-[10px] bg-black/15 font-extrabold">
-                  {toPersianDigits(workshopStats.ready)} آماده / {toPersianDigits(workshopStats.broken)} خراب
-                </span>
-              </button>
-            )}
-
-            {individualUnitNames.length > 1 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSubTab('all-units');
-                  setSelectedIds([]);
-                }}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold transition-all cursor-pointer persian-num ${
-                  activeSubTab === 'all-units'
-                    ? 'bg-indigo-500 text-white shadow-sm'
-                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
-                }`}
-              >
-                <Layers className="w-4 h-4" />
-                <span>تجمیع همه واحدهای عملیاتی مجاز</span>
-                <span className="px-2 py-0.5 rounded-lg text-[10px] bg-black/20 font-extrabold">
-                  {toPersianDigits(accessibleUnitReports.length)} گزارش
-                </span>
-              </button>
-            )}
-          </div>
-
-          {/* Tier 2: Dedicated Sub-branch for Each Mining & Support Unit */}
-          {individualUnitNames.length > 0 && (
-            <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
-              <div className="text-[11px] font-bold text-slate-400">
-                زیرشاخه واحدهای عملیاتی و پشتیبانی:
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {individualUnitNames.map((unitName) => {
-                  const tabId = `unit:${unitName}`;
-                  const isActive = activeSubTab === tabId;
-                  const cnt = accessibleUnitReports.filter((r) => r.unitName === unitName).length;
-                  return (
-                    <button
-                      key={tabId}
-                      type="button"
-                      onClick={() => {
-                        setActiveSubTab(tabId);
-                        setSelectedIds([]);
-                      }}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer persian-num ${
-                        isActive
-                          ? 'bg-indigo-600 text-white shadow-sm ring-1 ring-indigo-300'
-                          : 'bg-slate-800/80 text-slate-200 hover:bg-slate-700 border border-slate-700/80'
-                      }`}
-                    >
-                      <span>{unitName}</span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${
-                          isActive ? 'bg-white/20 text-white' : 'bg-slate-900/70 text-slate-300'
-                        }`}
-                      >
-                        {toPersianDigits(cnt)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
       </div>
 
-      {/* ================= TAB 1: DISPATCHING & MINING VOLUMES ================= */}
-      {activeSubTab === 'dispatching' && canAccessDispatching && (
+      {/* ================= VIEW 1: DISPATCHING & MINING VOLUMES ================= */}
+      {isDispatchingView && (
         <div className="space-y-4">
           <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div className="space-y-0.5">
@@ -575,9 +531,9 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
           <CeoVolumesPanel
             records={accessibleVolumes}
             unitNames={
-              accessibleUnitNames.length > 0
-                ? accessibleUnitNames
-                : MINING_UNITS_CATALOG.map((u) => u.unitName)
+              isSuperAdmin || canAccessDispatching
+                ? MINING_UNITS_CATALOG.map((u) => u.unitName)
+                : accessibleUnitNames
             }
             canCreate={canCreate}
             canEdit={canEdit}
@@ -594,8 +550,8 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
         </div>
       )}
 
-      {/* ================= TAB 2: WORKSHOP & HEAVY MACHINERY ================= */}
-      {activeSubTab === 'workshop' && canAccessWorkshop && (
+      {/* ================= VIEW 2: WORKSHOP & HEAVY MACHINERY ================= */}
+      {isWorkshopView && (
         <div className="space-y-4">
           {/* Quick Workshop Summary Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 persian-num">
@@ -650,9 +606,9 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
           <CeoMachineryPanel
             records={accessibleMachinery}
             unitNames={
-              accessibleUnitNames.length > 0
-                ? accessibleUnitNames
-                : MINING_UNITS_CATALOG.map((u) => u.unitName)
+              isSuperAdmin || canAccessWorkshop
+                ? MINING_UNITS_CATALOG.map((u) => u.unitName)
+                : accessibleUnitNames
             }
             canCreate={canCreate}
             canEdit={canEdit}
@@ -1219,15 +1175,22 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">واحد عملیاتی معدن *</label>
                   <select
-                    value={editingReport.unitName || ''}
+                    value={selectedUnit !== 'ALL' ? selectedUnit : (editingReport.unitName || '')}
+                    disabled={selectedUnit !== 'ALL'}
                     onChange={(e) => setEditingReport({ ...editingReport, unitName: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                    className={`w-full px-3 py-2 border border-slate-200 rounded-xl ${
+                      selectedUnit !== 'ALL' ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                    }`}
                   >
-                    {accessibleUnitNames.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
+                    {selectedUnit !== 'ALL' ? (
+                      <option value={selectedUnit}>{selectedUnit}</option>
+                    ) : (
+                      accessibleUnitNames.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
                 <div>

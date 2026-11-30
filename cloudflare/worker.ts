@@ -555,8 +555,50 @@ function resolveCeoProfileFromUsers(usersList: any[]): { fullName: string; role:
   };
 }
 
-async function getCeoProfileFromDb(db: D1Database): Promise<{ fullName: string; role: string } | null> {
+const CEO_PROFILE_META_KEY = 'ceo_profile_cache_v1';
+const DB_STATUS_META_KEY = 'db_status_cache_full_v1';
+let isolateSyncVersion = '';
+let isolateCeoProfileCache: { ts: number; value: { fullName: string; role: string } | null } | null = null;
+let isolateDbStatusCache: { version: string; value: any } | null = null;
+const isolateUsersCache = new Map<string, { ts: number; user: any }>();
+const ISOLATE_USER_TTL_MS = 30_000;
+const ISOLATE_CEO_TTL_MS = 60_000;
+
+function invalidateIsolateCaches(clearUsers = false): void {
+  isolateSyncVersion = '';
+  isolateDbStatusCache = null;
+  if (clearUsers) {
+    isolateUsersCache.clear();
+    isolateCeoProfileCache = null;
+  }
+}
+
+async function invalidateCeoProfileCache(db: D1Database): Promise<void> {
+  isolateCeoProfileCache = null;
+  isolateUsersCache.clear();
   try {
+    await db.prepare('DELETE FROM app_meta WHERE key = ?').bind(CEO_PROFILE_META_KEY).run();
+  } catch {
+    // ignore
+  }
+}
+
+async function getCeoProfileFromDb(db: D1Database): Promise<{ fullName: string; role: string } | null> {
+  if (isolateCeoProfileCache && Date.now() - isolateCeoProfileCache.ts < ISOLATE_CEO_TTL_MS) {
+    return isolateCeoProfileCache.value;
+  }
+  try {
+    const metaRow = await db
+      .prepare('SELECT value FROM app_meta WHERE key = ?')
+      .bind(CEO_PROFILE_META_KEY)
+      .first<{ value: string }>();
+    if (metaRow?.value) {
+      const parsed = JSON.parse(metaRow.value);
+      const val = parsed && typeof parsed === 'object' && 'value' in parsed ? parsed.value : parsed;
+      isolateCeoProfileCache = { ts: Date.now(), value: val || null };
+      return val || null;
+    }
+
     const { results } = await db
       .prepare('SELECT id, username, full_name, role, permissions_json, is_active FROM users WHERE is_active != 0')
       .all<any>();
@@ -576,7 +618,14 @@ async function getCeoProfileFromDb(db: D1Database): Promise<{ fullName: string; 
         isActive: row.is_active !== 0,
       };
     });
-    return resolveCeoProfileFromUsers(mapped);
+    const profile = resolveCeoProfileFromUsers(mapped);
+    isolateCeoProfileCache = { ts: Date.now(), value: profile };
+    await db
+      .prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)')
+      .bind(CEO_PROFILE_META_KEY, JSON.stringify({ value: profile }))
+      .run()
+      .catch(() => {});
+    return profile;
   } catch {
     return null;
   }
@@ -736,20 +785,38 @@ function isUnitAllowedForUser(user: any, unitName?: string): boolean {
   });
 }
 
+function isDispatchingUnitExplicitlyAllowed(user: any): boolean {
+  if (!user || !user.isActive) return false;
+  if (isCeoExecutiveUser(user)) return true;
+  if (!checkPermission(user, 'unitOperations', 'view')) return false;
+  const allowed = getAllowedUnitsForUser(user);
+  if (allowed.length === 0) return true;
+  const targetNorm = normKey('واحد دیسپچینگ و کنترل تولید');
+  return allowed.some((a) => {
+    const na = normKey(a);
+    return na === targetNorm || na === 'دیسپچینگ' || na.includes('دیسپچینگ');
+  });
+}
+
+function isWorkshopUnitExplicitlyAllowed(user: any): boolean {
+  if (!user || !user.isActive) return false;
+  if (isCeoExecutiveUser(user)) return true;
+  if (!checkPermission(user, 'unitOperations', 'view')) return false;
+  const allowed = getAllowedUnitsForUser(user);
+  if (allowed.length === 0) return true;
+  const targetNorm = normKey('تعمیرگاه و ماشین‌آلات سنگین');
+  return allowed.some((a) => {
+    const na = normKey(a);
+    return na === targetNorm || na.includes('تعمیرگاه');
+  });
+}
+
 function isWorkshopOrUnitAllowed(user: any, unitName?: string): boolean {
-  return (
-    isUnitAllowedForUser(user, unitName) ||
-    isUnitAllowedForUser(user, 'واحد تعمیرگاه و ماشین‌آلات سنگین') ||
-    isUnitAllowedForUser(user, 'تعمیرگاه')
-  );
+  return isWorkshopUnitExplicitlyAllowed(user) || isUnitAllowedForUser(user, unitName);
 }
 
 function isDispatchingOrUnitAllowed(user: any, unitName?: string): boolean {
-  return (
-    isUnitAllowedForUser(user, unitName) ||
-    isUnitAllowedForUser(user, 'واحد دیسپچینگ و کنترل تولید') ||
-    isUnitAllowedForUser(user, 'دیسپچینگ')
-  );
+  return isDispatchingUnitExplicitlyAllowed(user) || isUnitAllowedForUser(user, unitName);
 }
 
 function hasMiningOrUnitPerm(user: any, action: string): boolean {
@@ -855,7 +922,7 @@ function buildPresetPermissions(presetName: string) {
       system: { dashboardStats: true },
       unitOperations: {
         view: true, create: true, edit: true, delete: true, importExcel: true, exportExcel: true,
-        allowedUnits: ['واحد دیسپچینگ و کنترل تولید', 'استخراج و معدن‌کاری', 'حمل‌ونقل و ترابری معدنی'],
+        allowedUnits: ['واحد دیسپچینگ و کنترل تولید'],
       },
     });
   }
@@ -865,7 +932,7 @@ function buildPresetPermissions(presetName: string) {
       system: { dashboardStats: true },
       unitOperations: {
         view: true, create: true, edit: true, delete: true, importExcel: true, exportExcel: true,
-        allowedUnits: ['تعمیرگاه و ماشین‌آلات سنگین', 'نگهداری و تعمیرات (نت) و تاسیسات'],
+        allowedUnits: ['تعمیرگاه و ماشین‌آلات سنگین'],
       },
     });
   }
@@ -1206,16 +1273,31 @@ async function getAllUsers(db: D1Database): Promise<any[]> {
 }
 
 async function getUserById(db: D1Database, id: string): Promise<any | null> {
+  const cached = isolateUsersCache.get(id);
+  if (cached && Date.now() - cached.ts < ISOLATE_USER_TTL_MS) {
+    return cached.user;
+  }
   const row = await db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
-  return row ? rowToUser(row) : null;
+  const user = row ? rowToUser(row) : null;
+  if (user) {
+    if (isolateUsersCache.size > 300) isolateUsersCache.clear();
+    isolateUsersCache.set(id, { ts: Date.now(), user });
+  }
+  return user;
 }
 
 async function getUserByUsername(db: D1Database, username: string): Promise<any | null> {
-  const row = await db
-    .prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?)')
-    .bind(username.trim())
-    .first();
-  return row ? rowToUser(row) : null;
+  const clean = username.trim();
+  // Exact lookup hits users(username) unique index with 1 row read before falling back to case-insensitive index
+  let row = await db.prepare('SELECT * FROM users WHERE username = ?').bind(clean).first();
+  if (!row) {
+    row = await db.prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?)').bind(clean).first();
+  }
+  const user = row ? rowToUser(row) : null;
+  if (user) {
+    isolateUsersCache.set(user.id, { ts: Date.now(), user });
+  }
+  return user;
 }
 
 async function upsertUser(db: D1Database, u: any): Promise<void> {
@@ -1259,6 +1341,7 @@ async function upsertUser(db: D1Database, u: any): Promise<void> {
       u.updatedByName || ''
     )
     .run();
+  isolateUsersCache.set(u.id, { ts: Date.now(), user: u });
 }
 
 async function getJsonRows(db: D1Database, table: string, whereClause = '', binds: any[] = []): Promise<any[]> {
@@ -1305,12 +1388,58 @@ async function getRawJsonArrayString(
   return `[${parts.join(',')}]`;
 }
 
-function parsePagination(url: URL): { hasPagination: boolean; limit: number; offset: number } {
+async function getRawJsonArrayPage(
+  db: D1Database,
+  table: string,
+  whereClause = '',
+  binds: any[] = [],
+  selectExpr = 'data_json',
+  limit = 200,
+  cursorRowId = 0
+): Promise<{ json: string; nextCursor: number | null; hasMore: boolean }> {
+  const conds: string[] = [];
+  const finalBinds = [...binds];
+  if (whereClause) conds.push(`(${whereClause})`);
+  if (cursorRowId > 0) {
+    conds.push('rowid > ?');
+    finalBinds.push(cursorRowId);
+  }
+  const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+  const sql = `SELECT rowid as __rid, ${selectExpr} as data_json FROM ${table} ${whereSql} ORDER BY rowid ASC LIMIT ?`;
+  finalBinds.push(limit + 1);
+  const { results } = await db
+    .prepare(sql)
+    .bind(...finalBinds)
+    .all<{ __rid: number; data_json: string }>();
+  const rows = results || [];
+  const hasMore = rows.length > limit;
+  const sliced = hasMore ? rows.slice(0, limit) : rows;
+  const parts: string[] = [];
+  for (const r of sliced) {
+    const s = typeof r.data_json === 'string' ? r.data_json.trim() : '';
+    if (s && (s[0] === '{' || s[0] === '[')) {
+      parts.push(s);
+    }
+  }
+  const nextCursor = hasMore && sliced.length > 0 ? Number(sliced[sliced.length - 1].__rid) : null;
+  return { json: `[${parts.join(',')}]`, nextCursor, hasMore };
+}
+
+function parsePagination(url: URL): {
+  hasPagination: boolean;
+  limit: number;
+  offset: number;
+  hasCursor: boolean;
+  cursorRowId: number;
+} {
   const rawLimit = url.searchParams.get('limit');
-  if (!rawLimit) return { hasPagination: false, limit: 0, offset: 0 };
+  if (!rawLimit) return { hasPagination: false, limit: 0, offset: 0, hasCursor: false, cursorRowId: 0 };
   const limit = Math.max(1, Math.min(1000, parseInt(rawLimit, 10) || 200));
   const offset = Math.max(0, parseInt(url.searchParams.get('offset') || '0', 10) || 0);
-  return { hasPagination: true, limit, offset };
+  const rawCursor = url.searchParams.get('cursor');
+  const hasCursor = rawCursor !== null && rawCursor !== '';
+  const cursorRowId = hasCursor ? Math.max(0, parseInt(rawCursor || '0', 10) || 0) : 0;
+  return { hasPagination: true, limit, offset, hasCursor, cursorRowId };
 }
 
 function rawJsonResponse(request: Request, env: Env, rawJsonBody: string, status = 200): Response {
@@ -1398,15 +1527,20 @@ async function batchExecuteAndTouch(db: D1Database, stmts: D1PreparedStatement[]
   const metaStmt = db
     .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('last_saved', ?), ('sync_version', ?)")
     .bind(faDateTime(), version);
+  const invalidateStmt = db
+    .prepare('DELETE FROM app_meta WHERE key = ?')
+    .bind(DB_STATUS_META_KEY);
+  invalidateIsolateCaches(false);
+  isolateSyncVersion = version;
   if (stmts.length === 0) {
-    await metaStmt.run();
+    await db.batch([metaStmt, invalidateStmt]);
     return;
   }
-  const CHUNK = 50;
+  const CHUNK = 48;
   for (let i = 0; i < stmts.length; i += CHUNK) {
     const slice = stmts.slice(i, i + CHUNK);
     if (i + CHUNK >= stmts.length) {
-      slice.push(metaStmt);
+      slice.push(metaStmt, invalidateStmt);
     }
     await db.batch(slice);
   }
@@ -1475,10 +1609,14 @@ function buildMultiRowUpsertStmts(
 
 async function touchLastSaved(db: D1Database): Promise<string> {
   const version = String(Date.now());
-  await db
-    .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('last_saved', ?), ('sync_version', ?)")
-    .bind(faDateTime(), version)
-    .run();
+  invalidateIsolateCaches(false);
+  isolateSyncVersion = version;
+  await db.batch([
+    db
+      .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('last_saved', ?), ('sync_version', ?)")
+      .bind(faDateTime(), version),
+    db.prepare('DELETE FROM app_meta WHERE key = ?').bind(DB_STATUS_META_KEY),
+  ]);
   return version;
 }
 
@@ -1495,7 +1633,7 @@ async function getSyncMeta(db: D1Database): Promise<{ syncVersion: string; lastS
   return { syncVersion, lastSaved: lastSaved || faDateTime() };
 }
 
-async function computeDatabaseStatus(db: D1Database, authUser: any, lite = false) {
+async function computeDatabaseStatus(db: D1Database, authUser: any, _lite = false) {
   const isCeoExec = isCeoExecutiveUser(authUser);
   const canStats =
     isCeoExec ||
@@ -1514,125 +1652,181 @@ async function computeDatabaseStatus(db: D1Database, authUser: any, lite = false
   const canFinalKarView = fullKarScope || checkPermission(authUser, 'finalKaraneh', 'view');
   const karScopeSql = canKar && !fullKarScope ? buildKaranehUserSqlFilter(authUser, canFinalKarView) : { clause: '', binds: [] as string[] };
 
-  const [
-    persTotalRow,
-    persDocsRow,
-    persRelRow,
-    karAgg,
-    payAgg,
-    usrAgg,
-    jgRow,
-    jcRow,
-    cmtAgg,
-    mvRow,
-    mmRow,
-    urRow,
-    auditRow,
-    meta,
-  ] = await Promise.all([
-    canPers ? db.prepare('SELECT COUNT(*) as total FROM personnel').first<any>().catch(() => null) : Promise.resolve(null),
-    canPers
-      ? db
-          .prepare(
-            lite
-              ? `SELECT EXISTS(SELECT 1 FROM personnel WHERE data_json LIKE '%"nationalCardImage":"data:%' OR data_json LIKE '%"nationalCardImage":"http%' OR data_json LIKE '%"shenasnamehPages":["%' LIMIT 1) as docsCount`
-              : `SELECT COUNT(*) as docsCount FROM personnel
-                 WHERE data_json LIKE '%"nationalCardImage":"data:%'
-                    OR data_json LIKE '%"nationalCardImage":"http%'
-                    OR data_json LIKE '%"shenasnamehPages":["data:%'
-                    OR data_json LIKE '%"shenasnamehPages":["http%'`
-          )
-          .first<any>()
-          .catch(() => null)
-      : Promise.resolve(null),
-    canPers && !lite
-      ? db
-          .prepare(
-            `SELECT COALESCE(SUM(json_array_length(json_extract(data_json, '$.relatives'))), 0) as relCount
-             FROM personnel
-             WHERE data_json LIKE '%"relatives":[{%' AND json_valid(data_json)`
-          )
-          .first<any>()
-          .catch(() => null)
-      : Promise.resolve(null),
-    canKar
-      ? (karScopeSql.clause
-          ? db
-              .prepare(
-                `SELECT
-                   COUNT(*) as total,
-                   COUNT(DISTINCT NULLIF(period, '')) as periods,
-                   COALESCE(SUM(CASE WHEN data_json LIKE '%"status":"submitted"%' THEN 1 ELSE 0 END), 0) as submittedTotal,
-                   COUNT(DISTINCT CASE WHEN data_json LIKE '%"status":"submitted"%' THEN NULLIF(period, '') ELSE NULL END) as submittedPeriods
-                 FROM karaneh WHERE ${karScopeSql.clause}`
-              )
-              .bind(...karScopeSql.binds)
-          : db.prepare(
-              `SELECT
-                 COUNT(*) as total,
-                 COUNT(DISTINCT NULLIF(period, '')) as periods,
-                 COALESCE(SUM(CASE WHEN data_json LIKE '%"status":"submitted"%' THEN 1 ELSE 0 END), 0) as submittedTotal,
-                 COUNT(DISTINCT CASE WHEN data_json LIKE '%"status":"submitted"%' THEN NULLIF(period, '') ELSE NULL END) as submittedPeriods
-               FROM karaneh`
-            )
+  // 1-query check against app_meta (reads at most 3 rows instead of scanning 14 tables)
+  const metaRows = await db
+    .prepare('SELECT key, value FROM app_meta WHERE key IN (?, ?, ?)')
+    .bind('sync_version', 'last_saved', DB_STATUS_META_KEY)
+    .all<{ key: string; value: string }>();
+  let syncVersion = '1';
+  let lastSaved = '';
+  let cachedStatsJson = '';
+  for (const r of metaRows.results || []) {
+    if (r.key === 'sync_version' && r.value) syncVersion = String(r.value);
+    else if (r.key === 'last_saved' && r.value) lastSaved = String(r.value);
+    else if (r.key === DB_STATUS_META_KEY && r.value) cachedStatsJson = String(r.value);
+  }
+  if (!lastSaved) lastSaved = faDateTime();
+
+  let globalStats: any = null;
+  if (isolateDbStatusCache && isolateDbStatusCache.version === syncVersion) {
+    globalStats = isolateDbStatusCache.value;
+  } else if (cachedStatsJson) {
+    try {
+      const parsed = JSON.parse(cachedStatsJson);
+      if (parsed && parsed.syncVersion === syncVersion) {
+        globalStats = parsed;
+        isolateDbStatusCache = { version: syncVersion, value: globalStats };
+      }
+    } catch {
+      globalStats = null;
+    }
+  }
+
+  let scopedKarAgg: any = null;
+  if (!globalStats) {
+    const [
+      persTotalRow,
+      persDocsRow,
+      persRelRow,
+      karAgg,
+      payAgg,
+      usrAgg,
+      jgRow,
+      jcRow,
+      cmtAgg,
+      mvRow,
+      mmRow,
+      urRow,
+      auditRow,
+    ] = await Promise.all([
+      db.prepare('SELECT COUNT(*) as total FROM personnel').first<any>().catch(() => null),
+      db
+        .prepare(
+          `SELECT COUNT(*) as docsCount FROM personnel
+           WHERE data_json LIKE '%"nationalCardImage":"data:%'
+              OR data_json LIKE '%"nationalCardImage":"http%'
+              OR data_json LIKE '%"shenasnamehPages":["data:%'
+              OR data_json LIKE '%"shenasnamehPages":["http%'`
         )
-          .first<any>()
-          .catch(() => null)
-      : Promise.resolve(null),
-    canPay
-      ? db.prepare('SELECT COUNT(*) as total, COUNT(DISTINCT NULLIF(period, \'\')) as periods FROM payroll').first<any>().catch(() => null)
-      : Promise.resolve(null),
-    canUsers
-      ? db.prepare('SELECT COUNT(*) as total, COALESCE(SUM(CASE WHEN is_active != 0 THEN 1 ELSE 0 END), 0) as activeTotal FROM users').first<any>().catch(() => null)
-      : Promise.resolve(null),
-    canJg ? db.prepare('SELECT COUNT(*) as total FROM job_groups').first<any>().catch(() => null) : Promise.resolve(null),
-    canJg ? db.prepare('SELECT COUNT(*) as total FROM job_classifications').first<any>().catch(() => null) : Promise.resolve(null),
-    canCmt
-      ? db
-          .prepare(
-            `SELECT COUNT(*) as total,
-                    COALESCE(SUM(CASE WHEN (data_json LIKE '%"isArchived":true%' OR data_json LIKE '%"isArchived":1%') THEN 1 ELSE 0 END), 0) as archivedTotal
-             FROM commitments`
-          )
-          .first<any>()
-          .catch(() => null)
-      : Promise.resolve(null),
-    canMining ? db.prepare('SELECT COUNT(*) as total FROM mining_volumes').first<any>().catch(() => null) : Promise.resolve(null),
-    canMining ? db.prepare('SELECT COUNT(*) as total FROM mining_machinery').first<any>().catch(() => null) : Promise.resolve(null),
-    canMining ? db.prepare('SELECT COUNT(*) as total FROM unit_reports').first<any>().catch(() => null) : Promise.resolve(null),
-    canSecurityLogs ? db.prepare('SELECT COUNT(*) as total FROM audit_logs').first<any>().catch(() => null) : Promise.resolve(null),
-    getSyncMeta(db).catch(() => ({ syncVersion: '1', lastSaved: faDateTime() })),
-  ]);
+        .first<any>()
+        .catch(() => null),
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(json_array_length(json_extract(data_json, '$.relatives'))), 0) as relCount
+           FROM personnel
+           WHERE data_json LIKE '%"relatives":[{%' AND json_valid(data_json)`
+        )
+        .first<any>()
+        .catch(() => null),
+      db
+        .prepare(
+          `SELECT
+             COUNT(*) as total,
+             COUNT(DISTINCT NULLIF(period, '')) as periods,
+             COALESCE(SUM(CASE WHEN data_json LIKE '%"status":"submitted"%' THEN 1 ELSE 0 END), 0) as submittedTotal,
+             COUNT(DISTINCT CASE WHEN data_json LIKE '%"status":"submitted"%' THEN NULLIF(period, '') ELSE NULL END) as submittedPeriods
+           FROM karaneh`
+        )
+        .first<any>()
+        .catch(() => null),
+      db.prepare("SELECT COUNT(*) as total, COUNT(DISTINCT NULLIF(period, '')) as periods FROM payroll").first<any>().catch(() => null),
+      db.prepare('SELECT COUNT(*) as total, COALESCE(SUM(CASE WHEN is_active != 0 THEN 1 ELSE 0 END), 0) as activeTotal FROM users').first<any>().catch(() => null),
+      db.prepare('SELECT COUNT(*) as total FROM job_groups').first<any>().catch(() => null),
+      db.prepare('SELECT COUNT(*) as total FROM job_classifications').first<any>().catch(() => null),
+      db
+        .prepare(
+          `SELECT COUNT(*) as total,
+                  COALESCE(SUM(CASE WHEN (data_json LIKE '%"isArchived":true%' OR data_json LIKE '%"isArchived":1%') THEN 1 ELSE 0 END), 0) as archivedTotal
+           FROM commitments`
+        )
+        .first<any>()
+        .catch(() => null),
+      db.prepare('SELECT COUNT(*) as total FROM mining_volumes').first<any>().catch(() => null),
+      db.prepare('SELECT COUNT(*) as total FROM mining_machinery').first<any>().catch(() => null),
+      db.prepare('SELECT COUNT(*) as total FROM unit_reports').first<any>().catch(() => null),
+      db.prepare('SELECT COUNT(*) as total FROM audit_logs').first<any>().catch(() => null),
+    ]);
+
+    globalStats = {
+      syncVersion,
+      totalPersonnel: Number(persTotalRow?.total || 0),
+      totalRelatives: Number(persRelRow?.relCount || 0),
+      totalPersonnelWithDocs: Number(persDocsRow?.docsCount || 0),
+      totalKaranehRecords: Number(karAgg?.total || 0),
+      totalSubmittedKaranehRecords: Number(karAgg?.submittedTotal || 0),
+      submittedKaranehPeriodsCount: Number(karAgg?.submittedPeriods || 0),
+      karanehPeriodsCount: Number(karAgg?.periods || 0),
+      totalPayrollRecords: Number(payAgg?.total || 0),
+      payrollPeriodsCount: Number(payAgg?.periods || 0),
+      totalUsers: Number(usrAgg?.total || 0),
+      totalActiveUsers: Number(usrAgg?.activeTotal || 0),
+      totalJobGroups: Number(jgRow?.total || 0),
+      totalJobClassifications: Number(jcRow?.total || 0),
+      totalCommitments: Number(cmtAgg?.total || 0),
+      totalArchivedCommitments: Number(cmtAgg?.archivedTotal || 0),
+      totalMiningVolumes: Number(mvRow?.total || 0),
+      totalMiningMachinery: Number(mmRow?.total || 0),
+      totalUnitReports: Number(urRow?.total || 0),
+      totalAuditLogs: Number(auditRow?.total || 0),
+    };
+    isolateDbStatusCache = { version: syncVersion, value: globalStats };
+    await db
+      .prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)')
+      .bind(DB_STATUS_META_KEY, JSON.stringify(globalStats))
+      .run()
+      .catch(() => {});
+  }
+
+  if (canKar && !fullKarScope && karScopeSql.clause) {
+    scopedKarAgg = await db
+      .prepare(
+        `SELECT
+           COUNT(*) as total,
+           COUNT(DISTINCT NULLIF(period, '')) as periods,
+           COALESCE(SUM(CASE WHEN data_json LIKE '%"status":"submitted"%' THEN 1 ELSE 0 END), 0) as submittedTotal,
+           COUNT(DISTINCT CASE WHEN data_json LIKE '%"status":"submitted"%' THEN NULLIF(period, '') ELSE NULL END) as submittedPeriods
+         FROM karaneh WHERE ${karScopeSql.clause}`
+      )
+      .bind(...karScopeSql.binds)
+      .first<any>()
+      .catch(() => null);
+  }
 
   return {
     storageLocation: 'دیتابیس ابری دائمی و رایگان Cloudflare D1',
     storageEngine: 'cloudflare-d1',
-    totalPersonnel: canPers ? Number(persTotalRow?.total || 0) : 0,
-    totalRelatives: canPers ? Number(persRelRow?.relCount || 0) : 0,
-    totalKaranehRecords: canKar ? Number(karAgg?.total || 0) : 0,
-    totalSubmittedKaranehRecords: canKar ? Number(karAgg?.submittedTotal || 0) : 0,
-    submittedKaranehPeriodsCount: canKar ? Number(karAgg?.submittedPeriods || 0) : 0,
-    totalPayrollRecords: canPay ? Number(payAgg?.total || 0) : 0,
-    totalUsers: canUsers ? Number(usrAgg?.total || 0) : 0,
-    totalActiveUsers: canUsers ? Number(usrAgg?.activeTotal || 0) : 0,
-    totalPersonnelWithDocs: canPers ? Number(persDocsRow?.docsCount || 0) : 0,
-    payrollPeriodsCount: canPay ? Number(payAgg?.periods || 0) : 0,
-    karanehPeriodsCount: canKar ? Number(karAgg?.periods || 0) : 0,
-    totalJobGroups: canJg ? Number(jgRow?.total || 0) : 0,
-    totalJobClassifications: canJg ? Number(jcRow?.total || 0) : 0,
-    totalCommitments: canCmt ? Number(cmtAgg?.total || 0) : 0,
-    totalArchivedCommitments: canCmt ? Number(cmtAgg?.archivedTotal || 0) : 0,
-    totalMiningVolumes: canMining ? Number(mvRow?.total || 0) : 0,
-    totalMiningMachinery: canMining ? Number(mmRow?.total || 0) : 0,
-    totalUnitReports: canMining ? Number(urRow?.total || 0) : 0,
-    totalAuditLogs: canSecurityLogs ? Number(auditRow?.total || 0) : 0,
+    totalPersonnel: canPers ? Number(globalStats.totalPersonnel || 0) : 0,
+    totalRelatives: canPers ? Number(globalStats.totalRelatives || 0) : 0,
+    totalKaranehRecords: canKar ? Number((scopedKarAgg ?? globalStats)?.total ?? (scopedKarAgg ?? globalStats)?.totalKaranehRecords ?? 0) : 0,
+    totalSubmittedKaranehRecords: canKar
+      ? Number((scopedKarAgg ?? globalStats)?.submittedTotal ?? (scopedKarAgg ?? globalStats)?.totalSubmittedKaranehRecords ?? 0)
+      : 0,
+    submittedKaranehPeriodsCount: canKar
+      ? Number((scopedKarAgg ?? globalStats)?.submittedPeriods ?? (scopedKarAgg ?? globalStats)?.submittedKaranehPeriodsCount ?? 0)
+      : 0,
+    totalPayrollRecords: canPay ? Number(globalStats.totalPayrollRecords || 0) : 0,
+    totalUsers: canUsers ? Number(globalStats.totalUsers || 0) : 0,
+    totalActiveUsers: canUsers ? Number(globalStats.totalActiveUsers || 0) : 0,
+    totalPersonnelWithDocs: canPers ? Number(globalStats.totalPersonnelWithDocs || 0) : 0,
+    payrollPeriodsCount: canPay ? Number(globalStats.payrollPeriodsCount || 0) : 0,
+    karanehPeriodsCount: canKar
+      ? Number((scopedKarAgg ?? globalStats)?.periods ?? (scopedKarAgg ?? globalStats)?.karanehPeriodsCount ?? 0)
+      : 0,
+    totalJobGroups: canJg ? Number(globalStats.totalJobGroups || 0) : 0,
+    totalJobClassifications: canJg ? Number(globalStats.totalJobClassifications || 0) : 0,
+    totalCommitments: canCmt ? Number(globalStats.totalCommitments || 0) : 0,
+    totalArchivedCommitments: canCmt ? Number(globalStats.totalArchivedCommitments || 0) : 0,
+    totalMiningVolumes: canMining ? Number(globalStats.totalMiningVolumes || 0) : 0,
+    totalMiningMachinery: canMining ? Number(globalStats.totalMiningMachinery || 0) : 0,
+    totalUnitReports: canMining ? Number(globalStats.totalUnitReports || 0) : 0,
+    totalAuditLogs: canSecurityLogs ? Number(globalStats.totalAuditLogs || 0) : 0,
     fileSizeBytes: 0,
-    lastSaved: meta.lastSaved,
-    syncVersion: meta.syncVersion,
+    lastSaved,
+    syncVersion,
     isLocalHost: false,
     hostPlatform: 'cloudflare-workers-d1',
     authProtected: true,
-    schemaVersion: '5.2-negin-parto-nasr-audit-sync',
+    schemaVersion: '5.3-negin-parto-nasr-cursor-cache',
   };
 }
 
@@ -1881,7 +2075,11 @@ async function clearAllSnapshotTablesInD1(db: D1Database): Promise<void> {
     'unit_reports',
     'audit_logs',
   ];
-  await db.batch(clearTables.map((t) => db.prepare(`DELETE FROM ${t}`)));
+  invalidateIsolateCaches(true);
+  await db.batch([
+    ...clearTables.map((t) => db.prepare(`DELETE FROM ${t}`)),
+    db.prepare('DELETE FROM app_meta WHERE key IN (?, ?)').bind(CEO_PROFILE_META_KEY, DB_STATUS_META_KEY),
+  ]);
 }
 
 async function replaceAllSnapshotInD1(db: D1Database, data: any): Promise<void> {
@@ -1910,16 +2108,18 @@ async function ensureBootstrapped(db: D1Database): Promise<void> {
   let seededFlag = false;
   let indexesV6Flag = false;
   let auditV7Flag = false;
+  let perfV8Flag = false;
   try {
     const { results } = await db
-      .prepare("SELECT key, value FROM app_meta WHERE key IN ('seeded_v1', 'schema_v6_indexes', 'schema_v7_audit')")
+      .prepare("SELECT key, value FROM app_meta WHERE key IN ('seeded_v1', 'schema_v6_indexes', 'schema_v7_audit', 'schema_v8_perf')")
       .all<{ key: string; value: string }>();
     for (const r of results || []) {
       if (r.key === 'seeded_v1' && r.value === 'true') seededFlag = true;
       if (r.key === 'schema_v6_indexes' && r.value === 'true') indexesV6Flag = true;
       if (r.key === 'schema_v7_audit' && r.value === 'true') auditV7Flag = true;
+      if (r.key === 'schema_v8_perf' && r.value === 'true') perfV8Flag = true;
     }
-    if (seededFlag && indexesV6Flag && auditV7Flag) {
+    if (seededFlag && indexesV6Flag && auditV7Flag && perfV8Flag) {
       isBootstrappedInIsolate = true;
       return;
     }
@@ -1943,6 +2143,7 @@ async function ensureBootstrapped(db: D1Database): Promise<void> {
         updated_by_name TEXT NOT NULL DEFAULT ''
       )`
     ),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))'),
     db.prepare('CREATE TABLE IF NOT EXISTS personnel (id TEXT PRIMARY KEY, personnel_code TEXT NOT NULL DEFAULT \'\', data_json TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT \'\')'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_personnel_code ON personnel(personnel_code)'),
     db.prepare('CREATE TABLE IF NOT EXISTS job_groups (id TEXT PRIMARY KEY, data_json TEXT NOT NULL)'),
@@ -2013,6 +2214,13 @@ async function ensureBootstrapped(db: D1Database): Promise<void> {
       }
     }
     await db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v7_audit', 'true')").run();
+  }
+
+  if (!perfV8Flag) {
+    await db.batch([
+      db.prepare('CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))'),
+      db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v8_perf', 'true')"),
+    ]);
   }
 
   if (!seededFlag) {
@@ -2111,11 +2319,14 @@ export default {
         if (!user.isActive) {
           return jsonRes(request, env, { success: false, message: 'حساب کاربری شما غیرفعال شده است. لطفاً با مدیر ارشد تماس بگیرید.' }, 403);
         }
+        user.lastLogin = faDateTime();
         if (check.needsMigration) {
           user.password = await hashPassword(password);
+          await upsertUser(env.DB, user);
+        } else {
+          await env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?').bind(user.lastLogin, user.id).run();
+          isolateUsersCache.set(user.id, { ts: Date.now(), user });
         }
-        user.lastLogin = faDateTime();
-        await upsertUser(env.DB, user);
         await recordAuditLog(env.DB, user, {
           module: 'auth',
           action: 'login',
@@ -2165,6 +2376,7 @@ export default {
           ...buildEditorMeta(authUser),
         };
         await upsertUser(env.DB, updatedUser);
+        isolateUsersCache.delete(authUser.id);
         await recordAuditLog(env.DB, authUser, {
           module: 'auth',
           action: 'update',
@@ -2183,7 +2395,7 @@ export default {
         return jsonRes(request, env, { success: true, data: meta });
       }
 
-      // 5. Unified Single-Request Bootstrap (loads all permitted data safely; supports ?lite=1 capped pages for zero OOM/1102)
+      // 5. Unified Single-Request Bootstrap (loads keyset-paginated compact slices for minimum D1 row reads)
       if (method === 'GET' && path === '/bootstrap') {
         const isLite = url.searchParams.get('lite') === '1';
         const isCeoOrSuper = isCeoExecutiveUser(authUser);
@@ -2202,7 +2414,7 @@ export default {
 
         const persLimit = isLite ? 40 : 250;
         const karLimit = isLite ? 50 : 400;
-        const payLimit = canPay ? 150 : undefined;
+        const payLimit = canPay ? 150 : 0;
         const jcLimit = isLite ? 40 : 300;
         const cmtLimit = isLite ? 40 : 300;
         const urLimit = isLite ? 40 : 300;
@@ -2216,15 +2428,19 @@ export default {
         })();
 
         const mvFilter = (() => {
-          if (!canMining || isCeoOrSuper) return { clause: '', binds: [] as string[] };
-          const units = [...getAllowedUnitsForUser(authUser), 'واحد دیسپچینگ و کنترل تولید', 'دیسپچینگ'];
-          return buildJsonLikeFilter(units);
+          if (!canMining || isCeoOrSuper || isDispatchingUnitExplicitlyAllowed(authUser)) {
+            return { clause: '', binds: [] as string[] };
+          }
+          const allowed = getAllowedUnitsForUser(authUser);
+          return allowed.length > 0 ? buildJsonLikeFilter(allowed) : { clause: '', binds: [] as string[] };
         })();
 
         const mmFilter = (() => {
-          if (!canMining || isCeoOrSuper) return { clause: '', binds: [] as string[] };
-          const units = [...getAllowedUnitsForUser(authUser), 'واحد تعمیرگاه و ماشین‌آلات سنگین', 'تعمیرگاه'];
-          return buildJsonLikeFilter(units);
+          if (!canMining || isCeoOrSuper || isWorkshopUnitExplicitlyAllowed(authUser)) {
+            return { clause: '', binds: [] as string[] };
+          }
+          const allowed = getAllowedUnitsForUser(authUser);
+          return allowed.length > 0 ? buildJsonLikeFilter(allowed) : { clause: '', binds: [] as string[] };
         })();
 
         const urFilter = (() => {
@@ -2232,24 +2448,26 @@ export default {
           return buildJsonLikeFilter(getAllowedUnitsForUser(authUser));
         })();
 
+        const emptyPage = { json: '[]', nextCursor: null as number | null, hasMore: false };
+
         const [
-          personnelJson,
+          persPage,
           karanehResult,
-          payrollJson,
+          payPage,
           jobGroupsJson,
-          jobClassificationsJson,
-          commitmentsJson,
+          jcPage,
+          cmtPage,
           rawVolumesResult,
           rawMachineryResult,
-          rawReportsResult,
+          urResult,
           rawUsers,
           ceoProfileRes,
           dbStatus,
         ] = await Promise.all([
           !canPers
-            ? Promise.resolve('[]')
+            ? Promise.resolve(emptyPage)
             : hideSalary && hideDocs
-            ? getRawJsonArrayString(
+            ? getRawJsonArrayPage(
                 env.DB,
                 'personnel',
                 '',
@@ -2259,7 +2477,7 @@ export default {
                 0
               )
             : hideSalary
-            ? getRawJsonArrayString(
+            ? getRawJsonArrayPage(
                 env.DB,
                 'personnel',
                 '',
@@ -2269,7 +2487,7 @@ export default {
                 0
               )
             : hideDocs
-            ? getRawJsonArrayString(
+            ? getRawJsonArrayPage(
                 env.DB,
                 'personnel',
                 '',
@@ -2278,28 +2496,31 @@ export default {
                 persLimit,
                 0
               )
-            : getRawJsonArrayString(env.DB, 'personnel', '', [], 'data_json', persLimit, 0),
+            : getRawJsonArrayPage(env.DB, 'personnel', '', [], 'data_json', persLimit, 0),
           !canAnyKar
-            ? Promise.resolve({ json: '[]', total: 0 })
+            ? Promise.resolve({ json: '[]', nextCursor: null as number | null, hasMore: false, total: 0 })
             : canKarFull
-            ? getRawJsonArrayString(env.DB, 'karaneh', '', [], 'data_json', karLimit, 0).then((json) => ({ json, total: -1 }))
+            ? getRawJsonArrayPage(env.DB, 'karaneh', '', [], 'data_json', karLimit, 0).then((p) => ({ ...p, total: -1 }))
             : !canKar && canFinalKar
-            ? Promise.all([
-                env.DB.prepare(`SELECT COUNT(*) as total FROM karaneh WHERE ${karFilter.clause}`).first<{ total: number }>(),
-                getRawJsonArrayString(env.DB, 'karaneh', karFilter.clause, karFilter.binds, 'data_json', karLimit, 0),
-              ]).then(([cnt, json]) => ({ json, total: Number(cnt?.total || 0) }))
+            ? getRawJsonArrayPage(env.DB, 'karaneh', karFilter.clause, karFilter.binds, 'data_json', karLimit, 0).then((p) => ({ ...p, total: -2 }))
             : getJsonRows(env.DB, 'karaneh', karFilter.clause, karFilter.binds).then((rows) => {
                 const scoped = rows.filter(
                   (k: any) =>
                     (isOwnKaranehRecord(k, authUser) && isKaranehUnitAllowedForUser(authUser, k.department)) ||
                     (canFinalKar && k.status === 'submitted')
                 );
-                return { json: JSON.stringify(scoped.slice(0, karLimit)), total: scoped.length };
+                const hasMore = scoped.length > karLimit;
+                return {
+                  json: JSON.stringify(scoped.slice(0, karLimit)),
+                  nextCursor: hasMore ? karLimit : null,
+                  hasMore,
+                  total: scoped.length,
+                };
               }),
-          canPay ? getRawJsonArrayString(env.DB, 'payroll', '', [], 'data_json', payLimit, 0) : Promise.resolve('[]'),
+          canPay ? getRawJsonArrayPage(env.DB, 'payroll', '', [], 'data_json', payLimit, 0) : Promise.resolve(emptyPage),
           canJg ? getRawJsonArrayString(env.DB, 'job_groups') : Promise.resolve('[]'),
-          canJg ? getRawJsonArrayString(env.DB, 'job_classifications', '', [], 'data_json', jcLimit, 0) : Promise.resolve('[]'),
-          canCmt ? getRawJsonArrayString(env.DB, 'commitments', '', [], 'data_json', cmtLimit, 0) : Promise.resolve('[]'),
+          canJg ? getRawJsonArrayPage(env.DB, 'job_classifications', '', [], 'data_json', jcLimit, 0) : Promise.resolve(emptyPage),
+          canCmt ? getRawJsonArrayPage(env.DB, 'commitments', '', [], 'data_json', cmtLimit, 0) : Promise.resolve(emptyPage),
           !canMining
             ? Promise.resolve('[]')
             : getRawJsonArrayString(env.DB, 'mining_volumes', mvFilter.clause, mvFilter.binds, 'data_json', isLite ? 100 : 400, 0),
@@ -2307,15 +2528,13 @@ export default {
             ? Promise.resolve('[]')
             : getRawJsonArrayString(env.DB, 'mining_machinery', mmFilter.clause, mmFilter.binds, 'data_json', isLite ? 100 : 400, 0),
           !canMining
-            ? Promise.resolve({ json: '[]', total: 0 })
+            ? Promise.resolve({ ...emptyPage, total: 0 })
             : isCeoOrSuper
-            ? getRawJsonArrayString(env.DB, 'unit_reports', '', [], 'data_json', urLimit, 0).then((json) => ({ json, total: -1 }))
-            : Promise.all([
-                env.DB.prepare(urFilter.clause ? `SELECT COUNT(*) as total FROM unit_reports WHERE ${urFilter.clause}` : 'SELECT COUNT(*) as total FROM unit_reports')
-                  .bind(...urFilter.binds)
-                  .first<{ total: number }>(),
-                getRawJsonArrayString(env.DB, 'unit_reports', urFilter.clause, urFilter.binds, 'data_json', urLimit, 0),
-              ]).then(([cnt, json]) => ({ json, total: Number(cnt?.total || 0) })),
+            ? getRawJsonArrayPage(env.DB, 'unit_reports', '', [], 'data_json', urLimit, 0).then((p) => ({ ...p, total: -1 }))
+            : getRawJsonArrayPage(env.DB, 'unit_reports', urFilter.clause, urFilter.binds, 'data_json', urLimit, 0).then((p) => ({
+                ...p,
+                total: -1,
+              })),
           canUsers ? getAllUsers(env.DB) : Promise.resolve([]),
           canUsers ? Promise.resolve(null) : getCeoProfileFromDb(env.DB),
           computeDatabaseStatus(env.DB, authUser, isLite),
@@ -2328,34 +2547,46 @@ export default {
             ? 0
             : karanehResult.total >= 0
             ? karanehResult.total
+            : karanehResult.total === -2
+            ? Number(dbStatus.totalSubmittedKaranehRecords || 0)
             : Number(dbStatus.totalKaranehRecords || 0);
 
         const resolvedUrTotal =
           !canMining
             ? 0
-            : rawReportsResult.total >= 0
-            ? rawReportsResult.total
+            : urResult.total >= 0
+            ? urResult.total
             : Number(dbStatus.totalUnitReports || 0);
+
+        const cursorsPayload = {
+          personnel: persPage.hasMore ? persPage.nextCursor : null,
+          karaneh: karanehResult.hasMore ? karanehResult.nextCursor : null,
+          payroll: canPay && payPage.hasMore ? payPage.nextCursor : null,
+          jobClassifications: jcPage.hasMore ? jcPage.nextCursor : null,
+          commitments: cmtPage.hasMore ? cmtPage.nextCursor : null,
+          unitReports: urResult.hasMore ? urResult.nextCursor : null,
+        };
 
         // NOTE: Never run full-table SELECT over personnel inside /bootstrap;
         // restricted karaneh users load paginated /karaneh/unit-personnel lazily in background.
         const payloadStr =
           `{"success":true,"data":{` +
-          `"personnel":${personnelJson},` +
+          `"personnel":${persPage.json},` +
           `"karaneh":${karanehResult.json},` +
           `"karanehPersonnel":[],` +
-          `"payroll":${payrollJson},` +
+          `"payroll":${payPage.json},` +
           `"jobGroups":${jobGroupsJson},` +
-          `"jobClassifications":${jobClassificationsJson},` +
-          `"commitments":${commitmentsJson},` +
+          `"jobClassifications":${jcPage.json},` +
+          `"commitments":${cmtPage.json},` +
           `"miningVolumes":${rawVolumesResult},` +
           `"miningMachinery":${rawMachineryResult},` +
-          `"unitReports":${rawReportsResult.json},` +
+          `"unitReports":${urResult.json},` +
           `"users":${JSON.stringify(rawUsers.map(sanitizeUser))},` +
           `"ceoProfile":${JSON.stringify(resolvedCeoProfile)},` +
           `"dbStatus":${JSON.stringify(dbStatus)},` +
           `"syncVersion":${JSON.stringify(dbStatus.syncVersion)},` +
           `"lite":${isLite},` +
+          `"cursors":${JSON.stringify(cursorsPayload)},` +
           `"personnelTotal":${canPers ? Number(dbStatus.totalPersonnel || 0) : 0},` +
           `"karanehTotal":${resolvedKarTotal},` +
           `"payrollTotal":${(isCeoOrSuper || checkPermission(authUser, 'payroll', 'view')) ? Number(dbStatus.totalPayrollRecords || 0) : 0},` +
@@ -2487,6 +2718,7 @@ export default {
           ...buildEditorMeta(authUser),
         };
         await upsertUser(env.DB, newUser);
+        await invalidateCeoProfileCache(env.DB);
         await recordAuditLog(env.DB, authUser, {
           module: 'users',
           action: 'create',
@@ -2531,6 +2763,7 @@ export default {
             ...buildEditorMeta(authUser),
           };
           await upsertUser(env.DB, updated);
+          await invalidateCeoProfileCache(env.DB);
           const changes = computeAuditDiff(existing, updated, 'users');
           if (body.password) {
             changes.push({ field: 'password', label: 'رمز عبور', oldValue: '••••••', newValue: 'تغییر رمز عبور' });
@@ -2555,6 +2788,7 @@ export default {
             return jsonRes(request, env, { success: false, message: 'امکان حذف کاربر ارشد سامانه (javadabadiyan) وجود ندارد.' }, 400);
           }
           await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
+          await invalidateCeoProfileCache(env.DB);
           await recordAuditLog(env.DB, authUser, {
             module: 'users',
             action: 'delete',
@@ -2706,6 +2940,7 @@ export default {
           Array.from(pendingMap.values())
         );
         await batchExecuteChunked(env.DB, stmts);
+        await invalidateCeoProfileCache(env.DB);
         await recordAuditLog(env.DB, authUser, {
           module: 'users',
           action: 'import_excel',
@@ -2735,6 +2970,7 @@ export default {
           }
         }
         if (deletedCount > 0) {
+          await invalidateCeoProfileCache(env.DB);
           await recordAuditLog(env.DB, authUser, {
             module: 'users',
             action: 'batch_delete',
@@ -2751,6 +2987,7 @@ export default {
         const before = await env.DB.prepare('SELECT COUNT(*) as c FROM users WHERE username != ?').bind('javadabadiyan').first<{ c: number }>();
         await env.DB.prepare('DELETE FROM users WHERE username != ?').bind('javadabadiyan').run();
         const deletedCount = Number(before?.c || 0);
+        await invalidateCeoProfileCache(env.DB);
         await recordAuditLog(env.DB, authUser, {
           module: 'users',
           action: 'delete_all',
@@ -2778,6 +3015,14 @@ export default {
             : 'data_json';
         const pg = parsePagination(url);
         if (pg.hasPagination) {
+          if (pg.hasCursor || pg.offset === 0) {
+            const page = await getRawJsonArrayPage(env.DB, 'personnel', '', [], selectExpr, pg.limit, pg.cursorRowId);
+            return rawJsonResponse(
+              request,
+              env,
+              `{"success":true,"data":${page.json},"limit":${pg.limit},"cursor":${pg.cursorRowId},"nextCursor":${page.nextCursor === null ? 'null' : page.nextCursor},"hasMore":${page.hasMore}}`
+            );
+          }
           const [countRow, rawArr] = await Promise.all([
             env.DB.prepare('SELECT COUNT(*) as total FROM personnel').first<{ total: number }>(),
             getRawJsonArrayString(env.DB, 'personnel', '', [], selectExpr, pg.limit, pg.offset),
@@ -2839,6 +3084,20 @@ export default {
 
       if (path.startsWith('/personnel/') && !path.includes('/batch-') && !path.includes('/relatives/') && path !== '/personnel/delete-all') {
         const id = decodeURIComponent(path.slice('/personnel/'.length));
+        if (method === 'GET') {
+          if (!canReadAllCompanyData(authUser, 'personnel', 'view')) return forbidden(request, env);
+          const row = await env.DB.prepare('SELECT data_json FROM personnel WHERE id = ?').bind(id).first<{ data_json: string }>();
+          if (!row) return jsonRes(request, env, { success: false, message: 'پرسنل یافت نشد.' }, 404);
+          let parsed = JSON.parse(row.data_json);
+          if (!canReadAllCompanyData(authUser, 'personnel', 'viewSalary')) {
+            parsed = { ...parsed, baseSalary: 0 };
+          }
+          if (!canReadAllCompanyData(authUser, 'personnel', 'documents')) {
+            const { documents: _ignoredDocs, ...rest } = parsed;
+            parsed = rest;
+          }
+          return jsonRes(request, env, { success: true, data: parsed });
+        }
         if (method === 'PUT') {
           if (!checkPermission(authUser, 'personnel', 'edit')) return forbidden(request, env);
           const row = await env.DB.prepare('SELECT data_json FROM personnel WHERE id = ?').bind(id).first<{ data_json: string }>();
@@ -3315,8 +3574,53 @@ export default {
         const deptFilter = !fullScope && allowed.length > 0 ? buildJsonLikeFilter(allowed) : { clause: '', binds: [] as string[] };
         const pg = parsePagination(url);
         const limit = pg.hasPagination ? pg.limit : 300;
-        const offset = pg.hasPagination ? pg.offset : 0;
+        const useCursorMode = !pg.hasPagination || pg.hasCursor || pg.offset === 0;
 
+        if (useCursorMode) {
+          const conds: string[] = [];
+          const binds: any[] = [];
+          if (deptFilter.clause) {
+            conds.push(`(${deptFilter.clause})`);
+            binds.push(...deptFilter.binds);
+          }
+          if (pg.cursorRowId > 0) {
+            conds.push('rowid > ?');
+            binds.push(pg.cursorRowId);
+          }
+          const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+          const dataSql = `SELECT rowid as __rid, id, TRIM(personnel_code) as personnelCode, data_json FROM personnel ${whereSql} ORDER BY rowid ASC LIMIT ?`;
+          const { results } = await env.DB.prepare(dataSql).bind(...binds, limit + 1).all<any>();
+          const rawRows = results || [];
+          const hasMore = rawRows.length > limit;
+          const sliced = hasMore ? rawRows.slice(0, limit) : rawRows;
+          const rows: any[] = [];
+          for (const r of sliced) {
+            try {
+              const p = JSON.parse(r.data_json);
+              if (!fullScope && !isKaranehUnitAllowedForUser(authUser, p?.department)) continue;
+              rows.push({
+                id: r.id,
+                personnelCode: r.personnelCode || p?.personnelCode || '',
+                fullName: String(p?.fullName || `${p?.firstName || ''} ${p?.lastName || ''}`.trim()),
+                department: String(p?.department || ''),
+                position: String(p?.position || ''),
+              });
+            } catch {
+              // skip malformed row
+            }
+          }
+          const nextCursor = hasMore && sliced.length > 0 ? Number(sliced[sliced.length - 1].__rid) : null;
+          return jsonRes(request, env, {
+            success: true,
+            data: rows,
+            limit,
+            cursor: pg.cursorRowId,
+            nextCursor,
+            hasMore,
+          });
+        }
+
+        const offset = pg.offset;
         const countSql = deptFilter.clause ? `SELECT COUNT(*) as total FROM personnel WHERE ${deptFilter.clause}` : 'SELECT COUNT(*) as total FROM personnel';
         const dataSql = deptFilter.clause
           ? `SELECT id, TRIM(personnel_code) as personnelCode, data_json FROM personnel WHERE ${deptFilter.clause} ORDER BY rowid ASC LIMIT ? OFFSET ?`
@@ -3377,6 +3681,14 @@ export default {
           }
           const whereClause = whereParts.join(' AND ');
           if (pg.hasPagination) {
+            if (pg.hasCursor || pg.offset === 0) {
+              const page = await getRawJsonArrayPage(env.DB, 'karaneh', whereClause, binds, 'data_json', pg.limit, pg.cursorRowId);
+              return rawJsonResponse(
+                request,
+                env,
+                `{"success":true,"data":${page.json},"limit":${pg.limit},"cursor":${pg.cursorRowId},"nextCursor":${page.nextCursor === null ? 'null' : page.nextCursor},"hasMore":${page.hasMore}}`
+              );
+            }
             const countSql = whereClause ? `SELECT COUNT(*) as total FROM karaneh WHERE ${whereClause}` : 'SELECT COUNT(*) as total FROM karaneh';
             const countStmt = binds.length > 0 ? env.DB.prepare(countSql).bind(...binds) : env.DB.prepare(countSql);
             const [countRow, rawArr] = await Promise.all([
@@ -3421,14 +3733,17 @@ export default {
 
         if (pg.hasPagination) {
           const total = scopedRows.length;
-          const sliced = scopedRows.slice(pg.offset, pg.offset + pg.limit);
+          const startIdx = pg.hasCursor ? pg.cursorRowId : pg.offset;
+          const sliced = scopedRows.slice(startIdx, startIdx + pg.limit);
+          const hasMore = startIdx + pg.limit < total;
           return jsonRes(request, env, {
             success: true,
             data: sliced,
             total,
             limit: pg.limit,
-            offset: pg.offset,
-            hasMore: pg.offset + pg.limit < total,
+            offset: startIdx,
+            nextCursor: hasMore ? startIdx + pg.limit : null,
+            hasMore,
           });
         }
         return jsonRes(request, env, { success: true, data: scopedRows });
@@ -4151,6 +4466,14 @@ export default {
         if (!canReadAllCompanyData(authUser, 'jobGroups', 'view')) return jsonRes(request, env, { success: true, data: [] });
         const pg = parsePagination(url);
         if (pg.hasPagination) {
+          if (pg.hasCursor || pg.offset === 0) {
+            const page = await getRawJsonArrayPage(env.DB, 'job_classifications', '', [], 'data_json', pg.limit, pg.cursorRowId);
+            return rawJsonResponse(
+              request,
+              env,
+              `{"success":true,"data":${page.json},"limit":${pg.limit},"cursor":${pg.cursorRowId},"nextCursor":${page.nextCursor === null ? 'null' : page.nextCursor},"hasMore":${page.hasMore}}`
+            );
+          }
           const [countRow, rawArr] = await Promise.all([
             env.DB.prepare('SELECT COUNT(*) as total FROM job_classifications').first<{ total: number }>(),
             getRawJsonArrayString(env.DB, 'job_classifications', '', [], 'data_json', pg.limit, pg.offset),
@@ -4418,6 +4741,14 @@ export default {
         if (!canReadAllCompanyData(authUser, 'commitments', 'view')) return jsonRes(request, env, { success: true, data: [] });
         const pg = parsePagination(url);
         if (pg.hasPagination) {
+          if (pg.hasCursor || pg.offset === 0) {
+            const page = await getRawJsonArrayPage(env.DB, 'commitments', '', [], 'data_json', pg.limit, pg.cursorRowId);
+            return rawJsonResponse(
+              request,
+              env,
+              `{"success":true,"data":${page.json},"limit":${pg.limit},"cursor":${pg.cursorRowId},"nextCursor":${page.nextCursor === null ? 'null' : page.nextCursor},"hasMore":${page.hasMore}}`
+            );
+          }
           const [countRow, rawArr] = await Promise.all([
             env.DB.prepare('SELECT COUNT(*) as total FROM commitments').first<{ total: number }>(),
             getRawJsonArrayString(env.DB, 'commitments', '', [], 'data_json', pg.limit, pg.offset),
@@ -4625,6 +4956,14 @@ export default {
         const binds = period ? [period] : [];
         const pg = parsePagination(url);
         if (pg.hasPagination) {
+          if (pg.hasCursor || pg.offset === 0) {
+            const page = await getRawJsonArrayPage(env.DB, 'payroll', whereClause, binds, 'data_json', pg.limit, pg.cursorRowId);
+            return rawJsonResponse(
+              request,
+              env,
+              `{"success":true,"data":${page.json},"limit":${pg.limit},"cursor":${pg.cursorRowId},"nextCursor":${page.nextCursor === null ? 'null' : page.nextCursor},"hasMore":${page.hasMore}}`
+            );
+          }
           const countSql = whereClause ? `SELECT COUNT(*) as total FROM payroll WHERE ${whereClause}` : 'SELECT COUNT(*) as total FROM payroll';
           const countStmt = binds.length > 0 ? env.DB.prepare(countSql).bind(...binds) : env.DB.prepare(countSql);
           const [countRow, rawArr] = await Promise.all([
@@ -4856,8 +5195,9 @@ export default {
           whereParts.push('period = ?');
           binds.push(period);
         }
-        if (!fullScope) {
-          const f = buildJsonLikeFilter([...getAllowedUnitsForUser(authUser), 'واحد دیسپچینگ و کنترل تولید', 'دیسپچینگ']);
+        if (!fullScope && !isDispatchingUnitExplicitlyAllowed(authUser)) {
+          const allowed = getAllowedUnitsForUser(authUser);
+          const f = allowed.length > 0 ? buildJsonLikeFilter(allowed) : { clause: '', binds: [] as string[] };
           if (f.clause) {
             whereParts.push(f.clause);
             binds.push(...f.binds);
@@ -5069,9 +5409,10 @@ export default {
       // ================= MINING MACHINERY ROUTES =================
       if (path === '/mining-machinery' && method === 'GET') {
         if (!hasMiningOrUnitPerm(authUser, 'view')) return jsonRes(request, env, { success: true, data: [] });
-        const fullScope = isCeoExecutiveUser(authUser);
-        const f = !fullScope
-          ? buildJsonLikeFilter([...getAllowedUnitsForUser(authUser), 'واحد تعمیرگاه و ماشین‌آلات سنگین', 'تعمیرگاه'])
+        const fullScope = isCeoExecutiveUser(authUser) || isWorkshopUnitExplicitlyAllowed(authUser);
+        const allowed = getAllowedUnitsForUser(authUser);
+        const f = !fullScope && allowed.length > 0
+          ? buildJsonLikeFilter(allowed)
           : { clause: '', binds: [] as string[] };
         const rawArr = await getRawJsonArrayString(env.DB, 'mining_machinery', f.clause, f.binds);
         return rawJsonResponse(request, env, `{"success":true,"data":${rawArr}}`);
@@ -5333,6 +5674,14 @@ export default {
         }
         const whereClause = whereParts.join(' AND ');
         if (pg.hasPagination) {
+          if (pg.hasCursor || pg.offset === 0) {
+            const page = await getRawJsonArrayPage(env.DB, 'unit_reports', whereClause, binds, 'data_json', pg.limit, pg.cursorRowId);
+            return rawJsonResponse(
+              request,
+              env,
+              `{"success":true,"data":${page.json},"limit":${pg.limit},"cursor":${pg.cursorRowId},"nextCursor":${page.nextCursor === null ? 'null' : page.nextCursor},"hasMore":${page.hasMore}}`
+            );
+          }
           const countSql = whereClause ? `SELECT COUNT(*) as total FROM unit_reports WHERE ${whereClause}` : 'SELECT COUNT(*) as total FROM unit_reports';
           const countStmt = binds.length > 0 ? env.DB.prepare(countSql).bind(...binds) : env.DB.prepare(countSql);
           const [countRow, rawArr] = await Promise.all([
@@ -5752,8 +6101,10 @@ export default {
           if (table === 'users' && body.mode === 'merge') {
             const safeUsers = items.filter((u: any) => u && u.id && u.username !== 'javadabadiyan');
             processed = await upsertChunkIntoD1(env.DB, 'users', safeUsers);
+            await invalidateCeoProfileCache(env.DB);
           } else {
             processed = await upsertChunkIntoD1(env.DB, table, items);
+            if (table === 'users') await invalidateCeoProfileCache(env.DB);
           }
         }
         if (body.finalize === true) {
@@ -5797,6 +6148,7 @@ export default {
         if (Array.isArray(incoming.users)) {
           const safeUsers = incoming.users.filter((u: any) => u && u.id && u.username !== 'javadabadiyan');
           await upsertChunkIntoD1(env.DB, 'users', safeUsers);
+          await invalidateCeoProfileCache(env.DB);
         }
         await recordAuditLog(env.DB, authUser, {
           module: 'database',
@@ -5809,10 +6161,24 @@ export default {
 
       return jsonRes(request, env, { success: false, message: `مسیر ${path} یافت نشد.` }, 404);
     } catch (err: any) {
+      const errMsg = String(err?.message || '');
+      if (/D1_ERROR|row read limit|exceeded D1/i.test(errMsg)) {
+        return jsonRes(
+          request,
+          env,
+          {
+            success: false,
+            code: 'D1_QUOTA_EXCEEDED',
+            message:
+              'سقف خواندن روزانه دیتابیس رایگان کلودفلر (D1) تکمیل شده است. لطفاً پس از ریست سهمیه روزانه (ساعت ۰۰:۰۰ UTC / ۰۳:۳۰ بامداد ایران) یا ارتقای پلن D1 مجدداً تلاش کنید.',
+          },
+          503
+        );
+      }
       return jsonRes(
         request,
         env,
-        { success: false, message: err?.message || 'خطای داخلی سرور Cloudflare Worker' },
+        { success: false, message: errMsg || 'خطای داخلی سرور Cloudflare Worker' },
         500
       );
     }

@@ -35,6 +35,8 @@ import {
   CeoProfileInfo
 } from './types';
 import { normalizePermissions, getFullAdminPermissions, getFirstAccessibleTab, isCeoExecutiveUser } from './utils/permissions';
+import { isUnitOperationsTabId, isUnitTabPermitted, getFirstAccessibleUnitTab } from './utils/unitCatalog';
+import { getCachedSnapshot, saveCachedSnapshot, clearCachedSnapshot } from './services/clientCache';
 import { buildEditorStamp } from './utils/audit';
 import { toEnglishDigits } from './utils/persian';
 import { parseYearMonthToPeriod } from './utils/payrollColumns';
@@ -102,6 +104,8 @@ export default function App() {
   const lastSyncVersionRef = useRef<string | null>(null);
   const isReloadingDataRef = useRef<boolean>(false);
   const hasLoadedOnceRef = useRef<boolean>(false);
+  const hasLoadedFullDocsRef = useRef<boolean>(false);
+  const lastSyncCheckAtRef = useRef<number>(0);
 
   const notifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mirrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -333,6 +337,8 @@ export default function App() {
     lastSyncVersionRef.current = null;
     isReloadingDataRef.current = false;
     hasLoadedOnceRef.current = false;
+    hasLoadedFullDocsRef.current = false;
+    lastSyncCheckAtRef.current = 0;
     setSyncingData(false);
     setSyncError(null);
     setPersonnelList([]);
@@ -363,6 +369,8 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+    const prevUid = loadedForUserIdRef.current;
+    if (prevUid) void clearCachedSnapshot(prevUid);
     resetWorkspaceState();
     setCurrentUser(null);
     setActiveTab('dashboard');
@@ -501,8 +509,38 @@ export default function App() {
     isReloadingDataRef.current = true;
     const activeUserId = loadedForUserIdRef.current;
     let firstPaintApplied = false;
+    let cachedSnap: Awaited<ReturnType<typeof getCachedSnapshot>> = null;
     try {
-      if (!silent) {
+      cachedSnap = activeUserId ? await getCachedSnapshot(activeUserId) : null;
+      if (loadedForUserIdRef.current !== activeUserId) return;
+
+      if (cachedSnap?.bundle && !hasLoadedOnceRef.current) {
+        applyBundleToState(cachedSnap.bundle, Boolean(cachedSnap.hasFullPayroll));
+        hasLoadedFullDocsRef.current = Boolean(cachedSnap.hasFullDocs);
+      }
+
+      if (!force && cachedSnap?.bundle && cachedSnap?.syncVersion) {
+        try {
+          const meta = await api.getSyncVersion();
+          if (loadedForUserIdRef.current !== activeUserId) return;
+          if (meta?.syncVersion && String(meta.syncVersion) === String(cachedSnap.syncVersion)) {
+            lastSyncVersionRef.current = String(meta.syncVersion);
+            setSyncError(null);
+            if (!silent) setSyncingData(false);
+            return;
+          }
+        } catch (svErr: any) {
+          if (svErr?.code === 'D1_QUOTA_EXCEEDED') {
+            setSyncError(
+              'سقف خواندن روزانه دیتابیس رایگان کلودفلر تکمیل شده است؛ آخرین نسخه ذخیره‌شده در حافظه مرورگر نمایش داده می‌شود.'
+            );
+            if (!silent) setSyncingData(false);
+            return;
+          }
+        }
+      }
+
+      if (!silent && (!cachedSnap?.bundle || force)) {
         setSyncingData(true);
         setSyncError(null);
       }
@@ -535,6 +573,10 @@ export default function App() {
       });
       if (loadedForUserIdRef.current !== activeUserId || (isBatchImportActive() && !force)) return;
 
+      hasLoadedFullDocsRef.current =
+        !bundle.isLite &&
+        Boolean(bundle.personnel?.some((p: any) => Boolean(p.nationalCardImage || p.shenasnamehPages?.length)));
+
       if (!firstPaintApplied) {
         applyBundleToState(bundle, useLiteFirst && payrollList.length > 0);
       } else {
@@ -549,6 +591,18 @@ export default function App() {
         hasLoadedOnceRef.current = true;
       }
 
+      if (activeUserId && !bundle.partialErrors?.length) {
+        const resolvedSync = String(bundle.syncVersion || (bundle.dbStatus as any)?.syncVersion || Date.now());
+        void saveCachedSnapshot({
+          userId: activeUserId,
+          syncVersion: resolvedSync,
+          savedAt: Date.now(),
+          hasFullDocs: hasLoadedFullDocsRef.current,
+          hasFullPayroll: !bundle.isLite && (bundle.payroll || []).length > 0,
+          bundle,
+        });
+      }
+
       if (bundle.partialErrors && bundle.partialErrors.length > 0) {
         setSyncError(`برخی جداول به طور کامل دریافت نشدند (${bundle.partialErrors[0]}). برای تکمیل روی «تلاش مجدد» کلیک کنید.`);
       } else {
@@ -557,62 +611,16 @@ export default function App() {
       if (!silent) {
         setSyncingData(false);
       }
-
-      // Phase 2: Hydrate ONLY skipped heavy slices (payroll / scanned docs) in background without blocking main tables
-      if (bundle.isLite && !isBatchImportActive()) {
-        const isAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'javadabadiyan';
-        const isCeoExec = isCeoExecutiveUser(currentUser);
-        const perms = currentUser
-          ? isAdmin
-            ? getFullAdminPermissions()
-            : normalizePermissions(currentUser.permissions)
-          : null;
-        const needPayroll =
-          Number(bundle.dbStatus?.totalPayrollRecords || 0) > 0 &&
-          Boolean(isAdmin || isCeoExec || perms?.payroll?.view || perms?.ceoDashboard?.view);
-        const needDocs =
-          Number(bundle.dbStatus?.totalPersonnelWithDocs || 0) > 0 &&
-          Boolean(isAdmin || isCeoExec || perms?.personnel?.documents || perms?.ceoDashboard?.view);
-
-        if (needPayroll || needDocs) {
-          Promise.allSettled([
-            needPayroll
-              ? api.getPayroll(undefined, {
-                  onProgress: (itemsSoFar) => {
-                    if (loadedForUserIdRef.current === activeUserId && !isBatchImportActive()) {
-                      setPayrollList(itemsSoFar);
-                    }
-                  },
-                })
-              : Promise.resolve(null),
-            needDocs
-              ? api.getPersonnel({
-                  lite: false,
-                  onProgress: (itemsSoFar) => {
-                    if (loadedForUserIdRef.current === activeUserId && !isBatchImportActive() && itemsSoFar.length >= (bundle.personnel?.length || 0)) {
-                      setPersonnelList(itemsSoFar);
-                    }
-                  },
-                })
-              : Promise.resolve(null),
-          ]).then(([payRes, docsRes]) => {
-            if (loadedForUserIdRef.current !== activeUserId || isBatchImportActive()) return;
-            if (payRes.status === 'fulfilled' && Array.isArray(payRes.value)) {
-              setPayrollList(payRes.value);
-            } else if (payRes.status === 'rejected' && (activeTab === 'payroll' || activeTab === 'ceo-dashboard')) {
-              const msg = payRes.reason?.message || 'خطا در دریافت اطلاعات حقوق از پایگاه داده';
-              setSyncError(msg);
-              showNotification(msg, 'error');
-            }
-            if (docsRes.status === 'fulfilled' && Array.isArray(docsRes.value) && docsRes.value.length > 0) {
-              setPersonnelList(docsRes.value);
-            }
-          });
-        }
-      }
     } catch (err: any) {
       console.error('Error loading data:', err);
-      if (!silent && !isBatchImportActive()) {
+      const isQuota = err?.code === 'D1_QUOTA_EXCEEDED';
+      if (cachedSnap?.bundle || hasLoadedOnceRef.current) {
+        setSyncError(
+          isQuota
+            ? 'سقف خواندن روزانه دیتابیس رایگان کلودفلر تکمیل شده است؛ آخرین نسخه ذخیره‌شده در مرورگر نمایش داده می‌شود.'
+            : err?.message || 'ارتباط با سرور موقتاً برقرار نشد؛ اطلاعات ذخیره‌شده قبلی نمایش داده می‌شود.'
+        );
+      } else if (!silent && !isBatchImportActive()) {
         const msg = err?.message || 'خطا در بارگذاری اطلاعات از پایگاه داده سرور';
         setSyncError(msg);
         showNotification(msg, 'error');
@@ -648,7 +656,7 @@ export default function App() {
       (activeTab === 'dashboard' && (perms.system?.dashboardStats || isCeoExec)) ||
       (activeTab === 'smart-dashboard' && (perms.smartDashboard?.view || isCeoExec)) ||
       (activeTab === 'ceo-dashboard' && (perms.ceoDashboard?.view || isCeoExec)) ||
-      (activeTab === 'unit-operations' && (perms.unitOperations?.view || isCeoExec)) ||
+      (isUnitOperationsTabId(activeTab) && (isCeoExec || isUnitTabPermitted(activeTab, perms, isAdmin))) ||
       (activeTab === 'personnel' && perms.personnel?.view) ||
       (activeTab === 'karaneh' && perms.karaneh?.view) ||
       (activeTab === 'final-karaneh' && perms.finalKaraneh?.view) ||
@@ -665,7 +673,7 @@ export default function App() {
     }
   }, [currentUser, activeTab]);
 
-  // Lazy-load full payroll slice if user navigates to payroll or ceo-dashboard and payrollList is still empty
+  // Lazy-load full payroll slice ONLY when user navigates to payroll or ceo-dashboard and payrollList is still empty
   useEffect(() => {
     if (!currentUser?.id || isBatchImportActive()) return;
     if (activeTab !== 'payroll' && activeTab !== 'ceo-dashboard') return;
@@ -675,9 +683,21 @@ export default function App() {
     const isCeoExec = isCeoExecutiveUser(currentUser);
     const perms = isAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions);
     if (!isAdmin && !isCeoExec && !perms.payroll?.view && !perms.ceoDashboard?.view) return;
+    const uid = currentUser.id;
     api.getPayroll()
-      .then((payData) => {
-        if (!isBatchImportActive() && Array.isArray(payData)) setPayrollList(payData);
+      .then(async (payData) => {
+        if (!isBatchImportActive() && Array.isArray(payData)) {
+          setPayrollList(payData);
+          const existingSnap = await getCachedSnapshot(uid).catch(() => null);
+          if (existingSnap?.bundle) {
+            void saveCachedSnapshot({
+              ...existingSnap,
+              savedAt: Date.now(),
+              hasFullPayroll: true,
+              bundle: { ...existingSnap.bundle, payroll: payData },
+            });
+          }
+        }
       })
       .catch((err: any) => {
         if (isBatchImportActive()) return;
@@ -686,6 +706,41 @@ export default function App() {
         showNotification(msg, 'error');
       });
   }, [activeTab, currentUser?.id, dbStatus?.totalPayrollRecords, payrollList.length]);
+
+  // Lazy-load scanned personnel documents ONLY when user opens the personnel module
+  useEffect(() => {
+    if (!currentUser?.id || isBatchImportActive()) return;
+    if (activeTab !== 'personnel') return;
+    if (hasLoadedFullDocsRef.current) return;
+    if (Number(dbStatus?.totalPersonnelWithDocs || 0) <= 0) return;
+    const isAdmin = currentUser.role === 'super_admin' || currentUser.username === 'javadabadiyan';
+    const isCeoExec = isCeoExecutiveUser(currentUser);
+    const perms = isAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions);
+    if (!isAdmin && !isCeoExec && !perms.personnel?.documents) return;
+    const uid = currentUser.id;
+    let cancelled = false;
+    api.getPersonnel({ lite: false })
+      .then(async (fullList) => {
+        if (cancelled || isBatchImportActive() || !Array.isArray(fullList) || fullList.length === 0) return;
+        hasLoadedFullDocsRef.current = true;
+        setPersonnelList(fullList);
+        const existingSnap = await getCachedSnapshot(uid).catch(() => null);
+        if (existingSnap?.bundle) {
+          void saveCachedSnapshot({
+            ...existingSnap,
+            savedAt: Date.now(),
+            hasFullDocs: true,
+            bundle: { ...existingSnap.bundle, personnel: fullList },
+          });
+        }
+      })
+      .catch(() => {
+        // Keep lite personnel table usable if full docs fetch fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, currentUser?.id, dbStatus?.totalPersonnelWithDocs]);
 
   useEffect(() => {
     const uid = currentUser?.id;
@@ -745,6 +800,9 @@ export default function App() {
     const checkCloudChanges = async () => {
       if (disposed || checking || isReloadingDataRef.current || isBatchImportActive()) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastSyncCheckAtRef.current < 25000) return;
+      lastSyncCheckAtRef.current = now;
       checking = true;
       try {
         const meta = await api.getSyncVersion();
@@ -764,8 +822,10 @@ export default function App() {
             showNotification('تغییرات جدید پایگاه داده همگام‌سازی شد.');
           }
         }
-      } catch {
-        // Ignore transient network polling glitches
+      } catch (err: any) {
+        if (err?.code === 'D1_QUOTA_EXCEEDED' && !disposed) {
+          setSyncError('سقف خواندن روزانه دیتابیس رایگان کلودفلر تکمیل شده است؛ آخرین نسخه ذخیره‌شده در مرورگر نمایش داده می‌شود.');
+        }
       } finally {
         checking = false;
       }
@@ -782,7 +842,7 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisibleOrFocus);
     const intervalId = setInterval(() => {
       void checkCloudChanges();
-    }, 12000);
+    }, 60000);
 
     return () => {
       disposed = true;
@@ -992,6 +1052,8 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+    const prevUid = loadedForUserIdRef.current;
+    if (prevUid) void clearCachedSnapshot(prevUid);
     lockGitHubSession();
     githubAutoPulledRef.current = false;
     resetWorkspaceState();
@@ -2823,6 +2885,7 @@ export default function App() {
                 canViewSecurityLogs={isSuperAdmin || Boolean(userPerms.system?.securityLogs)}
                 canBackupDatabase={isSuperAdmin || Boolean(userPerms.system?.backupDatabase)}
                 canRestoreDatabase={isSuperAdmin || Boolean(userPerms.system?.restoreDatabase)}
+                unitOperationsTargetTab={getFirstAccessibleUnitTab(userPerms, isSuperAdmin)}
                 onNavigate={setActiveTab}
                 onOpenAddPersonnel={() => setActiveTab('personnel')}
                 onOpenUploadKaraneh={() => setActiveTab('karaneh')}
@@ -2873,9 +2936,10 @@ export default function App() {
               )
             )}
 
-            {activeTab === 'unit-operations' && (
-              (isSuperAdmin || userPerms.unitOperations?.view) ? (
+            {isUnitOperationsTabId(activeTab) && (
+              (isSuperAdmin || isCeoExec || isUnitTabPermitted(activeTab, userPerms, isSuperAdmin)) ? (
                 <UnitOperationsModule
+                  activeUnitTab={activeTab}
                   currentUser={currentUser}
                   miningVolumes={miningVolumes}
                   miningMachinery={miningMachinery}

@@ -213,7 +213,7 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false, securityLogs: false },
       smartDashboard: { view: false, exportExcel: false, print: false },
       ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
-      unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, allowedUnits: ['واحد دیسپچینگ و کنترل تولید', 'استخراج و معدن‌کاری', 'تراش و باطله‌برداری', 'حمل و نقل و بارگیری'] },
+      unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, allowedUnits: ['واحد دیسپچینگ و کنترل تولید'] },
       canManagePersonnel: false, canManageKaraneh: false, canManageJobGroups: false, canManageCommitments: false,
       canManageUsers: false, canExportExcel: true, canImportExcel: true, canBackupRestore: false,
     };
@@ -230,7 +230,7 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false, securityLogs: false },
       smartDashboard: { view: false, exportExcel: false, print: false },
       ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
-      unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, allowedUnits: ['واحد تعمیرگاه و ماشین‌آلات سنگین'] },
+      unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, allowedUnits: ['تعمیرگاه و ماشین‌آلات سنگین'] },
       canManagePersonnel: false, canManageKaraneh: false, canManageJobGroups: false, canManageCommitments: false,
       canManageUsers: false, canExportExcel: true, canImportExcel: true, canBackupRestore: false,
     };
@@ -631,12 +631,30 @@ function isUnitAllowedEmb(user: User | null, unitName?: string): boolean {
   });
 }
 
+function isDispatchingUnitExplicitlyAllowedEmb(user: User | null): boolean {
+  if (!user || !user.isActive) return false;
+  if (isCeoExecutiveUserEmb(user)) return true;
+  if (!hasPerm(user, 'unitOperations', 'view')) return false;
+  const allowed = getAllowedUnitsEmb(user);
+  if (allowed.length === 0) return true;
+  return allowed.some((a) => normalizeUnitTextEmb(a).includes('دیسپچینگ'));
+}
+
+function isWorkshopUnitExplicitlyAllowedEmb(user: User | null): boolean {
+  if (!user || !user.isActive) return false;
+  if (isCeoExecutiveUserEmb(user)) return true;
+  if (!hasPerm(user, 'unitOperations', 'view')) return false;
+  const allowed = getAllowedUnitsEmb(user);
+  if (allowed.length === 0) return true;
+  return allowed.some((a) => normalizeUnitTextEmb(a).includes('تعمیرگاه'));
+}
+
 function isWorkshopOrUnitAllowedEmb(user: User | null, unitName?: string): boolean {
-  return isUnitAllowedEmb(user, unitName) || isUnitAllowedEmb(user, 'واحد تعمیرگاه و ماشین‌آلات سنگین') || isUnitAllowedEmb(user, 'تعمیرگاه');
+  return isWorkshopUnitExplicitlyAllowedEmb(user) || isUnitAllowedEmb(user, unitName);
 }
 
 function isDispatchingOrUnitAllowedEmb(user: User | null, unitName?: string): boolean {
-  return isUnitAllowedEmb(user, unitName) || isUnitAllowedEmb(user, 'واحد دیسپچینگ و کنترل تولید') || isUnitAllowedEmb(user, 'دیسپچینگ');
+  return isDispatchingUnitExplicitlyAllowedEmb(user) || isUnitAllowedEmb(user, unitName);
 }
 
 function hasMiningOrUnitPermEmb(user: User | null, action: string): boolean {

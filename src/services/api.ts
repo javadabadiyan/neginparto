@@ -463,13 +463,35 @@ async function callBackendOnce(
   }
   if (timerId) clearTimeout(timerId);
 
+  const D1_QUOTA_USER_MSG =
+    'سقف خواندن روزانه دیتابیس رایگان کلودفلر (D1) تکمیل شده است. لطفاً پس از ریست سهمیه روزانه (ساعت ۰۰:۰۰ UTC / ۰۳:۳۰ بامداد) یا ارتقای پلن D1 مجدداً تلاش کنید.';
+  const D1_QUOTA_RE = /D1_ERROR|row read limit|exceeded D1/i;
+
   try {
     const parsed = JSON.parse(text);
+    const rawMsg = String(parsed?.message || parsed?.error || '');
+    if (parsed?.code === 'D1_QUOTA_EXCEEDED' || D1_QUOTA_RE.test(rawMsg)) {
+      return {
+        ...parsed,
+        success: false,
+        status: res.status || 503,
+        code: 'D1_QUOTA_EXCEEDED',
+        message: D1_QUOTA_USER_MSG,
+      };
+    }
     if (!res.ok && parsed && typeof parsed === 'object') {
       return { ...parsed, success: false, status: res.status };
     }
     return parsed;
   } catch {
+    if (D1_QUOTA_RE.test(text)) {
+      return {
+        success: false,
+        status: res.status || 503,
+        code: 'D1_QUOTA_EXCEEDED',
+        message: D1_QUOTA_USER_MSG,
+      };
+    }
     const isCfWorkerLimit = res.status === 503 || res.status === 500 || /Worker|exceeded|1102/i.test(text);
     return {
       success: false,
@@ -491,6 +513,7 @@ async function callBackend(
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     lastRes = await callBackendOnce(route, options);
     if (lastRes && lastRes.success !== false) return lastRes;
+    if (lastRes?.code === 'D1_QUOTA_EXCEEDED') return lastRes;
     const retryable = Boolean(lastRes?.networkError || lastRes?.timeout || (lastRes?.status && lastRes.status >= 502));
     if (!retryable || attempt >= maxRetries) return lastRes;
     await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
@@ -945,128 +968,156 @@ async function fetchPaginatedCloudflareList<T>(
     concurrency?: number;
     timeoutMs?: number;
     retries?: number;
+    initialCursor?: number | null;
     onProgress?: (itemsSoFar: T[], total: number) => void;
   }
 ): Promise<T[]> {
+  if (options && 'initialCursor' in options && options.initialCursor === null) {
+    return [...initialItems];
+  }
+
   const sep = baseRoute.includes('?') ? '&' : '?';
   const reqTimeout = options?.timeoutMs ?? 42000;
-  const reqRetries = options?.retries ?? 3;
+  const reqRetries = options?.retries ?? 2;
   let results = [...initialItems];
-  const offset = startOffset;
 
-  const fetchSingleSlice = async (off: number, lim: number): Promise<{ items: T[]; raw: any }> => {
-    const res = await callBackend(`${baseRoute}${sep}limit=${lim}&offset=${off}`, {
-      timeoutMs: reqTimeout,
-      retries: reqRetries,
-    });
+  const handleFatal = (res: any) => {
+    if (res?.code === 'D1_QUOTA_EXCEEDED') {
+      const qErr: any = new Error(res?.message || 'سقف خواندن روزانه دیتابیس کلودفلر تکمیل شده است.');
+      qErr.code = 'D1_QUOTA_EXCEEDED';
+      qErr.status = res?.status || 503;
+      if (results.length > 0) qErr.partialItems = results;
+      throw qErr;
+    }
     if (res?.status === 401 || res?.status === 403) {
       const authErr: any = new Error(res?.message || 'عدم دسترسی به این بخش');
       authErr.status = res.status;
       throw authErr;
     }
+  };
+
+  const fetchCursorSlice = async (cursorVal: number, lim: number): Promise<{ items: T[]; raw: any }> => {
+    const res = await callBackend(`${baseRoute}${sep}limit=${lim}&cursor=${cursorVal}`, {
+      timeoutMs: reqTimeout,
+      retries: reqRetries,
+    });
+    handleFatal(res);
     const items = unwrapArrayResponse<T>(res, fallbackError);
     return { items, raw: res };
   };
 
-  let firstRes: { items: T[]; raw: any };
-  try {
-    firstRes = await fetchSingleSlice(offset, pageSize);
-  } catch (err: any) {
-    if (err?.status === 401 || err?.status === 403) {
-      throw err;
-    }
-    if (pageSize > 80) {
-      const half = Math.max(40, Math.floor(pageSize / 2));
-      const p1 = await fetchSingleSlice(offset, half);
-      results = results.concat(p1.items);
-      const t1 = typeof p1.raw?.total === 'number' ? p1.raw.total : knownTotal ?? results.length;
-      options?.onProgress?.(results, t1);
-      const p1More = p1.raw?.hasMore !== undefined ? Boolean(p1.raw.hasMore) : p1.items.length === half && results.length < t1;
-      if (!p1More || p1.items.length === 0) return results;
-      firstRes = { items: p1.items, raw: p1.raw };
-      pageSize = half;
-    } else {
-      if (results.length > 0 && err && typeof err === 'object') {
-        (err as any).partialItems = results;
-      }
-      throw err;
-    }
-  }
+  const fetchOffsetSlice = async (off: number, lim: number): Promise<{ items: T[]; raw: any }> => {
+    const res = await callBackend(`${baseRoute}${sep}limit=${lim}&offset=${off}`, {
+      timeoutMs: reqTimeout,
+      retries: reqRetries,
+    });
+    handleFatal(res);
+    const items = unwrapArrayResponse<T>(res, fallbackError);
+    return { items, raw: res };
+  };
 
-  const firstBatch = firstRes.items;
-  if (results.length === initialItems.length) {
-    results = results.concat(firstBatch);
-  }
-  const total = typeof firstRes.raw?.total === 'number' ? firstRes.raw.total : knownTotal ?? results.length;
-  options?.onProgress?.(results, total);
-  const hasMore =
-    firstRes.raw?.hasMore !== undefined
-      ? Boolean(firstRes.raw.hasMore)
-      : firstBatch.length === pageSize && results.length < total;
-  if (!hasMore || firstBatch.length === 0) return results;
+  // Prefer keyset cursor pagination when initialCursor is provided or starting at 0
+  let cursor: number | null =
+    options?.initialCursor !== undefined
+      ? options.initialCursor
+      : startOffset === 0
+      ? 0
+      : null;
 
-  const offsets: number[] = [];
-  for (let next = offset + firstBatch.length; next < total; next += pageSize) {
-    offsets.push(next);
-  }
+  let legacyNextOffset = startOffset;
+  let legacyTotal = knownTotal;
+  let useLegacyOffset = false;
 
-  let waveSize = Math.max(1, Math.min(2, options?.concurrency ?? 2));
-  let idx = 0;
-  while (idx < offsets.length) {
-    const wave = offsets.slice(idx, idx + waveSize);
-    const settled = await Promise.allSettled(wave.map((off) => fetchSingleSlice(off, pageSize)));
-    let hitEmptySlice = false;
-
-    for (let w = 0; w < settled.length; w++) {
-      const outcome = settled[w];
-      const off = wave[w];
-      if (outcome.status === 'fulfilled') {
-        if (outcome.value.items.length === 0) {
-          hitEmptySlice = true;
-          continue;
-        }
-        results = results.concat(outcome.value.items);
-        options?.onProgress?.(results, total);
-        continue;
-      }
-      if ((outcome.reason as any)?.status === 401 || (outcome.reason as any)?.status === 403) {
-        throw outcome.reason;
-      }
-
-      // Drop wave size to 1 so flaky mobile connections don't choke on concurrent streams
-      waveSize = 1;
-      const sliceLimit = Math.min(pageSize, Math.max(1, total - off));
-      const subStep = Math.max(40, Math.floor(sliceLimit / 2));
+  if (cursor !== null) {
+    let curSize = pageSize;
+    while (cursor !== null) {
+      let batch: { items: T[]; raw: any };
       try {
-        if (sliceLimit > subStep) {
-          for (let subOff = off; subOff < off + sliceLimit; subOff += subStep) {
-            const take = Math.min(subStep, off + sliceLimit - subOff);
-            const subRes = await fetchSingleSlice(subOff, take);
-            if (subRes.items.length === 0) {
-              hitEmptySlice = true;
-              break;
-            }
-            results = results.concat(subRes.items);
-            options?.onProgress?.(results, total);
-          }
+        batch = await fetchCursorSlice(cursor, curSize);
+      } catch (err: any) {
+        if (err?.status === 401 || err?.status === 403 || err?.code === 'D1_QUOTA_EXCEEDED') {
+          throw err;
+        }
+        if (curSize > 60) {
+          curSize = Math.max(40, Math.floor(curSize / 2));
+          batch = await fetchCursorSlice(cursor, curSize);
         } else {
-          const retryRes = await fetchSingleSlice(off, sliceLimit);
-          if (retryRes.items.length === 0) {
-            hitEmptySlice = true;
-          } else {
-            results = results.concat(retryRes.items);
-            options?.onProgress?.(results, total);
+          if (results.length > 0 && err && typeof err === 'object') {
+            err.partialItems = results;
           }
+          throw err;
         }
-      } catch (sliceErr: any) {
-        if (sliceErr && typeof sliceErr === 'object') {
-          sliceErr.partialItems = results;
+      }
+
+      if (batch.items.length > 0) {
+        results = results.concat(batch.items);
+        const reportedTotal =
+          typeof batch.raw?.total === 'number'
+            ? batch.raw.total
+            : knownTotal ?? results.length;
+        options?.onProgress?.(results, reportedTotal);
+      }
+
+      if (batch.raw?.nextCursor !== undefined) {
+        cursor = batch.raw?.hasMore && batch.items.length > 0 && batch.raw.nextCursor !== null
+          ? Number(batch.raw.nextCursor)
+          : null;
+      } else {
+        // Backward compatibility if connected to an older Worker without cursor support
+        const resolvedLegacyTotal: number =
+          typeof batch.raw?.total === 'number' ? batch.raw.total : knownTotal ?? results.length;
+        legacyTotal = resolvedLegacyTotal;
+        const moreLegacy =
+          batch.raw?.hasMore !== undefined
+            ? Boolean(batch.raw.hasMore)
+            : batch.items.length === curSize && results.length < resolvedLegacyTotal;
+        if (!moreLegacy || batch.items.length === 0) {
+          return results;
         }
-        throw sliceErr;
+        legacyNextOffset = startOffset + batch.items.length;
+        useLegacyOffset = true;
+        break;
       }
     }
-    if (hitEmptySlice) break;
-    idx += wave.length;
+    if (!useLegacyOffset) {
+      return results;
+    }
+  } else {
+    useLegacyOffset = true;
+  }
+
+  // Legacy offset continuation fallback for older Worker deployments or resume without initialCursor
+  const totalEst = legacyTotal ?? Number.MAX_SAFE_INTEGER;
+  let curOffset = legacyNextOffset;
+  let curSize = pageSize;
+  while (curOffset < totalEst) {
+    let batch: { items: T[]; raw: any };
+    try {
+      batch = await fetchOffsetSlice(curOffset, curSize);
+    } catch (err: any) {
+      if (err?.status === 401 || err?.status === 403 || err?.code === 'D1_QUOTA_EXCEEDED') {
+        throw err;
+      }
+      if (curSize > 60) {
+        curSize = Math.max(40, Math.floor(curSize / 2));
+        batch = await fetchOffsetSlice(curOffset, curSize);
+      } else {
+        if (results.length > 0 && err && typeof err === 'object') {
+          err.partialItems = results;
+        }
+        throw err;
+      }
+    }
+    if (batch.items.length === 0) break;
+    results = results.concat(batch.items);
+    const t = typeof batch.raw?.total === 'number' ? batch.raw.total : legacyTotal ?? results.length;
+    options?.onProgress?.(results, t);
+    const hasMore =
+      batch.raw?.hasMore !== undefined
+        ? Boolean(batch.raw.hasMore)
+        : batch.items.length === curSize && results.length < t;
+    if (!hasMore) break;
+    curOffset += batch.items.length;
   }
 
   return results;
@@ -1768,14 +1819,30 @@ export const api = {
           headers: getHeaders(false),
           cache: 'no-store',
         });
-        if (res.ok) {
-          const json: any = await res.json().catch(() => null);
-          if (json?.success && json?.data?.syncVersion) {
-            return {
-              syncVersion: String(json.data.syncVersion),
-              lastSaved: json.data.lastSaved,
-            };
-          }
+        const text = await res.text().catch(() => '');
+        let json: any = null;
+        try {
+          json = text ? JSON.parse(text) : null;
+        } catch {
+          json = null;
+        }
+        if (
+          res.status === 503 ||
+          json?.code === 'D1_QUOTA_EXCEEDED' ||
+          /D1_ERROR|row read limit|exceeded D1/i.test(String(json?.message || text))
+        ) {
+          const quotaErr: any = new Error(
+            'سقف خواندن روزانه دیتابیس رایگان کلودفلر (D1) تکمیل شده است. لطفاً پس از ریست سهمیه روزانه (ساعت ۰۰:۰۰ UTC / ۰۳:۳۰ بامداد) یا ارتقای پلن D1 مجدداً تلاش کنید.'
+          );
+          quotaErr.code = 'D1_QUOTA_EXCEEDED';
+          quotaErr.status = res.status || 503;
+          throw quotaErr;
+        }
+        if (res.ok && json?.success && json?.data?.syncVersion) {
+          return {
+            syncVersion: String(json.data.syncVersion),
+            lastSaved: json.data.lastSaved,
+          };
         }
         if (res.status === 404) {
           // Fallback to /health on older Worker deployments
@@ -1785,7 +1852,8 @@ export const api = {
             return { syncVersion: String(hJson.syncVersion) };
           }
         }
-      } catch {
+      } catch (err: any) {
+        if (err?.code === 'D1_QUOTA_EXCEEDED') throw err;
         return null;
       }
     }
@@ -1848,6 +1916,11 @@ export const api = {
 
       if (json?.success && json?.data) {
         d = json.data;
+      } else if (json?.code === 'D1_QUOTA_EXCEEDED') {
+        const quotaErr: any = new Error(json?.message || 'سقف خواندن روزانه دیتابیس رایگان کلودفلر تکمیل شده است.');
+        quotaErr.code = 'D1_QUOTA_EXCEEDED';
+        quotaErr.status = json?.status || 503;
+        throw quotaErr;
       } else if (json?.status === 401 || json?.status === 403) {
         throw new Error(json?.message || 'نشست کاربری معتبر نیست.');
       } else if (json?.status !== 404) {
@@ -1997,8 +2070,10 @@ export const api = {
         };
 
         const tasks: HydrationTask[] = [];
+        const cursors = d.cursors && typeof d.cursors === 'object' ? d.cursors : null;
 
-        if (personnelTotal > personnelList.length) {
+        const needMorePersonnel = cursors ? cursors.personnel !== null : personnelTotal > personnelList.length;
+        if (needMorePersonnel) {
           tasks.push({
             domain: 'personnel',
             priority: priorityOf('personnel'),
@@ -2012,9 +2087,10 @@ export const api = {
                   personnelList,
                   personnelTotal,
                   {
-                    concurrency: 2,
+                    concurrency: 1,
                     timeoutMs: 42000,
-                    retries: 3,
+                    retries: 2,
+                    initialCursor: cursors ? cursors.personnel : undefined,
                     onProgress: (itemsSoFar) => {
                       personnelList = itemsSoFar;
                       options?.onDomainProgress?.('personnel', itemsSoFar, false);
@@ -2034,7 +2110,8 @@ export const api = {
           });
         }
 
-        if (karanehTotal > karanehList.length) {
+        const needMoreKaraneh = cursors ? cursors.karaneh !== null : karanehTotal > karanehList.length;
+        if (needMoreKaraneh) {
           tasks.push({
             domain: 'karaneh',
             priority: priorityOf('karaneh'),
@@ -2048,9 +2125,10 @@ export const api = {
                   karanehList,
                   karanehTotal,
                   {
-                    concurrency: 2,
+                    concurrency: 1,
                     timeoutMs: 42000,
-                    retries: 3,
+                    retries: 2,
+                    initialCursor: cursors ? cursors.karaneh : undefined,
                     onProgress: (itemsSoFar) => {
                       karanehList = itemsSoFar;
                       options?.onDomainProgress?.('karaneh', itemsSoFar, false);
@@ -2070,7 +2148,8 @@ export const api = {
           });
         }
 
-        if (!wantLite && payrollTotal > payrollList.length) {
+        const needMorePayroll = !wantLite && (cursors ? cursors.payroll !== null : payrollTotal > payrollList.length);
+        if (needMorePayroll) {
           tasks.push({
             domain: 'payroll',
             priority: priorityOf('payroll'),
@@ -2084,9 +2163,10 @@ export const api = {
                   payrollList,
                   payrollTotal,
                   {
-                    concurrency: 2,
+                    concurrency: 1,
                     timeoutMs: 42000,
-                    retries: 3,
+                    retries: 2,
+                    initialCursor: cursors ? cursors.payroll : undefined,
                     onProgress: (itemsSoFar) => {
                       payrollList = itemsSoFar;
                       options?.onDomainProgress?.('payroll', itemsSoFar, false);
@@ -2106,7 +2186,8 @@ export const api = {
           });
         }
 
-        if (jcTotal > jcList.length) {
+        const needMoreJc = cursors ? cursors.jobClassifications !== null : jcTotal > jcList.length;
+        if (needMoreJc) {
           tasks.push({
             domain: 'jobClassifications',
             priority: priorityOf('jobClassifications'),
@@ -2120,9 +2201,10 @@ export const api = {
                   jcList,
                   jcTotal,
                   {
-                    concurrency: 2,
+                    concurrency: 1,
                     timeoutMs: 42000,
-                    retries: 3,
+                    retries: 2,
+                    initialCursor: cursors ? cursors.jobClassifications : undefined,
                     onProgress: (itemsSoFar) => {
                       jcList = itemsSoFar;
                       options?.onDomainProgress?.('jobClassifications', itemsSoFar, false);
@@ -2142,7 +2224,8 @@ export const api = {
           });
         }
 
-        if (cmtTotal > cmtList.length) {
+        const needMoreCmt = cursors ? cursors.commitments !== null : cmtTotal > cmtList.length;
+        if (needMoreCmt) {
           tasks.push({
             domain: 'commitments',
             priority: priorityOf('commitments'),
@@ -2156,9 +2239,10 @@ export const api = {
                   cmtList,
                   cmtTotal,
                   {
-                    concurrency: 2,
+                    concurrency: 1,
                     timeoutMs: 42000,
-                    retries: 3,
+                    retries: 2,
+                    initialCursor: cursors ? cursors.commitments : undefined,
                     onProgress: (itemsSoFar) => {
                       cmtList = itemsSoFar;
                       options?.onDomainProgress?.('commitments', itemsSoFar, false);
@@ -2178,7 +2262,8 @@ export const api = {
           });
         }
 
-        if (urTotal > urList.length) {
+        const needMoreUr = cursors ? cursors.unitReports !== null : urTotal > urList.length;
+        if (needMoreUr) {
           tasks.push({
             domain: 'unitReports',
             priority: priorityOf('unitReports'),
@@ -2192,9 +2277,10 @@ export const api = {
                   urList,
                   urTotal,
                   {
-                    concurrency: 2,
+                    concurrency: 1,
                     timeoutMs: 42000,
-                    retries: 3,
+                    retries: 2,
+                    initialCursor: cursors ? cursors.unitReports : undefined,
                     onProgress: (itemsSoFar) => {
                       urList = itemsSoFar;
                       options?.onDomainProgress?.('unitReports', itemsSoFar, false);
