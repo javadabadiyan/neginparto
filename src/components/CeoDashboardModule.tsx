@@ -37,10 +37,6 @@ import {
   Layers,
   Wrench,
   Mountain,
-  Activity,
-  RefreshCw,
-  Clock,
-  Search,
 } from 'lucide-react';
 import {
   User,
@@ -55,12 +51,9 @@ import {
   UnitOperationalReport,
   GranularDashboardReportPermissions,
   CeoProfileInfo,
-  SecurityAuditLog,
 } from '../types';
 import { formatRial, formatPercent, toPersianDigits, getPeriodLabel } from '../utils/persian';
-import { formatIranDateTime } from '../utils/audit';
 import { isCeoExecutiveUser } from '../utils/permissions';
-import { api } from '../services/api';
 import {
   classifyPayrollRoleTier,
   ROLE_TIER_ORDER,
@@ -179,45 +172,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
   const canPrint = isSuperAdmin || isCeoExec || (granularPermissions?.print ?? false);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
   const [sectionPrintPayload, setSectionPrintPayload] = useState<CeoPrintSectionPayload | null>(null);
-  const [activeSectionTab, setActiveSectionTab] = useState<'overview' | 'volumes' | 'machinery' | 'units' | 'risks' | 'activity'>('overview');
-  const [activityLogs, setActivityLogs] = useState<SecurityAuditLog[]>([]);
-  const [activityLoading, setActivityLoading] = useState(false);
-  const [activityError, setActivityError] = useState('');
-  const [activitySearch, setActivitySearch] = useState('');
-  const [activityModuleFilter, setActivityModuleFilter] = useState('');
-
-  const loadCeoActivityLogs = async () => {
-    if (!currentUser?.id) return;
-    setActivityLoading(true);
-    setActivityError('');
-    try {
-      const res = await api.getAuditLogs({ limit: 80, offset: 0 });
-      setActivityLogs(Array.isArray(res?.data) ? res.data : []);
-    } catch (err: any) {
-      setActivityError(err?.message || 'خطا در دریافت تاریخچه ثبت و ویرایش کاربران');
-    } finally {
-      setActivityLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void loadCeoActivityLogs();
-  }, [currentUser?.id]);
-
-  const filteredActivityLogs = useMemo(() => {
-    const q = activitySearch.trim().toLowerCase();
-    return activityLogs.filter((l) => {
-      if (activityModuleFilter && l.module !== activityModuleFilter) return false;
-      if (!q) return true;
-      return (
-        String(l.userFullName || '').toLowerCase().includes(q) ||
-        String(l.username || '').toLowerCase().includes(q) ||
-        String(l.summary || '').toLowerCase().includes(q) ||
-        String(l.targetLabel || '').toLowerCase().includes(q) ||
-        String(l.module || '').toLowerCase().includes(q)
-      );
-    });
-  }, [activityLogs, activitySearch, activityModuleFilter]);
+  const [activeSectionTab, setActiveSectionTab] = useState<'overview' | 'volumes' | 'machinery' | 'units' | 'risks'>('overview');
 
   const { ceoDisplayName, ceoRoleTitle, ceoBadgeLabel } = useMemo(() => {
     const isCeoRoleStr = (r?: string) => {
@@ -850,14 +805,16 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       buildMiningUnitsBreakdown({
         personnel: filteredPersonnel,
         currPayrollRecords,
+        prevPayrollRecords,
         currKaranehRecords,
+        prevKaranehRecords,
         commitments: filteredCommitments,
         classifications: filteredClassifications,
         miningVolumes,
         miningMachinery,
         unitReports,
       }),
-    [filteredPersonnel, currPayrollRecords, currKaranehRecords, filteredCommitments, filteredClassifications, miningVolumes, miningMachinery, unitReports]
+    [filteredPersonnel, currPayrollRecords, prevPayrollRecords, currKaranehRecords, prevKaranehRecords, filteredCommitments, filteredClassifications, miningVolumes, miningMachinery, unitReports]
   );
 
   const unitReportsSummaryByUnit = useMemo(() => {
@@ -1125,6 +1082,8 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       miningUnitsBreakdown: miningUnitsBreakdown.map((u) => ({
         unitName: u.unitName,
         category: u.category,
+        performanceIndex: u.performanceIndex,
+        statusLevel: u.statusLevel,
         personnelCount: u.personnelCount,
         activeCount: u.activeCount,
         relativesCount: u.relativesCount,
@@ -1137,6 +1096,15 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         commitmentsCount: u.commitmentsCount,
         commitmentsAmount: u.commitmentsAmount,
         classificationsCount: u.classificationsCount,
+        unitReportsCount: u.unitReportsCount,
+        unitReportsGrowthPct: u.unitReportsGrowthPct,
+        unitReportsAchievementPct: u.unitReportsAchievementPct,
+        volumeRecordsCount: u.volumeRecords.length,
+        volumeGrowthPct: u.volumeGrowthPct,
+        volumeAchievementPct: u.volumeAchievementPct,
+        readyMachineryCount: u.readyMachineryCount,
+        brokenMachineryCount: u.brokenMachineryCount,
+        fleetReadinessPct: u.fleetReadinessPct,
       })),
     });
   };
@@ -1185,16 +1153,16 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       .join('');
 
     const miningUnitRowsHtml = miningUnitsBreakdown
-      .filter((u) => u.personnelCount > 0 || u.payrollCount > 0 || u.totalKaraneh > 0 || u.isStandardCatalog)
+      .filter((u) => u.personnelCount > 0 || u.payrollCount > 0 || u.totalKaraneh > 0 || u.unitReportsCount > 0 || u.volumeRecords.length > 0 || u.fleetTotal > 0 || u.isStandardCatalog)
       .map(
         (u, idx) => `
       <tr>
         <td>${toPersianDigits(idx + 1)}</td>
         <td><b>${u.unitName}</b> <span style="color:#64748b;font-size:8.5px;">(${u.category})</span></td>
+        <td><b>${toPersianDigits(u.performanceIndex)}/۱۰۰</b> <span style="color:#475569;font-size:8.5px;">(${u.statusLevel})</span></td>
         <td>${toPersianDigits(u.personnelCount)} (${toPersianDigits(u.activeCount)} فعال)</td>
-        <td>${toPersianDigits(u.relativesCount)}</td>
+        <td>${toPersianDigits(u.unitReportsCount)} گزارش · ${u.fleetTotal > 0 ? `${toPersianDigits(u.fleetReadinessPct.toFixed(0))}٪ ناوگان` : '—'}</td>
         <td>${formatRial(u.totalNetPayroll)}</td>
-        <td>${formatRial(u.overtimeCost)}</td>
         <td>${formatRial(u.totalKaraneh)}</td>
         <td>${toPersianDigits(u.commitmentsCount)} فقره</td>
       </tr>`
@@ -1316,9 +1284,9 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
     <tbody>${machineryRowsHtml || '<tr><td colspan="7">ماشین‌آلاتی ثبت نشده است</td></tr>'}</tbody>
   </table>
 
-  <h2>۳. پایش واحدهای عملیاتی و پشتیبانی شرکت نگین پرتو نصر</h2>
+  <h2>۳. پایش و شاخص‌بندی واحدهای عملیاتی و پشتیبانی شرکت نگین پرتو نصر</h2>
   <table>
-    <thead><tr><th>ردیف</th><th>واحد معدنی</th><th>پرسنل</th><th>بستگان</th><th>خالص حقوق</th><th>اضافه‌کاری</th><th>کارانه مصوب</th><th>تعهدات</th></tr></thead>
+    <thead><tr><th>ردیف</th><th>واحد معدنی</th><th>شاخص و وضعیت</th><th>پرسنل</th><th>گزارش / ناوگان</th><th>خالص حقوق</th><th>کارانه مصوب</th><th>تعهدات</th></tr></thead>
     <tbody>${miningUnitRowsHtml}</tbody>
   </table>
 
@@ -1513,30 +1481,32 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
 
         <div>
           <h3 className="font-bold text-xs border-r-4 border-slate-900 pr-2 mb-1.5">
-            ۳. پایش واحدهای عملیاتی و پشتیبانی شرکت نگین پرتو نصر
+            ۳. پایش و شاخص‌بندی واحدهای عملیاتی و پشتیبانی شرکت نگین پرتو نصر
           </h3>
           <table className="w-full border-collapse border border-slate-300 text-[10px]">
             <thead>
               <tr className="bg-slate-100">
                 <th className="border border-slate-300 p-1">ردیف</th>
                 <th className="border border-slate-300 p-1">واحد</th>
+                <th className="border border-slate-300 p-1">شاخص / وضعیت</th>
                 <th className="border border-slate-300 p-1">پرسنل</th>
+                <th className="border border-slate-300 p-1">گزارش / ناوگان</th>
                 <th className="border border-slate-300 p-1">خالص حقوق</th>
                 <th className="border border-slate-300 p-1">کارانه</th>
-                <th className="border border-slate-300 p-1">تعهدات</th>
               </tr>
             </thead>
             <tbody>
               {miningUnitsBreakdown
-                .filter((u) => u.personnelCount > 0 || u.payrollCount > 0 || u.totalKaraneh > 0 || u.isStandardCatalog)
+                .filter((u) => u.personnelCount > 0 || u.payrollCount > 0 || u.totalKaraneh > 0 || u.unitReportsCount > 0 || u.volumeRecords.length > 0 || u.fleetTotal > 0 || u.isStandardCatalog)
                 .map((u, idx) => (
                   <tr key={u.unitName}>
                     <td className="border border-slate-300 p-1">{toPersianDigits(idx + 1)}</td>
                     <td className="border border-slate-300 p-1 font-bold">{u.unitName}</td>
+                    <td className="border border-slate-300 p-1">{toPersianDigits(u.performanceIndex)}/۱۰۰ ({u.statusLevel})</td>
                     <td className="border border-slate-300 p-1">{toPersianDigits(u.personnelCount)} ({toPersianDigits(u.activeCount)} فعال)</td>
+                    <td className="border border-slate-300 p-1">{toPersianDigits(u.unitReportsCount)} گزارش · {u.fleetTotal > 0 ? `${toPersianDigits(u.fleetReadinessPct.toFixed(0))}٪ ناوگان` : '—'}</td>
                     <td className="border border-slate-300 p-1">{formatRial(u.totalNetPayroll)}</td>
                     <td className="border border-slate-300 p-1">{formatRial(u.totalKaraneh)}</td>
-                    <td className="border border-slate-300 p-1">{toPersianDigits(u.commitmentsCount)} فقره</td>
                   </tr>
                 ))}
             </tbody>
@@ -1961,26 +1931,6 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
             }`}
           >
             {toPersianDigits(executiveAlerts.length)}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveSectionTab('activity')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 persian-num ${
-            activeSectionTab === 'activity'
-              ? 'bg-slate-900 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Activity className="w-4 h-4" />
-          <span>ثبت‌ها و تغییرات کاربران</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
-              activeSectionTab === 'activity' ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-700'
-            }`}
-          >
-            {toPersianDigits(activityLogs.length)}
           </span>
         </button>
       </div>
@@ -2979,6 +2929,148 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Separated Units KPI Scoreboard Summary Card */}
+          {(() => {
+            const activeUnitsList = miningUnitsBreakdown.filter((u) => u.statusLevel !== 'بدون داده');
+            const avgUnitIndex = activeUnitsList.length > 0
+              ? Math.round(activeUnitsList.reduce((sum, u) => sum + u.performanceIndex, 0) / activeUnitsList.length)
+              : 0;
+            const sortedActive = [...activeUnitsList].sort((a, b) => b.performanceIndex - a.performanceIndex);
+            const topUnits = sortedActive.slice(0, 3);
+            const weakUnits = sortedActive.filter((u) => u.performanceIndex < 65).slice(0, 3);
+
+            return (
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                      <Layers className="w-4 h-4 text-indigo-600" />
+                      خلاصه شاخص عملکرد و رتبه‌بندی کلیه واحدهای مجزای شرکت
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5 persian-num">
+                      {toPersianDigits(activeUnitsList.length)} واحد فعال از {toPersianDigits(miningUnitsBreakdown.length)} واحد مجزای عملیاتی و پشتیبانی · میانگین شاخص کل واحدها: <b>{toPersianDigits(avgUnitIndex)} از ۱۰۰</b>
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 no-print">
+                    <SectionActionButtons
+                      canPrint={canPrint}
+                      canExportExcel={canExport}
+                      onPrint={() =>
+                        setSectionPrintPayload({
+                          title: 'کارنامه و شاخص‌بندی واحدهای مجزای شرکت نگین پرتو نصر',
+                          subtitle: `محدوده: ${selectedFilterLabel} | دوره حقوق: ${activePayrollPeriod || '-'} | کارانه: ${activeKaranehPeriod || '-'}`,
+                          tables: [
+                            {
+                              heading: 'رتبه‌بندی شاخص عملکرد واحدها',
+                              columns: ['واحد', 'حوزه', 'شاخص (۰-۱۰۰)', 'وضعیت', 'پرسنل', 'گزارش', 'آماده‌به‌کاری ناوگان', 'خالص حقوق', 'کارانه'],
+                              rows: miningUnitsBreakdown.map((u) => [
+                                u.unitName,
+                                u.category,
+                                toPersianDigits(u.performanceIndex),
+                                u.statusLevel,
+                                toPersianDigits(u.personnelCount),
+                                toPersianDigits(u.unitReportsCount),
+                                u.fleetTotal > 0 ? `${toPersianDigits(u.fleetReadinessPct.toFixed(0))}٪` : '—',
+                                formatRial(u.totalNetPayroll),
+                                formatRial(u.totalKaraneh),
+                              ]),
+                            },
+                          ],
+                          fileNameBase: 'شاخص_عملکرد_واحدهای_مجزای_شرکت',
+                          triggerAutoPrint: false,
+                        })
+                      }
+                      onPdf={() =>
+                        setSectionPrintPayload({
+                          title: 'کارنامه و شاخص‌بندی واحدهای مجزای شرکت نگین پرتو نصر',
+                          subtitle: `محدوده: ${selectedFilterLabel} | دوره حقوق: ${activePayrollPeriod || '-'} | کارانه: ${activeKaranehPeriod || '-'}`,
+                          tables: [
+                            {
+                              heading: 'رتبه‌بندی شاخص عملکرد واحدها',
+                              columns: ['واحد', 'حوزه', 'شاخص (۰-۱۰۰)', 'وضعیت', 'پرسنل', 'گزارش', 'آماده‌به‌کاری ناوگان', 'خالص حقوق', 'کارانه'],
+                              rows: miningUnitsBreakdown.map((u) => [
+                                u.unitName,
+                                u.category,
+                                toPersianDigits(u.performanceIndex),
+                                u.statusLevel,
+                                toPersianDigits(u.personnelCount),
+                                toPersianDigits(u.unitReportsCount),
+                                u.fleetTotal > 0 ? `${toPersianDigits(u.fleetReadinessPct.toFixed(0))}٪` : '—',
+                                formatRial(u.totalNetPayroll),
+                                formatRial(u.totalKaraneh),
+                              ]),
+                            },
+                          ],
+                          fileNameBase: 'شاخص_عملکرد_واحدهای_مجزای_شرکت',
+                          triggerAutoPrint: true,
+                        })
+                      }
+                      onExcel={() =>
+                        exportCeoSectionToExcel(
+                          'شاخص_واحدهای_مجزا',
+                          miningUnitsBreakdown.map((u, idx) => ({
+                            'ردیف': idx + 1,
+                            'نام واحد': u.unitName,
+                            'حوزه': u.category,
+                            'شاخص عملکرد (۰-۱۰۰)': u.performanceIndex,
+                            'وضعیت': u.statusLevel,
+                            'تعداد پرسنل': u.personnelCount,
+                            'تعداد گزارش واحد': u.unitReportsCount,
+                            'آماده‌به‌کاری ناوگان (%)': u.fleetTotal > 0 ? `${u.fleetReadinessPct.toFixed(1)}%` : '—',
+                            'جمع خالص حقوق': u.totalNetPayroll,
+                            'جمع کارانه': u.totalKaraneh,
+                          })),
+                          'شاخص_عملکرد_واحدهای_مجزا.xlsx'
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setActiveSectionTab('units')}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 text-[11px] font-bold transition-colors cursor-pointer"
+                    >
+                      تحلیل و نمودار تمام واحدها ←
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] persian-num">
+                  <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                    <span className="font-bold text-emerald-900 block">واحدهای برتر و پیشرو در شاخص عملکرد:</span>
+                    {topUnits.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {topUnits.map((u) => (
+                          <span key={u.id} className="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-900 font-bold">
+                            {u.unitName}: {toPersianDigits(u.performanceIndex)}/۱۰۰
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-slate-500">هنوز رکوردی برای ارزیابی واحدها ثبت نشده است.</span>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                    <span className="font-bold text-amber-900 block">واحدهای نیازمند پایش و پیگیری مدیریتی:</span>
+                    {weakUnits.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {weakUnits.map((u) => (
+                          <span key={u.id} className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-rose-800 font-bold">
+                            {u.unitName}: {toPersianDigits(u.performanceIndex)}/۱۰۰ ({u.brokenMachineryCount > 0 ? `${toPersianDigits(u.brokenMachineryCount)} متوقف` : u.statusLevel})
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-emerald-800 font-semibold">
+                        {activeUnitsList.length > 0 ? 'تمام واحدهای فعال در وضعیت مطلوب یا عالی قرار دارند.' : 'در انتظار ثبت داده‌های عملیاتی واحدها'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -3344,245 +3436,6 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
           </div>
         )}
       </div>
-      )}
-
-      {/* Tab 6: Live Company-Wide User Actions, Registrations & Changes */}
-      {activeSectionTab === 'activity' && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
-                <Activity className="w-4 h-4 text-indigo-600" />
-                رصد زنده ثبت اطلاعات، بارگذاری اکسل و ویرایش‌های تمام کاربران سامانه
-              </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                نمایش کامل تمامی عملیات ثبت‌شده توسط کاربران در بخش‌های پرسنل، کارانه، حقوق، تعهدات، دیسپچینگ، تعمیرگاه و گروه‌های شغلی
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void loadCeoActivityLogs()}
-                disabled={activityLoading}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${activityLoading ? 'animate-spin' : ''}`} />
-                <span>بروزرسانی</span>
-              </button>
-              <SectionActionButtons
-                canPrint={canPrint}
-                canExportExcel={canExport}
-                onPrint={() =>
-                  setSectionPrintPayload({
-                    title: 'گزارش ثبت‌ها و تغییرات کاربران سامانه',
-                    subtitle: `محدوده: ${selectedFilterLabel} | تعداد رویداد: ${toPersianDigits(filteredActivityLogs.length)}`,
-                    tables: [
-                      {
-                        heading: 'فهرست آخرین عملیات ثبت و ویرایش کاربران',
-                        columns: ['ردیف', 'تاریخ و ساعت', 'کاربر', 'بخش', 'عملیات', 'رکورد هدف', 'شرح تغییر'],
-                        rows: filteredActivityLogs.map((l, idx) => [
-                          toPersianDigits(idx + 1),
-                          toPersianDigits(l.persianDateTime || formatIranDateTime(l.createdAtIso || l.timestampIso)),
-                          `${l.userFullName || l.username} (${l.userRole || 'کاربر'})`,
-                          l.module,
-                          l.action,
-                          l.targetLabel || '—',
-                          l.summary || '—',
-                        ]),
-                      },
-                    ],
-                    fileNameBase: 'گزارش_عملکرد_کاربران_مدیرعامل',
-                    triggerAutoPrint: false,
-                  })
-                }
-                onPdf={() =>
-                  setSectionPrintPayload({
-                    title: 'گزارش ثبت‌ها و تغییرات کاربران سامانه',
-                    subtitle: `محدوده: ${selectedFilterLabel} | تعداد رویداد: ${toPersianDigits(filteredActivityLogs.length)}`,
-                    tables: [
-                      {
-                        heading: 'فهرست آخرین عملیات ثبت و ویرایش کاربران',
-                        columns: ['ردیف', 'تاریخ و ساعت', 'کاربر', 'بخش', 'عملیات', 'رکورد هدف', 'شرح تغییر'],
-                        rows: filteredActivityLogs.map((l, idx) => [
-                          toPersianDigits(idx + 1),
-                          toPersianDigits(l.persianDateTime || formatIranDateTime(l.createdAtIso || l.timestampIso)),
-                          `${l.userFullName || l.username} (${l.userRole || 'کاربر'})`,
-                          l.module,
-                          l.action,
-                          l.targetLabel || '—',
-                          l.summary || '—',
-                        ]),
-                      },
-                    ],
-                    fileNameBase: 'گزارش_عملکرد_کاربران_مدیرعامل',
-                    triggerAutoPrint: true,
-                  })
-                }
-                onExcel={() =>
-                  exportCeoSectionToExcel(
-                    'عملکرد_کاربران',
-                    filteredActivityLogs.map((l, i) => ({
-                      'ردیف': i + 1,
-                      'تاریخ و ساعت': l.persianDateTime || formatIranDateTime(l.createdAtIso || l.timestampIso),
-                      'نام کاربر': l.userFullName || l.username,
-                      'نام کاربری': l.username,
-                      'نقش': l.userRole || '—',
-                      'بخش سامانه': l.module,
-                      'عملیات': l.action,
-                      'رکورد هدف': l.targetLabel || '—',
-                      'شرح عملیات': l.summary,
-                      'جزئیات تغییرات': Array.isArray(l.changes) && l.changes.length > 0
-                        ? l.changes.map((c) => `${c.label}: «${c.oldValue}» ← «${c.newValue}»`).join(' | ')
-                        : '—',
-                    })),
-                    'گزارش_ثبتها_و_تغییرات_کاربران.xlsx'
-                  )
-                }
-              />
-            </div>
-          </div>
-
-          <div className="p-4 border-b border-slate-100 bg-slate-50/70 grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
-            <div className="sm:col-span-8 relative">
-              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={activitySearch}
-                onChange={(e) => setActivitySearch(e.target.value)}
-                placeholder="جستجو بر اساس نام کاربر، شرح عملیات یا عنوان رکورد..."
-                className="w-full pr-9 pl-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-            <div className="sm:col-span-4">
-              <select
-                value={activityModuleFilter}
-                onChange={(e) => setActivityModuleFilter(e.target.value)}
-                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
-              >
-                <option value="">همه بخش‌های سامانه</option>
-                <option value="personnel">پرونده پرسنلی</option>
-                <option value="karaneh">کارانه ماهانه</option>
-                <option value="finalKaraneh">کارانه نهایی ارسالی</option>
-                <option value="payroll">حقوق و دستمزد</option>
-                <option value="commitments">تعهدات و تضامین</option>
-                <option value="jobGroups">گروه‌های شغلی</option>
-                <option value="jobClassifications">طبقه‌بندی مشاغل</option>
-                <option value="miningVolumes">حجم عملیات معدن</option>
-                <option value="miningMachinery">ماشین‌آلات و تعمیرگاه</option>
-                <option value="unitReports">گزارش واحدها</option>
-                <option value="users">کاربران و دسترسی</option>
-              </select>
-            </div>
-          </div>
-
-          {activityError && (
-            <div className="m-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
-              {activityError}
-            </div>
-          )}
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs min-w-[820px]">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                  <th className="py-2.5 px-3 w-12 text-center">ردیف</th>
-                  <th className="py-2.5 px-3">تاریخ و ساعت</th>
-                  <th className="py-2.5 px-3">کاربر و نقش</th>
-                  <th className="py-2.5 px-3">بخش سامانه</th>
-                  <th className="py-2.5 px-3">عملیات</th>
-                  <th className="py-2.5 px-3">شرح عملیات و تغییرات</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {activityLoading && filteredActivityLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-10 text-center text-slate-500">
-                      در حال دریافت گزارش عملکرد کاربران...
-                    </td>
-                  </tr>
-                ) : filteredActivityLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-10 text-center text-slate-500">
-                      رویدادی با فیلتر انتخاب‌شده یافت نشد.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredActivityLogs.map((log, i) => {
-                    const moduleFa: Record<string, string> = {
-                      auth: 'ورود و نشست',
-                      users: 'کاربران و امنیت',
-                      personnel: 'پرونده پرسنلی',
-                      relatives: 'بستگان پرسنل',
-                      karaneh: 'کارانه ماهانه',
-                      finalKaraneh: 'کارانه نهایی',
-                      payroll: 'حقوق و دستمزد',
-                      jobGroups: 'گروه‌های شغلی',
-                      jobClassifications: 'طبقه‌بندی مشاغل',
-                      commitments: 'تعهدات حسابداری',
-                      miningVolumes: 'حجم عملیات معدن',
-                      miningMachinery: 'ماشین‌آلات و تعمیرگاه',
-                      unitReports: 'گزارش واحدها',
-                      database: 'پایگاه داده',
-                    };
-                    const actionFa: Record<string, string> = {
-                      login: 'ورود به سامانه',
-                      create: 'ثبت جدید',
-                      update: 'ویرایش',
-                      delete: 'حذف',
-                      batch_delete: 'حذف گروهی',
-                      delete_all: 'پاکسازی کامل',
-                      import_excel: 'ورود اکسل',
-                      submit: 'ارسال نهایی',
-                      reopen: 'بازگشت به پیش‌نویس',
-                      backup: 'پشتیبان‌گیری',
-                      restore: 'بازیابی',
-                    };
-                    return (
-                      <tr key={log.id || i} className="hover:bg-slate-50/70 align-top">
-                        <td className="py-2.5 px-3 text-center text-slate-500 persian-num">
-                          {toPersianDigits(i + 1)}
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap persian-num">
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-slate-400" />
-                            {toPersianDigits(log.persianDateTime || formatIranDateTime(log.createdAtIso || log.timestampIso))}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <div className="font-bold text-slate-900">{log.userFullName || log.username}</div>
-                          <div className="text-[10.5px] text-slate-500">{log.userRole || log.username}</div>
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-indigo-800 whitespace-nowrap">
-                          {moduleFa[log.module] || log.module}
-                        </td>
-                        <td className="py-2.5 px-3 font-bold text-slate-800 whitespace-nowrap">
-                          {actionFa[log.action] || log.action}
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-700 space-y-1">
-                          <div>
-                            {log.targetLabel ? <b className="text-slate-900 ml-1">[{log.targetLabel}]</b> : null}
-                            <span>{log.summary}</span>
-                          </div>
-                          {Array.isArray(log.changes) && log.changes.length > 0 && (
-                            <div className="text-[10.5px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 space-y-0.5 persian-num">
-                              {log.changes.slice(0, 4).map((c, ci) => (
-                                <div key={ci}>
-                                  <span className="font-bold text-slate-800">{c.label}:</span>{' '}
-                                  <span className="line-through text-rose-700">{c.oldValue || 'خالی'}</span> ←{' '}
-                                  <span className="font-bold text-emerald-700">{c.newValue || 'خالی'}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
       )}
       </div>
 

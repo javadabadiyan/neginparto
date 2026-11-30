@@ -56,6 +56,7 @@ import {
 } from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
 import { MINING_UNITS_CATALOG } from './CeoMiningUnitsPanel';
+import { getAccessibleUnitCatalogEntries } from '../utils/unitCatalog';
 import { SecurityAuditLogsPanel } from './SecurityAuditLogsPanel';
 import { EditorStampCell } from './EditorStampCell';
 
@@ -835,7 +836,9 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                           <span className={`px-1.5 py-0.5 rounded persian-num ${norm.karaneh.delete ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>
                             کارانه ({toPersianDigits(kCount.active)})
                             {norm.karaneh.allowedUnits && norm.karaneh.allowedUnits.length > 0
-                              ? ` · ${toPersianDigits(norm.karaneh.allowedUnits.length)} واحد`
+                              ? norm.karaneh.allowedUnits.length <= 2
+                                ? ` · ${norm.karaneh.allowedUnits.join('، ')}`
+                                : ` · ${toPersianDigits(norm.karaneh.allowedUnits.length)} واحد`
                               : ''}
                           </span>
                         )}
@@ -873,8 +876,10 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                           <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded font-bold persian-num">
                             عملیات واحدها ({toPersianDigits(uoCount.active)})
                             {norm.unitOperations.allowedUnits && norm.unitOperations.allowedUnits.length > 0
-                              ? ` · ${toPersianDigits(norm.unitOperations.allowedUnits.length)} واحد`
-                              : ''}
+                              ? norm.unitOperations.allowedUnits.length <= 2
+                                ? ` · ${norm.unitOperations.allowedUnits.join('، ')}`
+                                : ` · ${toPersianDigits(norm.unitOperations.allowedUnits.length)} صفحه واحد`
+                              : ' · تمام ۱۳ واحد'}
                           </span>
                         )}
                         {norm.users.view && (
@@ -1123,51 +1128,65 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                     <button
                       type="button"
                       onClick={() => applyPreset('empty')}
-                      className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold transition-colors"
+                      className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
                     >
                       دسترسی صفر (شروع خالی)
                     </button>
                     <button
                       type="button"
                       onClick={() => applyPreset('admin')}
-                      className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-[11px] font-bold transition-colors border border-indigo-200 persian-num"
+                      className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-[11px] font-bold transition-colors border border-indigo-200 persian-num cursor-pointer"
                     >
                       انتخاب تمام {toPersianDigits(totalPermissionsCount)} مجوز
                     </button>
                     <button
                       type="button"
                       onClick={() => applyPreset('ceo')}
-                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-lg text-[11px] font-bold transition-colors border border-slate-700"
+                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-lg text-[11px] font-bold transition-colors border border-slate-700 cursor-pointer"
                     >
                       الگوی مدیر عامل
                     </button>
                     <button
                       type="button"
+                      onClick={() => applyPreset('dispatching')}
+                      className="px-2.5 py-1 bg-sky-50 hover:bg-sky-100 text-sky-800 rounded-lg text-[11px] font-bold transition-colors border border-sky-200 cursor-pointer"
+                    >
+                      الگوی دیسپچینگ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyPreset('workshop')}
+                      className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg text-[11px] font-bold transition-colors border border-amber-200 cursor-pointer"
+                    >
+                      الگوی تعمیرگاه
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyPreset('hr')}
+                      className="px-2.5 py-1 bg-teal-50 hover:bg-teal-100 text-teal-800 rounded-lg text-[11px] font-bold transition-colors border border-teal-200 cursor-pointer"
+                    >
+                      الگوی کارگزینی و حقوق
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => applyPreset('unit_supervisor')}
-                      className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-[11px] font-bold transition-colors border border-emerald-200"
+                      className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-[11px] font-bold transition-colors border border-emerald-200 cursor-pointer"
                     >
                       الگوی سرپرست واحد
                     </button>
                     <button
                       type="button"
                       onClick={() => applyPreset('unit_karaneh')}
-                      className="px-2.5 py-1 bg-violet-50 hover:bg-violet-100 text-violet-800 rounded-lg text-[11px] font-bold transition-colors border border-violet-200"
+                      className="px-2.5 py-1 bg-violet-50 hover:bg-violet-100 text-violet-800 rounded-lg text-[11px] font-bold transition-colors border border-violet-200 cursor-pointer"
                     >
                       الگوی مدیر کارانه واحد
                     </button>
                     <button
                       type="button"
                       onClick={() => applyPreset('viewer')}
-                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-medium transition-colors border border-slate-200"
+                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-medium transition-colors border border-slate-200 cursor-pointer"
                     >
                       فقط مشاهده
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => applyPreset('empty')}
-                      className="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg text-[11px] font-medium transition-colors border border-red-200"
-                    >
-                      غیرفعال کردن همه
                     </button>
                   </div>
                 </div>
@@ -1175,11 +1194,25 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                 {/* Live Active Permissions & Visible Menus Preview */}
                 {(() => {
                   const modalCounts = countActivePermissions(formData.permissions);
+                  const previewIsSuper =
+                    formData.username.trim() === 'javadabadiyan' || formData.role.trim() === 'super_admin';
+                  const accessibleUnitEntries = getAccessibleUnitCatalogEntries(
+                    formData.permissions,
+                    previewIsSuper
+                  );
                   const visibleTabs: string[] = [];
                   if (formData.permissions.system?.dashboardStats) visibleTabs.push('داشبورد کلان');
                   if (formData.permissions.smartDashboard?.view) visibleTabs.push('گزارش هوشمند');
-                  if (formData.permissions.ceoDashboard?.view) visibleTabs.push('داشبورد مدیرعامل');
-                  if (formData.permissions.unitOperations?.view) visibleTabs.push('عملیات واحدها');
+                  if (formData.permissions.ceoDashboard?.view) visibleTabs.push('داشبورد راهبردی مدیرعامل');
+                  if (formData.permissions.unitOperations?.view) {
+                    visibleTabs.push(
+                      accessibleUnitEntries.length === 0
+                        ? 'عملیات واحدها (بدون صفحه مجاز)'
+                        : accessibleUnitEntries.length <= 3
+                        ? `عملیات واحدها (${accessibleUnitEntries.map((u) => u.shortTitle).join('، ')})`
+                        : `عملیات واحدها (${toPersianDigits(accessibleUnitEntries.length)} صفحه مجزای واحد)`
+                    );
+                  }
                   if (formData.permissions.personnel?.view) visibleTabs.push('پرونده پرسنلی');
                   if (formData.permissions.commitments?.view) visibleTabs.push('تعهدات');
                   if (formData.permissions.jobGroups?.view) visibleTabs.push('رتبه‌های شغلی');
@@ -1187,28 +1220,40 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                   if (formData.permissions.karaneh?.view) visibleTabs.push('کارانه');
                   if (formData.permissions.finalKaraneh?.view) visibleTabs.push('کارانه نهایی ارسالی');
                   if (formData.permissions.users?.view) visibleTabs.push('مدیریت کاربران');
-                  if (formData.permissions.system?.securityLogs) visibleTabs.push('امنیت و گزارش عملکرد');
-                  if (formData.permissions.system?.backupDatabase || formData.permissions.system?.restoreDatabase) visibleTabs.push('پشتیبان‌گیری');
+                  if (formData.permissions.system?.securityLogs) visibleTabs.push('امنیت و ردیابی ورود کاربران');
+                  if (formData.permissions.system?.backupDatabase || formData.permissions.system?.restoreDatabase) visibleTabs.push('پشتیبان‌گیری و Cloudflare D1');
 
                   return (
-                    <div className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="font-bold text-indigo-900">بخش‌های قابل مشاهده برای این کاربر:</span>
-                        {visibleTabs.length > 0 ? (
-                          visibleTabs.map(tab => (
-                            <span key={tab} className="px-2 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-800 font-bold">
-                              {tab}
+                    <div className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50/60 space-y-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="font-bold text-indigo-900">منوها و صفحات قابل مشاهده برای این کاربر:</span>
+                          {visibleTabs.length > 0 ? (
+                            visibleTabs.map(tab => (
+                              <span key={tab} className="px-2 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-800 font-bold">
+                                {tab}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-rose-700 font-bold">
+                              هیچ بخشی فعال نیست — کاربر فقط صفحه دسترسی محدود را می‌بیند
                             </span>
-                          ))
-                        ) : (
-                          <span className="text-rose-700 font-bold">
-                            هیچ بخشی فعال نیست — کاربر فقط صفحه دسترسی محدود را می‌بیند
-                          </span>
-                        )}
+                          )}
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold shrink-0 persian-num">
+                          {toPersianDigits(modalCounts.active)} از {toPersianDigits(totalPermissionsCount)} مجوز فعال
+                        </span>
                       </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold shrink-0 persian-num">
-                        {toPersianDigits(modalCounts.active)} از {toPersianDigits(totalPermissionsCount)} مجوز فعال
-                      </span>
+                      {formData.permissions.unitOperations?.view && accessibleUnitEntries.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 text-[10px] pt-1 border-t border-indigo-200/70">
+                          <span className="text-emerald-900 font-bold">زیرمنوهای مجاز واحدها:</span>
+                          {accessibleUnitEntries.map((u) => (
+                            <span key={u.id} className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                              {u.shortTitle}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
@@ -1641,8 +1686,8 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                       {[
                         { key: 'dashboardStats', label: 'مشاهده آمار و نمودارهای تحلیلی داشبورد' },
                         { key: 'backupDatabase', label: 'دانلود نسخه کامل پشتیبان دیتابیس JSON' },
-                        { key: 'restoreDatabase', label: 'بازیابی پایگاه داده از فایل پشتیبان' },
-                        { key: 'securityLogs', label: 'مشاهده گزارش امنیت و تاریخچه عملکرد کاربران' },
+                        { key: 'restoreDatabase', label: 'بازیابی پایگاه داده و مدیریت کش مرورگر / D1' },
+                        { key: 'securityLogs', label: 'مرکز امنیت، تاریخ و ساعت ورود و خروجی اکسل عملکرد کاربران' },
                       ].map(item => (
                         <label key={item.key} className="flex items-center gap-2.5 cursor-pointer select-none py-0.5 hover:text-indigo-600">
                           <input
@@ -1734,14 +1779,14 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
 
                     <div className="space-y-2">
                       {[
-                        { key: 'view', label: 'مشاهده کامل داشبورد راهبردی (واحدهای معدن، حجم عملیات، تعمیرگاه)' },
-                        { key: 'create', label: 'ثبت دستی آمار حجم عملیات ماهانه و وضعیت دستگاه‌ها' },
-                        { key: 'edit', label: 'ویرایش آمار حجم ماهانه و وضعیت ماشین‌آلات تعمیرگاه' },
-                        { key: 'delete', label: 'حذف تکی و گروهی رکوردهای حجم عملیات و ناوگان' },
-                        { key: 'deleteAll', label: 'حذف کامل و پاکسازی کل جداول آمار حجم و ماشین‌آلات' },
-                        { key: 'importExcel', label: 'ورود هوشمند اکسل آمار حجم ماهانه و ماشین‌آلات تعمیرگاه' },
-                        { key: 'exportExcel', label: 'دریافت خروجی اکسل جامع مدیر عامل (تمام کاربرگ‌ها)' },
-                        { key: 'print', label: 'چاپ رسمی گزارش مدیریتی مدیر عامل (A4)' },
+                        { key: 'view', label: 'مشاهده داشبورد راهبردی (تحلیل شاخص واحدها، رشد ماهانه، ناوگان)' },
+                        { key: 'create', label: 'ثبت داده‌های آمار حجم عملیات و وضعیت ماشین‌آلات (در پنل واحدها)' },
+                        { key: 'edit', label: 'ویرایش رکوردهای عملیاتی حجم و ناوگان (در پنل واحدها)' },
+                        { key: 'delete', label: 'حذف تکی و گروهی رکوردهای عملیاتی معدن' },
+                        { key: 'deleteAll', label: 'حذف کامل و پاکسازی جداول آمار حجم و ماشین‌آلات' },
+                        { key: 'importExcel', label: 'ورود اکسل آمار حجم ماهانه و ماشین‌آلات تعمیرگاه' },
+                        { key: 'exportExcel', label: 'دریافت خروجی اکسل جامع مدیر عامل (شامل شاخص کل ۱۳ واحد)' },
+                        { key: 'print', label: 'چاپ و خروجی PDF رسمی گزارش‌های مدیر عامل (A4)' },
                       ].map(item => (
                         <label key={item.key} className="flex items-center gap-2.5 cursor-pointer select-none py-0.5 hover:text-slate-900">
                           <input
@@ -1756,14 +1801,14 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                     </div>
                   </div>
 
-                  {/* 10. عملیات واحدهای معدن، دیسپچینگ، تعمیرگاه و بارگذاری اکسل واحدها */}
+                  {/* 10. صفحات مجزای عملیات واحدها، دیسپچینگ و تعمیرگاه */}
                   <div className="bg-white p-4 rounded-xl border border-emerald-200 shadow-2xs space-y-3 md:col-span-2">
                     <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                       <div className="flex items-center gap-2">
                         <div className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700">
                           <Layers className="w-4 h-4" />
                         </div>
-                        <span className="font-bold text-slate-900 text-xs">۱۰. عملیات واحدهای معدن، دیسپچینگ، تعمیرگاه و بارگذاری اکسل واحدها</span>
+                        <span className="font-bold text-slate-900 text-xs">۱۰. صفحات مجزای عملیات واحدها (دیسپچینگ، تعمیرگاه و ۱۱ واحد تخصصی معدن)</span>
                       </div>
                       <div className="flex items-center gap-1">
                         <button
@@ -1786,13 +1831,13 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {[
-                        { key: 'view', label: 'مشاهده پنل عملیات واحدها، دیسپچینگ و وضعیت تعمیرگاه' },
+                        { key: 'view', label: 'مشاهده زیرمنوها و صفحات مجزای واحدهای عملیاتی مجاز' },
                         { key: 'create', label: 'ثبت گزارش جدید عملکرد واحد، آمار حجم یا دستگاه تعمیرگاه' },
-                        { key: 'edit', label: 'ویرایش گزارش‌های واحدها و به‌روزرسانی وضعیت ماشین‌آلات' },
-                        { key: 'delete', label: 'حذف تکی و گروهی گزارش‌های عملیاتی واحدها' },
-                        { key: 'deleteAll', label: 'حذف کامل و پاکسازی کل گزارش‌های واحدها' },
-                        { key: 'importExcel', label: 'آپلود هوشمند فایل اکسل اطلاعات واحدها (دیسپچینگ، تعمیرگاه و سایر واحدها)' },
-                        { key: 'exportExcel', label: 'دریافت خروجی اکسل و نمونه فایل ورود اطلاعات واحدها' },
+                        { key: 'edit', label: 'ویرایش گزارش‌های واحد مجاز و به‌روزرسانی وضعیت ماشین‌آلات' },
+                        { key: 'delete', label: 'حذف تکی و گروهی گزارش‌های عملیاتی واحد مجاز' },
+                        { key: 'deleteAll', label: 'حذف کامل و پاکسازی گزارش‌های واحد' },
+                        { key: 'importExcel', label: 'آپلود هوشمند فایل اکسل اطلاعات در صفحه اختصاصی هر واحد' },
+                        { key: 'exportExcel', label: 'دریافت خروجی اکسل و نمونه فایل ورود اطلاعات واحد' },
                       ].map(item => (
                         <label key={item.key} className="flex items-center gap-2.5 cursor-pointer select-none py-0.5 hover:text-emerald-700">
                           <input
@@ -1810,12 +1855,12 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <span className="font-bold text-slate-800 text-[11px]">
-                            محدودسازی دسترسی به واحدهای مشخص معدن (اختیاری):
+                            جداسازی صفحات واحدهای معدن برای این کاربر (زیرمنوی عملیات واحدها):
                           </span>
                           <span className="text-[10px] text-slate-500 mr-2">
                             {(formData.permissions.unitOperations?.allowedUnits?.length || 0) === 0
-                              ? 'در حالت انتخاب‌نشده، کاربر به تمام واحدهای معدن دسترسی دارد.'
-                              : `${toPersianDigits(formData.permissions.unitOperations?.allowedUnits?.length || 0)} واحد انتخاب شده است.`}
+                              ? 'در حالت انتخاب‌نشده، کاربر به تمام ۱۳ صفحه مجزای واحدها دسترسی دارد.'
+                              : `${toPersianDigits(formData.permissions.unitOperations?.allowedUnits?.length || 0)} واحد انتخاب شده است — کاربر فقط زیرمنوی همین واحد(ها) را می‌بیند.`}
                           </span>
                         </div>
                         {(formData.permissions.unitOperations?.allowedUnits?.length || 0) > 0 && (

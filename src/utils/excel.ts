@@ -1535,6 +1535,81 @@ export interface SmartPersonnelExcelInput {
     totalSalary: number;
     commitmentsCount: number;
   }[];
+  compensationAnalytics?: {
+    payrollPeriodLabel: string;
+    prevPayrollPeriodLabel: string;
+    karanehPeriodLabel: string;
+    prevKaranehPeriodLabel: string;
+    summaryRows: {
+      metric: string;
+      currentTotal: number;
+      prevTotal: number;
+      diffAmount: number;
+      growthPercent: number;
+      currentAvg: number;
+      prevAvg: number;
+      count: number;
+    }[];
+    unitRows: {
+      unitName: string;
+      payrollCount: number;
+      currNet: number;
+      prevNet: number;
+      netGrowthPct: number;
+      avgNet: number;
+      currBenefits: number;
+      prevBenefits: number;
+      benefitsGrowthPct: number;
+      avgBenefits: number;
+      karanehCount: number;
+      currKaraneh: number;
+      prevKaraneh: number;
+      karanehGrowthPct: number;
+      avgKaraneh: number;
+    }[];
+    operatorTitleRows: {
+      title: string;
+      payrollCount: number;
+      currNet: number;
+      avgNet: number;
+      netGrowthPct: number;
+      currBenefits: number;
+      avgBenefits: number;
+      benefitsGrowthPct: number;
+      karanehCount: number;
+      currKaraneh: number;
+      avgKaraneh: number;
+      karanehGrowthPct: number;
+    }[];
+    roleTierRows: {
+      tier: string;
+      payrollCount: number;
+      currNet: number;
+      avgNet: number;
+      netGrowthPct: number;
+      currBenefits: number;
+      avgBenefits: number;
+      benefitsGrowthPct: number;
+      karanehCount: number;
+      currKaraneh: number;
+      avgKaraneh: number;
+      karanehGrowthPct: number;
+    }[];
+    monthlyTrendRows: {
+      periodLabel: string;
+      payrollCount: number;
+      totalNet: number;
+      avgNet: number;
+      netGrowthPct: number;
+      totalBenefits: number;
+      avgBenefits: number;
+      benefitsGrowthPct: number;
+      karanehCount: number;
+      totalKaraneh: number;
+      avgKaraneh: number;
+      karanehGrowthPct: number;
+    }[];
+  };
 }
 
 export function exportSmartPersonnelReportToExcel(
@@ -1555,6 +1630,113 @@ export function exportSmartPersonnelReportToExcel(
   const s1 = XLSX.utils.json_to_sheet(summaryRows);
   s1['!cols'] = [{ wch: 36 }, { wch: 24 }, { wch: 28 }];
   XLSX.utils.book_append_sheet(wb, s1, 'خلاصه_گزارش');
+
+  if (payload.compensationAnalytics) {
+    const ca = payload.compensationAnalytics;
+    const compSummarySheet = ca.summaryRows.map((r, i) => ({
+      'ردیف': i + 1,
+      'شاخص جبران خدمت': r.metric,
+      'دوره حقوق': ca.payrollPeriodLabel,
+      'دوره کارانه': ca.karanehPeriodLabel,
+      'تعداد فیش/رکورد': r.count,
+      'مجموع دوره جاری (ریال)': r.currentTotal,
+      'مجموع دوره قبل (ریال)': r.prevTotal,
+      'تغییر ریالی': r.diffAmount,
+      'درصد افزایش/کاهش (%)': `${r.growthPercent.toFixed(1)}%`,
+      'میانگین دوره جاری (ریال)': r.currentAvg,
+      'میانگین دوره قبل (ریال)': r.prevAvg,
+    }));
+    const sc0 = XLSX.utils.json_to_sheet(compSummarySheet);
+    sc0['!cols'] = Array.from({ length: 11 }, () => ({ wch: 20 }));
+    XLSX.utils.book_append_sheet(wb, sc0, 'خلاصه_حقوق_و_کارانه');
+
+    const unitSheetRows = ca.unitRows.map((u, i) => ({
+      'ردیف': i + 1,
+      'واحد سازمانی': u.unitName,
+      'تعداد فیش حقوق': u.payrollCount,
+      'جمع خالص حقوق جاری (ریال)': u.currNet,
+      'جمع خالص حقوق قبل (ریال)': u.prevNet,
+      'میانگین خالص حقوق (ریال)': u.avgNet,
+      'رشد/کاهش خالص (%)': `${u.netGrowthPct.toFixed(1)}%`,
+      'جمع مزایا جاری (ریال)': u.currBenefits,
+      'جمع مزایا قبل (ریال)': u.prevBenefits,
+      'میانگین مزایا (ریال)': u.avgBenefits,
+      'رشد/کاهش مزایا (%)': `${u.benefitsGrowthPct.toFixed(1)}%`,
+      'تعداد کارانه': u.karanehCount,
+      'جمع کارانه جاری (ریال)': u.currKaraneh,
+      'جمع کارانه قبل (ریال)': u.prevKaraneh,
+      'میانگین کارانه (ریال)': u.avgKaraneh,
+      'رشد/کاهش کارانه (%)': `${u.karanehGrowthPct.toFixed(1)}%`,
+    }));
+    const sc1 = XLSX.utils.json_to_sheet(
+      unitSheetRows.length > 0 ? unitSheetRows : [{ 'پیام': 'داده‌ای یافت نشد' }]
+    );
+    sc1['!cols'] = Array.from({ length: 16 }, () => ({ wch: 20 }));
+    XLSX.utils.book_append_sheet(wb, sc1, 'تحلیل_واحد_حقوق_کارانه');
+
+    const opRows = ca.operatorTitleRows.map((o, i) => ({
+      'ردیف': i + 1,
+      'عنوان اپراتور / پست': o.title,
+      'تعداد فیش حقوق': o.payrollCount,
+      'جمع خالص حقوق (ریال)': o.currNet,
+      'میانگین خالص حقوق (ریال)': o.avgNet,
+      'رشد/کاهش خالص (%)': `${o.netGrowthPct.toFixed(1)}%`,
+      'جمع مزایا (ریال)': o.currBenefits,
+      'میانگین مزایا (ریال)': o.avgBenefits,
+      'رشد/کاهش مزایا (%)': `${o.benefitsGrowthPct.toFixed(1)}%`,
+      'تعداد کارانه': o.karanehCount,
+      'جمع کارانه (ریال)': o.currKaraneh,
+      'میانگین کارانه (ریال)': o.avgKaraneh,
+      'رشد/کاهش کارانه (%)': `${o.karanehGrowthPct.toFixed(1)}%`,
+    }));
+    const sc2 = XLSX.utils.json_to_sheet(
+      opRows.length > 0 ? opRows : [{ 'پیام': 'اپراتوری یافت نشد' }]
+    );
+    sc2['!cols'] = Array.from({ length: 13 }, () => ({ wch: 20 }));
+    XLSX.utils.book_append_sheet(wb, sc2, 'تحلیل_اپراتورها');
+
+    const roleRows = ca.roleTierRows.map((r, i) => ({
+      'ردیف': i + 1,
+      'رده سازمانی': r.tier,
+      'تعداد فیش حقوق': r.payrollCount,
+      'جمع خالص حقوق (ریال)': r.currNet,
+      'میانگین خالص (ریال)': r.avgNet,
+      'رشد/کاهش خالص (%)': `${r.netGrowthPct.toFixed(1)}%`,
+      'جمع مزایا (ریال)': r.currBenefits,
+      'میانگین مزایا (ریال)': r.avgBenefits,
+      'رشد/کاهش مزایا (%)': `${r.benefitsGrowthPct.toFixed(1)}%`,
+      'تعداد کارانه': r.karanehCount,
+      'جمع کارانه (ریال)': r.currKaraneh,
+      'میانگین کارانه (ریال)': r.avgKaraneh,
+      'رشد/کاهش کارانه (%)': `${r.karanehGrowthPct.toFixed(1)}%`,
+    }));
+    const sc3 = XLSX.utils.json_to_sheet(
+      roleRows.length > 0 ? roleRows : [{ 'پیام': 'داده‌ای یافت نشد' }]
+    );
+    sc3['!cols'] = Array.from({ length: 13 }, () => ({ wch: 20 }));
+    XLSX.utils.book_append_sheet(wb, sc3, 'تحلیل_رده_شغلی');
+
+    const trendRows = ca.monthlyTrendRows.map((t, i) => ({
+      'ردیف': i + 1,
+      'دوره ماهانه': t.periodLabel,
+      'تعداد حقوق': t.payrollCount,
+      'جمع خالص حقوق (ریال)': t.totalNet,
+      'میانگین خالص (ریال)': t.avgNet,
+      'رشد/کاهش خالص (%)': `${t.netGrowthPct.toFixed(1)}%`,
+      'جمع مزایا (ریال)': t.totalBenefits,
+      'میانگین مزایا (ریال)': t.avgBenefits,
+      'رشد/کاهش مزایا (%)': `${t.benefitsGrowthPct.toFixed(1)}%`,
+      'تعداد کارانه': t.karanehCount,
+      'جمع کارانه (ریال)': t.totalKaraneh,
+      'میانگین کارانه (ریال)': t.avgKaraneh,
+      'رشد/کاهش کارانه (%)': `${t.karanehGrowthPct.toFixed(1)}%`,
+    }));
+    const sc4 = XLSX.utils.json_to_sheet(
+      trendRows.length > 0 ? trendRows : [{ 'پیام': 'داده‌ای یافت نشد' }]
+    );
+    sc4['!cols'] = Array.from({ length: 13 }, () => ({ wch: 20 }));
+    XLSX.utils.book_append_sheet(wb, sc4, 'روند_ماهانه_حقوق_کارانه');
+  }
 
   const jgRows = payload.jobGroupDistribution.map((g, idx) => ({
     'ردیف': idx + 1,
@@ -1686,6 +1868,17 @@ export interface CeoExecutiveExcelInput {
     commitmentsCount: number;
     commitmentsAmount: number;
     classificationsCount: number;
+    unitReportsCount?: number;
+    unitReportsGrowthPct?: number;
+    unitReportsAchievementPct?: number;
+    volumeRecordsCount?: number;
+    volumeGrowthPct?: number;
+    volumeAchievementPct?: number;
+    readyMachineryCount?: number;
+    brokenMachineryCount?: number;
+    fleetReadinessPct?: number;
+    performanceIndex?: number;
+    statusLevel?: string;
   }[];
   volumeRecords?: {
     period: string;
@@ -1862,6 +2055,8 @@ export function exportCeoExecutiveReportToExcel(
       'ردیف': idx + 1,
       'نام واحد عملیاتی / پشتیبانی معدن': u.unitName,
       'حوزه عملکرد': u.category,
+      'شاخص عملکرد (۰-۱۰۰)': u.performanceIndex ?? 0,
+      'وضعیت شاخص': u.statusLevel || '—',
       'تعداد پرسنل کارگزینی': u.personnelCount,
       'پرسنل شاغل': u.activeCount,
       'تعداد بستگان ثبت‌شده': u.relativesCount,
@@ -1871,12 +2066,21 @@ export function exportCeoExecutiveReportToExcel(
       'جمع اضافه‌کاری (ریال)': u.overtimeCost,
       'جمع کارانه دوره (ریال)': u.totalKaraneh,
       'میانگین دریافتی (ریال)': u.avgNetPayroll,
+      'تعداد گزارش واحد': u.unitReportsCount ?? 0,
+      'رشد گزارش‌ها (%)': `${(u.unitReportsGrowthPct ?? 0).toFixed(1)}%`,
+      'تحقق هدف گزارش (%)': `${(u.unitReportsAchievementPct ?? 0).toFixed(1)}%`,
+      'تعداد آمار حجم': u.volumeRecordsCount ?? 0,
+      'رشد حجم عملیات (%)': `${(u.volumeGrowthPct ?? 0).toFixed(1)}%`,
+      'تحقق برنامه حجم (%)': `${(u.volumeAchievementPct ?? 0).toFixed(1)}%`,
+      'ناوگان آماده': u.readyMachineryCount ?? 0,
+      'ناوگان متوقف': u.brokenMachineryCount ?? 0,
+      'آماده‌به‌کاری ناوگان (%)': `${(u.fleetReadinessPct ?? 0).toFixed(1)}%`,
       'تعداد تعهدات': u.commitmentsCount,
       'ارزش تعهدات (ریال)': u.commitmentsAmount,
       'رکورد طبقه‌بندی مشاغل': u.classificationsCount,
     }));
     const su = XLSX.utils.json_to_sheet(unitData);
-    su['!cols'] = Array.from({ length: 15 }, () => ({ wch: 20 }));
+    su['!cols'] = Array.from({ length: 26 }, () => ({ wch: 20 }));
     XLSX.utils.book_append_sheet(wb, su, 'پایش_واحدهای_معدن');
   }
 

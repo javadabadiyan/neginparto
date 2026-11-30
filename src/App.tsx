@@ -2899,6 +2899,8 @@ export default function App() {
                   jobGroups={jobGroups}
                   jobClassifications={jobClassifications}
                   commitments={commitments}
+                  karanehList={karanehList}
+                  payrollList={payrollList}
                   granularPermissions={userPerms.smartDashboard}
                   isSuperAdmin={isSuperAdmin}
                 />

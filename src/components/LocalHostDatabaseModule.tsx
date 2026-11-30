@@ -45,6 +45,7 @@ import {
   DEFAULT_CLOUDFLARE_API_URL,
   testCloudflareConnection
 } from '../services/api';
+import { getCachedSnapshot, clearCachedSnapshot } from '../services/clientCache';
 import { FIREBASE_META } from '../firebase';
 import {
   GitHubSyncConfig,
@@ -144,6 +145,58 @@ export const LocalHostDatabaseModule: React.FC<LocalHostDatabaseModuleProps> = (
   const [cfAdminPass, setCfAdminPass] = useState('');
   const [showCfMigrateBox, setShowCfMigrateBox] = useState(false);
   const [cfFeedback, setCfFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // IndexedDB Client Snapshot Cache state (D1 free-tier quota guard)
+  const [clientCacheInfo, setClientCacheInfo] = useState<{
+    checked: boolean;
+    hasCache: boolean;
+    syncVersion: string;
+    savedAt: number;
+  }>({ checked: false, hasCache: false, syncVersion: '', savedAt: 0 });
+  const [clearingCache, setClearingCache] = useState(false);
+
+  const refreshClientCacheStatus = async () => {
+    try {
+      const rawUser = localStorage.getItem('hr_current_user');
+      const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+      const uid = parsedUser?.id || '';
+      if (!uid) {
+        setClientCacheInfo({ checked: true, hasCache: false, syncVersion: '', savedAt: 0 });
+        return;
+      }
+      const snap = await getCachedSnapshot(uid);
+      if (snap) {
+        setClientCacheInfo({
+          checked: true,
+          hasCache: true,
+          syncVersion: snap.syncVersion || '',
+          savedAt: snap.savedAt || 0,
+        });
+      } else {
+        setClientCacheInfo({ checked: true, hasCache: false, syncVersion: '', savedAt: 0 });
+      }
+    } catch {
+      setClientCacheInfo({ checked: true, hasCache: false, syncVersion: '', savedAt: 0 });
+    }
+  };
+
+  useEffect(() => {
+    void refreshClientCacheStatus();
+  }, [dbStatus?.lastSaved]);
+
+  const handleClearClientCache = async () => {
+    try {
+      setClearingCache(true);
+      await clearCachedSnapshot();
+      await refreshClientCacheStatus();
+      setCfFeedback({
+        type: 'success',
+        text: 'کش محلی IndexedDB مرورگر پاک‌سازی شد. در ورود یا بروزرسانی بعدی داده‌ها از سرور دریافت می‌شوند.',
+      });
+    } finally {
+      setClearingCache(false);
+    }
+  };
 
   useEffect(() => {
     if (!canBackup) {
@@ -678,6 +731,7 @@ npm start
         { key: 'miningVolumes', batchSize: 120 },
         { key: 'miningMachinery', batchSize: 120 },
         { key: 'unitReports', batchSize: 100 },
+        { key: 'auditLogs', batchSize: 100 },
       ];
       const totalSnapRows = cfTableChunks.reduce(
         (sum, t) => sum + (Array.isArray((snapRes.data as any)?.[t.key]) ? (snapRes.data as any)[t.key].length : 0),
@@ -772,7 +826,7 @@ npm start
             </h2>
           </div>
           <p className="text-xs text-slate-600 mt-1">
-            پشتیبان‌گیری و همگام‌سازی کامل از تمامی ماژول‌های سامانه (نسخه {dbStatus?.schemaVersion || '5.1-negin-parto-nasr-full-sync'}) شامل پرونده ۲۸ ستونی پرسنل، بستگان، مدارک هویتی، کارانه و کارانه‌های نهایی ارسالی، حقوق ۲۲۶ ستونی، دیسپچینگ حجم عملیات، تعمیرگاه ماشین‌آلات، گزارش‌های اکسل واحدها، تعهدات و مجوزهای کاربری به‌روزرسانی‌شده
+            پشتیبان‌گیری و همگام‌سازی کامل از تمامی ماژول‌های سامانه (نسخه {dbStatus?.schemaVersion || '5.3-negin-parto-nasr-cursor-cache'}) شامل پرونده ۲۸ ستونی پرسنل، بستگان، مدارک هویتی، کارانه و کارانه‌های نهایی ارسالی، حقوق ۲۲۶ ستونی، ۱۳ واحد مجزای عملیاتی و پشتیبانی، تعهدات، مجوزهای کاربری و تاریخچه امنیت ورود کاربران همراه با کش هوشمند کاهش مصرف D1
           </p>
         </div>
 
@@ -1049,11 +1103,11 @@ npm start
         )}
 
         <div className="bg-white/5 border border-white/10 rounded-xl p-3.5 text-[11px] space-y-2">
-          <div className="font-bold text-amber-200">مراحل راه‌اندازی خودکار روی GitHub + Cloudflare (یک‌بار برای همیشه):</div>
+          <div className="font-bold text-amber-200">مراحل راه‌اندازی خودکار روی GitHub + Cloudflare و محافظت دائمی از سهمیه D1:</div>
           <ol className="list-decimal pr-4 space-y-1 text-slate-300 leading-relaxed">
             <li>در داشبورد کلودفلر (<span dir="ltr">dash.cloudflare.com</span>) مقدار <b dir="ltr">Account ID</b> و یک <b dir="ltr">API Token</b> با الگوی <span dir="ltr">Edit Cloudflare Workers</span> بسازید.</li>
             <li>در مخزن گیت‌هاب خود در مسیر <span dir="ltr">Settings → Secrets and variables → Actions</span> دو کلید <b dir="ltr">CLOUDFLARE_API_TOKEN</b> و <b dir="ltr">CLOUDFLARE_ACCOUNT_ID</b> را در بخش <b>Secrets</b> ثبت کنید.</li>
-            <li>از تب <b>Actions</b> گیت‌هاب، گردش‌کار <b dir="ltr">Deploy Cloudflare Worker &amp; D1 Database</b> را یک‌بار اجرا کنید تا دیتابیس <span dir="ltr">neginparto-db</span> و سرویس <span dir="ltr">neginparto-api</span> خودکار ساخته شوند.</li>
+            <li>از تب <b>Actions</b> گیت‌هاب، گردش‌کار <b dir="ltr">Deploy Cloudflare Worker &amp; D1 Database</b> را اجرا کنید تا آخرین نسخه <span dir="ltr">cloudflare/worker.ts</span> (شامل صفحه‌بندی Cursor، نگهداری شمارنده‌ها در <span dir="ltr">app_meta</span> و ایندکس‌های بهینه ورود) مستقر شود.</li>
             <li>آدرس <span dir="ltr">https://neginparto-api.&lt;subdomain&gt;.workers.dev</span> را در بخش <b>Variables</b> گیت‌هاب با نام <b dir="ltr">VITE_CLOUDFLARE_API_URL</b> ذخیره کرده و <b dir="ltr">Deploy to GitHub Pages</b> را اجرا کنید.</li>
           </ol>
         </div>
@@ -1793,10 +1847,33 @@ npm start
           </div>
         </div>
 
+        {/* Client IndexedDB Cache & D1 Quota Protection Monitor */}
+        <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[11px]">
+          <div className="space-y-1 text-emerald-950">
+            <div className="font-bold flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>محافظت خودکار از سهمیه خواندن Cloudflare D1 و وضعیت کش مرورگر (IndexedDB)</span>
+            </div>
+            <p className="text-emerald-900 leading-relaxed persian-num">
+              {clientCacheInfo.hasCache
+                ? `اسنپ‌شات محلی با نسخه همگام‌سازی ${clientCacheInfo.syncVersion || 'فعال'} در ساعت ${toPersianDigits(new Date(clientCacheInfo.savedAt).toLocaleTimeString('fa-IR'))} ذخیره شده است. ورودهای تکراری و رفرش صفحه تنها ۱ سطر syncVersion را می‌خوانند تا سقف رایگان ۵ میلیون خواندن روزانه D1 هرگز پر نشود.`
+                : 'در حال حاضر کش اسنپ‌شات محلی در این مرورگر ثبت نشده یا خالی است؛ پس از بارگذاری کامل سامانه، نسخه فشرده برای کاهش فشار دیتابیس ذخیره می‌شود.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={clearingCache || !clientCacheInfo.hasCache}
+            onClick={() => void handleClearClientCache()}
+            className="px-3 py-2 bg-white hover:bg-emerald-100 disabled:opacity-50 text-emerald-900 border border-emerald-300 rounded-xl font-bold text-[11px] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {clearingCache ? 'در حال پاک‌سازی...' : 'پاک‌سازی کش محلی مرورگر'}
+          </button>
+        </div>
+
         {/* Updated Backup Coverage Matrix */}
         <div className="p-3.5 bg-indigo-50/60 border border-indigo-100 rounded-xl text-[11px] text-slate-700 leading-relaxed">
-          <b className="text-indigo-900">پوشش کامل نسخه پشتیبان، دیتابیس مستقل از مرورگر و همگام‌سازی گیت‌هاب/ابری (نگین پرتو نصر — نسخه ۵.۲):</b>{' '}
-          فایل پشتیبان JSON، دیتابیس ابری Cloudflare D1، اسنپ‌شات گیت‌هاب و Firestore شامل تمامی اطلاعات <b>پرونده‌های ۲۸ ستونی پرسنلی، بستگان و اسکن مدارک</b>، <b>آمار حجم دیسپچینگ، ماشین‌آلات تعمیرگاه و گزارش‌های اکسل تمام واحدهای معدن</b>، <b>گروه‌های شغلی و جدول ۱۸ ستونی طبقه‌بندی مشاغل</b>، <b>کارانه ماهانه و کارانه‌های نهایی ارسالی واحدها</b>، <b>حقوق ۲۲۶ ستونی</b>، <b>اسناد تعهدات</b> و <b>تاریخچه امنیت و عملکرد کاربران</b> می‌باشد.
+          <b className="text-indigo-900">پوشش کامل نسخه پشتیبان، دیتابیس مستقل از مرورگر و همگام‌سازی گیت‌هاب/ابری (نگین پرتو نصر — نسخه ۵.۳):</b>{' '}
+          فایل پشتیبان JSON، دیتابیس ابری Cloudflare D1، اسنپ‌شات گیت‌هاب و Firestore شامل تمامی اطلاعات <b>پرونده‌های ۲۸ ستونی پرسنلی، بستگان و اسکن مدارک</b>، <b>آمار حجم دیسپچینگ، ماشین‌آلات تعمیرگاه و گزارش‌های اکسل هر ۱۳ واحد مجزای عملیاتی و پشتیبانی</b>، <b>گروه‌های شغلی و جدول ۱۸ ستونی طبقه‌بندی مشاغل</b>، <b>کارانه ماهانه و کارانه‌های نهایی ارسالی واحدها</b>، <b>حقوق ۲۲۶ ستونی</b>، <b>اسناد تعهدات</b> و <b>تاریخچه امنیت، ورود و عملکرد کاربران</b> می‌باشد.
         </div>
 
         {/* Restore and Reset */}

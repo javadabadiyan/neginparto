@@ -2183,6 +2183,7 @@ async function ensureBootstrapped(db: D1Database): Promise<void> {
       )`
     ),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_audit_logs_iso ON audit_logs(created_at_iso DESC)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_audit_logs_action_iso ON audit_logs(action, created_at_iso DESC)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON audit_logs(user_id)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_audit_logs_module ON audit_logs(module)'),
   ]);

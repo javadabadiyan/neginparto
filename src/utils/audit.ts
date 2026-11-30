@@ -67,6 +67,26 @@ export function formatIranDateOnly(dateInput?: Date | number | string): string {
   }
 }
 
+export function splitIranDateAndTime(persianDateTime?: string, isoFallback?: string): {
+  date: string;
+  time: string;
+  full: string;
+} {
+  const raw = String(persianDateTime || '').trim() || formatIranDateTime(isoFallback);
+  if (!raw) return { date: '—', time: '—', full: '—' };
+  const parts = raw.split(/\s*[-–—،,]\s*/).filter(Boolean);
+  if (parts.length >= 2) {
+    const datePart = parts[0].trim();
+    const timePart = parts.slice(1).join(' ').trim();
+    return { date: datePart || raw, time: timePart || '—', full: raw };
+  }
+  const spaceParts = raw.split(/\s+/).filter(Boolean);
+  if (spaceParts.length >= 2 && spaceParts[1].includes(':')) {
+    return { date: spaceParts[0], time: spaceParts[1], full: raw };
+  }
+  return { date: raw, time: '—', full: raw };
+}
+
 export function buildEditorStamp(
   user?: { id?: string; username?: string; fullName?: string } | null
 ): EditorStamp {

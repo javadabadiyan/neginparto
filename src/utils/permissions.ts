@@ -526,6 +526,7 @@ export function getHrSpecialistPermissions(): UserPermissions {
       dashboardStats: true,
       backupDatabase: false,
       restoreDatabase: false,
+      securityLogs: false,
     },
     smartDashboard: {
       view: true,
@@ -638,6 +639,7 @@ export function getKaranehSpecialistPermissions(): UserPermissions {
       dashboardStats: true,
       backupDatabase: false,
       restoreDatabase: false,
+      securityLogs: false,
     },
     smartDashboard: {
       view: true,
