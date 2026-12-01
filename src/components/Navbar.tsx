@@ -38,6 +38,8 @@ interface NavbarProps {
   onLogout: () => void;
   onOpenDatabaseModal?: () => void;
   onOpenChangePassword?: () => void;
+  extraUnitNames?: string[];
+  karanehUnitNames?: string[];
 }
 
 interface NavItemConfig {
@@ -53,6 +55,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectTab,
   onLogout,
   onOpenChangePassword,
+  extraUnitNames = [],
+  karanehUnitNames = [],
 }) => {
   const isAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'javadabadiyan';
   const isCeoExec = isCeoExecutiveUser(currentUser);
@@ -81,8 +85,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   const tabButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const accessibleUnits = useMemo(
-    () => getAccessibleUnitCatalogEntries(perms, isAdmin),
-    [perms, isAdmin]
+    () => getAccessibleUnitCatalogEntries(perms, isAdmin, extraUnitNames, karanehUnitNames),
+    [perms, isAdmin, extraUnitNames, karanehUnitNames]
   );
   const allowAllUnitsSummary = useMemo(
     () => canAccessAllUnitsSummary(perms, isAdmin),
@@ -534,7 +538,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               const targetTab = `${UNIT_TAB_PREFIX}${unit.id}`;
               const isSubActive =
                 activeTab === targetTab ||
-                (activeTab === 'unit-operations' && targetTab === getFirstAccessibleUnitTab(perms, isAdmin));
+                (activeTab === 'unit-operations' && targetTab === getFirstAccessibleUnitTab(perms, isAdmin, extraUnitNames));
               return (
                 <button
                   key={unit.id}
@@ -551,17 +555,28 @@ export const Navbar: React.FC<NavbarProps> = ({
                   }`}
                 >
                   <span className="truncate">{unit.unitName}</span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-md shrink-0 ${
-                      isSubActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    {unit.mode === 'dispatching'
-                      ? 'دیسپچینگ'
-                      : unit.mode === 'workshop'
-                      ? 'تعمیرگاه'
-                      : 'گزارش واحد'}
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {unit.isFromKaraneh && (
+                      <span
+                        className={`text-[9.5px] px-1.5 py-0.5 rounded font-bold ${
+                          isSubActive ? 'bg-white/25 text-white' : 'bg-teal-50 text-teal-700 border border-teal-200'
+                        }`}
+                      >
+                        کارانه
+                      </span>
+                    )}
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded-md ${
+                        isSubActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {unit.mode === 'dispatching'
+                        ? 'دیسپچینگ'
+                        : unit.mode === 'workshop'
+                        ? 'تعمیرگاه'
+                        : 'گزارش واحد'}
+                    </span>
+                  </div>
                 </button>
               );
             })}

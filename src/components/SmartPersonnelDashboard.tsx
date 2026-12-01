@@ -58,6 +58,64 @@ interface SmartPersonnelDashboardProps {
   isSuperAdmin?: boolean;
 }
 
+type SectionTab = 'benefits' | 'karaneh' | 'net' | 'workforce';
+type MetricDomainKey = 'benefits' | 'karaneh' | 'net';
+
+interface SingleMetricGroupRow {
+  key: string;
+  count: number;
+  prevCount: number;
+  currTotal: number;
+  prevTotal: number;
+  diff: number;
+  growthPct: number;
+  currAvg: number;
+  prevAvg: number;
+  avgGrowthPct: number;
+  currTotalM: number;
+  currAvgM: number;
+}
+
+interface SingleMetricTrendRow {
+  period: string;
+  periodLabel: string;
+  count: number;
+  total: number;
+  avg: number;
+  diff: number;
+  growthPct: number;
+  totalM: number;
+  avgM: number;
+}
+
+interface SingleMetricDataset {
+  domain: MetricDomainKey;
+  title: string;
+  subtitle: string;
+  recordUnitLabel: string;
+  accentHex: string;
+  secondaryHex: string;
+  activePeriod: string;
+  prevPeriod: string;
+  hasPrev: boolean;
+  count: number;
+  prevCount: number;
+  currTotal: number;
+  prevTotal: number;
+  diff: number;
+  growthPct: number;
+  currAvg: number;
+  prevAvg: number;
+  avgGrowthPct: number;
+  extraNote: string;
+  topUnit: SingleMetricGroupRow | null;
+  monthlyTrend: SingleMetricTrendRow[];
+  unitRows: SingleMetricGroupRow[];
+  operatorTitleRows: SingleMetricGroupRow[];
+  roleTierRows: SingleMetricGroupRow[];
+  submitterRows: SingleMetricGroupRow[];
+}
+
 const CHART_PALETTE = [
   '#4338ca', // indigo-700
   '#0d9488', // teal-600
@@ -91,7 +149,7 @@ const calcGrowthPct = (curr: number, prev: number): number => {
 const toMillion = (val: number) => Number((val / 1_000_000).toFixed(2));
 
 const formatDeltaBadge = (pct: number, hasPrev: boolean) => {
-  if (!hasPrev) return 'دوره اول';
+  if (!hasPrev) return 'دوره پایه';
   if (Math.abs(pct) < 0.05) return '۰٪ بدون تغییر';
   const sign = pct > 0 ? '+' : '-';
   return `${sign}${toPersianDigits(Math.abs(pct).toFixed(1))}٪`;
@@ -102,7 +160,11 @@ const GrowthBadgeText: React.FC<{ pct: number; hasPrev?: boolean }> = ({ pct, ha
     return <span className="text-[11px] font-semibold text-slate-500">دوره پایه</span>;
   }
   if (Math.abs(pct) < 0.05) {
-    return <span className="text-[11px] font-semibold text-slate-500 tabular-nums persian-num">۰٪ بدون تغییر</span>;
+    return (
+      <span className="text-[11px] font-semibold text-slate-500 tabular-nums persian-num">
+        ۰٪ بدون تغییر
+      </span>
+    );
   }
   const isPos = pct > 0;
   return (
@@ -117,162 +179,56 @@ const GrowthBadgeText: React.FC<{ pct: number; hasPrev?: boolean }> = ({ pct, ha
   );
 };
 
-interface CompensationGroupRow {
-  key: string;
-  payrollCount: number;
-  currNet: number;
-  prevNet: number;
-  netDiff: number;
-  netGrowthPct: number;
-  avgNet: number;
-  prevAvgNet: number;
-  avgNetGrowthPct: number;
-  currBenefits: number;
-  prevBenefits: number;
-  benefitsDiff: number;
-  benefitsGrowthPct: number;
-  avgBenefits: number;
-  prevAvgBenefits: number;
-  avgBenefitsGrowthPct: number;
-  karanehCount: number;
-  currKaraneh: number;
-  prevKaraneh: number;
-  karanehDiff: number;
-  karanehGrowthPct: number;
-  avgKaraneh: number;
-  prevAvgKaraneh: number;
-  avgKaranehGrowthPct: number;
-  currCombined: number;
-  prevCombined: number;
-  combinedGrowthPct: number;
-  avgCombined: number;
-  // Million-rial chart helpers
-  currNetM: number;
-  currBenefitsM: number;
-  currKaranehM: number;
-  avgNetM: number;
-  avgBenefitsM: number;
-  avgKaranehM: number;
-}
-
-function buildCompensationGroupRows<PItem extends PayrollRecord, KItem extends KaranehRecord>(
-  currPayroll: PItem[],
-  prevPayroll: PItem[],
-  currKaraneh: KItem[],
-  prevKaraneh: KItem[],
-  getPayrollKey: (r: PItem) => string,
-  getKaranehKey: (k: KItem) => string,
+function buildSingleMetricGroupRows<T>(
+  currItems: T[],
+  prevItems: T[],
+  getKey: (item: T) => string,
+  getAmount: (item: T) => number,
   preferredOrder?: string[]
-): CompensationGroupRow[] {
+): SingleMetricGroupRow[] {
   const buckets = new Map<
     string,
-    {
-      payrollCount: number;
-      prevPayrollCount: number;
-      currNet: number;
-      prevNet: number;
-      currBenefits: number;
-      prevBenefits: number;
-      karanehCount: number;
-      prevKaranehCount: number;
-      currKaraneh: number;
-      prevKaraneh: number;
-    }
+    { count: number; prevCount: number; currTotal: number; prevTotal: number }
   >();
 
   const ensure = (rawKey: string) => {
     const k = (rawKey || '').trim() || 'تعیین نشده';
     if (!buckets.has(k)) {
-      buckets.set(k, {
-        payrollCount: 0,
-        prevPayrollCount: 0,
-        currNet: 0,
-        prevNet: 0,
-        currBenefits: 0,
-        prevBenefits: 0,
-        karanehCount: 0,
-        prevKaranehCount: 0,
-        currKaraneh: 0,
-        prevKaraneh: 0,
-      });
+      buckets.set(k, { count: 0, prevCount: 0, currTotal: 0, prevTotal: 0 });
     }
     return buckets.get(k)!;
   };
 
-  currPayroll.forEach((r) => {
-    const b = ensure(getPayrollKey(r));
-    b.payrollCount += 1;
-    b.currNet += Number(r.netPayable || 0);
-    b.currBenefits += Number(r.totalBenefits || 0);
+  currItems.forEach((item) => {
+    const b = ensure(getKey(item));
+    b.count += 1;
+    b.currTotal += Number(getAmount(item) || 0);
   });
 
-  prevPayroll.forEach((r) => {
-    const b = ensure(getPayrollKey(r));
-    b.prevPayrollCount += 1;
-    b.prevNet += Number(r.netPayable || 0);
-    b.prevBenefits += Number(r.totalBenefits || 0);
+  prevItems.forEach((item) => {
+    const b = ensure(getKey(item));
+    b.prevCount += 1;
+    b.prevTotal += Number(getAmount(item) || 0);
   });
 
-  currKaraneh.forEach((k) => {
-    const b = ensure(getKaranehKey(k));
-    b.karanehCount += 1;
-    b.currKaraneh += Number(k.finalKaraneh || 0);
-  });
-
-  prevKaraneh.forEach((k) => {
-    const b = ensure(getKaranehKey(k));
-    b.prevKaranehCount += 1;
-    b.prevKaraneh += Number(k.finalKaraneh || 0);
-  });
-
-  const rows: CompensationGroupRow[] = Array.from(buckets.entries())
-    .filter(([, b]) => b.payrollCount > 0 || b.karanehCount > 0 || b.prevPayrollCount > 0 || b.prevKaranehCount > 0)
+  const rows: SingleMetricGroupRow[] = Array.from(buckets.entries())
+    .filter(([, b]) => b.count > 0 || b.prevCount > 0)
     .map(([key, b]) => {
-      const avgNet = b.payrollCount > 0 ? Math.round(b.currNet / b.payrollCount) : 0;
-      const prevAvgNet = b.prevPayrollCount > 0 ? Math.round(b.prevNet / b.prevPayrollCount) : 0;
-      const avgBenefits = b.payrollCount > 0 ? Math.round(b.currBenefits / b.payrollCount) : 0;
-      const prevAvgBenefits = b.prevPayrollCount > 0 ? Math.round(b.prevBenefits / b.prevPayrollCount) : 0;
-      const avgKaraneh = b.karanehCount > 0 ? Math.round(b.currKaraneh / b.karanehCount) : 0;
-      const prevAvgKaraneh = b.prevKaranehCount > 0 ? Math.round(b.prevKaraneh / b.prevKaranehCount) : 0;
-      const currCombined = b.currNet + b.currKaraneh;
-      const prevCombined = b.prevNet + b.prevKaraneh;
-      const maxHeadcount = Math.max(b.payrollCount, b.karanehCount);
-
+      const currAvg = b.count > 0 ? Math.round(b.currTotal / b.count) : 0;
+      const prevAvg = b.prevCount > 0 ? Math.round(b.prevTotal / b.prevCount) : 0;
       return {
         key,
-        payrollCount: b.payrollCount,
-        currNet: b.currNet,
-        prevNet: b.prevNet,
-        netDiff: b.currNet - b.prevNet,
-        netGrowthPct: calcGrowthPct(b.currNet, b.prevNet),
-        avgNet,
-        prevAvgNet,
-        avgNetGrowthPct: calcGrowthPct(avgNet, prevAvgNet),
-        currBenefits: b.currBenefits,
-        prevBenefits: b.prevBenefits,
-        benefitsDiff: b.currBenefits - b.prevBenefits,
-        benefitsGrowthPct: calcGrowthPct(b.currBenefits, b.prevBenefits),
-        avgBenefits,
-        prevAvgBenefits,
-        avgBenefitsGrowthPct: calcGrowthPct(avgBenefits, prevAvgBenefits),
-        karanehCount: b.karanehCount,
-        currKaraneh: b.currKaraneh,
-        prevKaraneh: b.prevKaraneh,
-        karanehDiff: b.currKaraneh - b.prevKaraneh,
-        karanehGrowthPct: calcGrowthPct(b.currKaraneh, b.prevKaraneh),
-        avgKaraneh,
-        prevAvgKaraneh,
-        avgKaranehGrowthPct: calcGrowthPct(avgKaraneh, prevAvgKaraneh),
-        currCombined,
-        prevCombined,
-        combinedGrowthPct: calcGrowthPct(currCombined, prevCombined),
-        avgCombined: maxHeadcount > 0 ? Math.round(currCombined / maxHeadcount) : 0,
-        currNetM: toMillion(b.currNet),
-        currBenefitsM: toMillion(b.currBenefits),
-        currKaranehM: toMillion(b.currKaraneh),
-        avgNetM: toMillion(avgNet),
-        avgBenefitsM: toMillion(avgBenefits),
-        avgKaranehM: toMillion(avgKaraneh),
+        count: b.count,
+        prevCount: b.prevCount,
+        currTotal: b.currTotal,
+        prevTotal: b.prevTotal,
+        diff: b.currTotal - b.prevTotal,
+        growthPct: calcGrowthPct(b.currTotal, b.prevTotal),
+        currAvg,
+        prevAvg,
+        avgGrowthPct: calcGrowthPct(currAvg, prevAvg),
+        currTotalM: toMillion(b.currTotal),
+        currAvgM: toMillion(currAvg),
       };
     });
 
@@ -283,11 +239,50 @@ function buildCompensationGroupRows<PItem extends PayrollRecord, KItem extends K
       if (ia !== -1 && ib !== -1) return ia - ib;
       if (ia !== -1) return -1;
       if (ib !== -1) return 1;
-      return b.currCombined - a.currCombined;
+      return b.currTotal - a.currTotal;
     });
   }
 
-  return rows.sort((a, b) => b.currCombined - a.currCombined || b.currBenefits - a.currBenefits);
+  return rows.sort((a, b) => b.currTotal - a.currTotal || b.count - a.count);
+}
+
+function buildSingleMetricTrend<T>(
+  items: T[],
+  getPeriod: (item: T) => string,
+  getAmount: (item: T) => number
+): SingleMetricTrendRow[] {
+  const map = new Map<string, { count: number; total: number }>();
+  items.forEach((item) => {
+    const p = (getPeriod(item) || '').trim();
+    if (!p) return;
+    const cur = map.get(p) || { count: 0, total: 0 };
+    cur.count += 1;
+    cur.total += Number(getAmount(item) || 0);
+    map.set(p, cur);
+  });
+
+  const periodsAsc = sortPeriodsAsc(Array.from(map.keys()));
+  let prevTotal = 0;
+
+  return periodsAsc.map((period, idx) => {
+    const entry = map.get(period)!;
+    const avg = entry.count > 0 ? Math.round(entry.total / entry.count) : 0;
+    const diff = idx === 0 ? 0 : entry.total - prevTotal;
+    const growthPct = idx === 0 ? 0 : calcGrowthPct(entry.total, prevTotal);
+    prevTotal = entry.total;
+
+    return {
+      period,
+      periodLabel: getPeriodLabel(period),
+      count: entry.count,
+      total: entry.total,
+      avg,
+      diff,
+      growthPct,
+      totalM: toMillion(entry.total),
+      avgM: toMillion(avg),
+    };
+  });
 }
 
 const CustomPersianTooltip: React.FC<any> = ({ active, payload, label, mode }) => {
@@ -295,7 +290,7 @@ const CustomPersianTooltip: React.FC<any> = ({ active, payload, label, mode }) =
   return (
     <div
       dir="rtl"
-      className="bg-white/95 backdrop-blur-xs border border-slate-200 rounded-xl shadow-lg p-3 text-xs text-slate-800 space-y-1.5 min-w-[185px]"
+      className="bg-white/95 backdrop-blur-xs border border-slate-200 rounded-xl shadow-lg p-3 text-xs text-slate-800 space-y-1.5 min-w-[190px]"
     >
       {label && <div className="font-bold text-slate-900 border-b border-slate-100 pb-1">{label}</div>}
       {payload.map((entry: any, idx: number) => {
@@ -304,7 +299,7 @@ const CustomPersianTooltip: React.FC<any> = ({ active, payload, label, mode }) =
           mode === 'currency'
             ? formatRial(val)
             : mode === 'million'
-            ? `${formatRial(val * 1_000_000)}`
+            ? formatRial(Math.round(val * 1_000_000))
             : mode === 'percent'
             ? `${val > 0 ? '+' : ''}${toPersianDigits(val.toFixed(1))}٪`
             : `${toPersianDigits(val)} ${entry.name?.includes('مبلغ') ? 'میلیون ریال' : 'فقره / نفر'}`;
@@ -325,6 +320,654 @@ const CustomPersianTooltip: React.FC<any> = ({ active, payload, label, mode }) =
   );
 };
 
+interface SingleMetricAnalysisViewProps {
+  dataset: SingleMetricDataset;
+}
+
+const SingleMetricAnalysisView: React.FC<SingleMetricAnalysisViewProps> = ({ dataset }) => {
+  const [trendMode, setTrendMode] = useState<'total' | 'avg' | 'growth'>('total');
+  const [unitMode, setUnitMode] = useState<'total' | 'avg' | 'growth'>('total');
+  const [operatorLens, setOperatorLens] = useState<'titles' | 'roles' | 'submitters'>('titles');
+  const [operatorMode, setOperatorMode] = useState<'total' | 'avg' | 'growth'>('total');
+
+  const activeOperatorRows = useMemo(() => {
+    if (operatorLens === 'titles') return dataset.operatorTitleRows;
+    if (operatorLens === 'roles') return dataset.roleTierRows;
+    return dataset.submitterRows;
+  }, [operatorLens, dataset]);
+
+  const trendChartData = useMemo(() => dataset.monthlyTrend, [dataset.monthlyTrend]);
+
+  return (
+    <div className="space-y-6">
+      {/* Section Hero Banner Notice / 4 Dedicated Single-Metric KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
+            <span>مجموع {dataset.title}</span>
+            <Wallet className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
+          </div>
+          <div className="text-xl font-extrabold text-slate-900 tabular-nums persian-num">
+            {formatRial(dataset.currTotal)}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 persian-num">
+            <span>
+              {toPersianDigits(dataset.count)} {dataset.recordUnitLabel}
+            </span>
+            <GrowthBadgeText pct={dataset.growthPct} hasPrev={dataset.hasPrev} />
+          </div>
+          <div className="text-[10.5px] text-slate-500 tabular-nums persian-num">
+            {dataset.hasPrev
+              ? `دوره قبل: ${formatRial(dataset.prevTotal)}`
+              : dataset.extraNote || 'نخستین دوره ثبت‌شده'}
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
+            <span>میانگین سرانه {dataset.title}</span>
+            <BarChart3 className="w-4 h-4 shrink-0" style={{ color: dataset.secondaryHex }} />
+          </div>
+          <div className="text-xl font-extrabold text-slate-900 tabular-nums persian-num">
+            {formatRial(dataset.currAvg)}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 persian-num">
+            <span>میانگین هر نفر</span>
+            <GrowthBadgeText pct={dataset.avgGrowthPct} hasPrev={dataset.hasPrev} />
+          </div>
+          <div className="text-[10.5px] text-slate-500 tabular-nums persian-num">
+            {dataset.hasPrev
+              ? `میانگین دوره قبل: ${formatRial(dataset.prevAvg)}`
+              : 'مبنای محاسبه سرانه هر فرد'}
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
+            <span>میزان افزایش / کاهش ماهانه</span>
+            {dataset.diff >= 0 ? (
+              <TrendingUp className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <TrendingDown className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+          </div>
+          <div
+            className={`text-xl font-extrabold tabular-nums persian-num ${
+              !dataset.hasPrev
+                ? 'text-slate-800'
+                : dataset.diff >= 0
+                ? 'text-emerald-700'
+                : 'text-rose-700'
+            }`}
+          >
+            {dataset.hasPrev
+              ? `${dataset.diff > 0 ? '+' : ''}${formatRial(dataset.diff)}`
+              : '—'}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 persian-num">
+            <span>
+              تغییر درصدی:{' '}
+              <b className="text-slate-900">{formatDeltaBadge(dataset.growthPct, dataset.hasPrev)}</b>
+            </span>
+          </div>
+          <div className="text-[10.5px] text-slate-500 persian-num truncate">
+            {dataset.activePeriod ? `دوره جاری: ${getPeriodLabel(dataset.activePeriod)}` : 'بدون دوره انتخابی'}
+            {dataset.prevPeriod ? ` · قبل: ${getPeriodLabel(dataset.prevPeriod)}` : ''}
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+          <div className="flex items-center justify-between text-slate-500 text-xs">
+            <span>بیشترین واحد در {dataset.title}</span>
+            <Building2 className="w-4 h-4 text-slate-600 shrink-0" />
+          </div>
+          <div className="text-base font-extrabold text-slate-900 truncate">
+            {dataset.topUnit ? dataset.topUnit.key : '—'}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 persian-num">
+            <span>
+              سهم واحد:{' '}
+              <b className="text-slate-900">
+                {dataset.topUnit && dataset.currTotal > 0
+                  ? formatPercent((dataset.topUnit.currTotal / dataset.currTotal) * 100)
+                  : '۰٪'}
+              </b>
+            </span>
+            {dataset.topUnit && (
+              <GrowthBadgeText pct={dataset.topUnit.growthPct} hasPrev={dataset.hasPrev} />
+            )}
+          </div>
+          <div className="text-[10.5px] text-slate-500 tabular-nums persian-num">
+            {dataset.topUnit
+              ? `میانگین واحد: ${formatRial(dataset.topUnit.currAvg)}`
+              : 'داده‌ای ثبت نشده است'}
+          </div>
+        </div>
+      </div>
+
+      {/* 1. Dedicated Monthly Trend (Single Metric Only) */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
+              نمودار روند ماهانه {dataset.title} (بررسی کاهش، افزایش و میانگین)
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">{dataset.subtitle}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print shrink-0">
+            <button
+              type="button"
+              onClick={() => setTrendMode('total')}
+              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                trendMode === 'total' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              مجموع ماهانه (م.ر)
+            </button>
+            <button
+              type="button"
+              onClick={() => setTrendMode('avg')}
+              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                trendMode === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              میانگین سرانه (م.ر)
+            </button>
+            <button
+              type="button"
+              onClick={() => setTrendMode('growth')}
+              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                trendMode === 'growth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              درصد افزایش / کاهش (٪)
+            </button>
+          </div>
+        </div>
+
+        <div className="h-72 w-full min-w-0" dir="ltr">
+          {trendChartData.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={trendChartData} margin={{ top: 10, right: 16, left: 4, bottom: 16 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis
+                  dataKey="periodLabel"
+                  tick={{ fill: '#334155', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                  axisLine={{ stroke: '#cbd5e1' }}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v) => toPersianDigits(v)}
+                />
+                <Tooltip
+                  content={
+                    <CustomPersianTooltip mode={trendMode === 'growth' ? 'percent' : 'million'} />
+                  }
+                />
+                <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
+                {trendMode === 'total' && (
+                  <>
+                    <Bar
+                      dataKey="totalM"
+                      name={`مجموع ${dataset.title} (م.ر)`}
+                      fill={dataset.accentHex}
+                      radius={[6, 6, 0, 0]}
+                      maxBarSize={42}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="avgM"
+                      name={`میانگین سرانه ${dataset.title} (م.ر)`}
+                      stroke="#d97706"
+                      strokeWidth={2.5}
+                      dot={{ r: 3.5 }}
+                    />
+                  </>
+                )}
+                {trendMode === 'avg' && (
+                  <Bar
+                    dataKey="avgM"
+                    name={`میانگین سرانه ${dataset.title} (م.ر)`}
+                    fill={dataset.secondaryHex}
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={44}
+                  />
+                )}
+                {trendMode === 'growth' && (
+                  <Bar
+                    dataKey="growthPct"
+                    name={`درصد تغییر ماهانه ${dataset.title} (٪)`}
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={42}
+                  >
+                    {trendChartData.map((entry, idx) => (
+                      <Cell key={idx} fill={entry.growthPct >= 0 ? '#059669' : '#be123c'} />
+                    ))}
+                  </Bar>
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-full flex items-center justify-center text-xs text-slate-400">
+              هنوز داده‌ای در بخش «{dataset.title}» برای رسم نمودار روند ماهانه ثبت نشده است.
+            </div>
+          )}
+        </div>
+
+        {dataset.monthlyTrend.length > 0 && (
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-right text-xs min-w-[740px]">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
+                  <th className="py-2.5 px-3 text-center w-12">ردیف</th>
+                  <th className="py-2.5 px-3">دوره ماهانه</th>
+                  <th className="py-2.5 px-3 text-center">تعداد {dataset.recordUnitLabel}</th>
+                  <th className="py-2.5 px-3">مجموع {dataset.title} (ریال)</th>
+                  <th className="py-2.5 px-3">میانگین سرانه هر نفر (ریال)</th>
+                  <th className="py-2.5 px-3">تغییر ریالی نسبت به ماه قبل</th>
+                  <th className="py-2.5 px-3 text-center">درصد افزایش / کاهش</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dataset.monthlyTrend.map((row, idx) => (
+                  <tr key={row.period} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">
+                      {toPersianDigits(idx + 1)}
+                    </td>
+                    <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap persian-num">
+                      {row.periodLabel}
+                    </td>
+                    <td className="py-2.5 px-3 text-center tabular-nums persian-num">
+                      {toPersianDigits(row.count)}
+                    </td>
+                    <td className="py-2.5 px-3 font-bold text-slate-900 tabular-nums persian-num">
+                      {formatRial(row.total)}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">
+                      {formatRial(row.avg)}
+                    </td>
+                    <td
+                      className={`py-2.5 px-3 font-semibold tabular-nums persian-num ${
+                        idx === 0 ? 'text-slate-400' : row.diff >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {idx === 0 ? '—' : `${row.diff > 0 ? '+' : ''}${formatRial(row.diff)}`}
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <GrowthBadgeText pct={row.growthPct} hasPrev={idx > 0} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 2. Unit-by-Unit Dedicated Breakdown (Single Metric Only) */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Building2 className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
+              آنالیز «{dataset.title}» بر اساس واحد سازمانی
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5 persian-num">
+              مقایسه مجموع، میانگین سرانه و درصد کاهش/افزایش {dataset.title} در {toPersianDigits(dataset.unitRows.length)} واحد
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print shrink-0">
+            <button
+              type="button"
+              onClick={() => setUnitMode('total')}
+              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                unitMode === 'total' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              مجموع واحد (م.ر)
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnitMode('avg')}
+              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                unitMode === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              میانگین سرانه واحد (م.ر)
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnitMode('growth')}
+              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                unitMode === 'growth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              درصد افزایش / کاهش (٪)
+            </button>
+          </div>
+        </div>
+
+        <div className="h-72 w-full min-w-0" dir="ltr">
+          {dataset.unitRows.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={dataset.unitRows.slice(0, 12)} margin={{ top: 10, right: 16, left: 4, bottom: 24 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis
+                  dataKey="key"
+                  tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
+                  axisLine={{ stroke: '#cbd5e1' }}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v) => toPersianDigits(v)}
+                />
+                <Tooltip
+                  content={
+                    <CustomPersianTooltip mode={unitMode === 'growth' ? 'percent' : 'million'} />
+                  }
+                />
+                <Bar
+                  dataKey={unitMode === 'total' ? 'currTotalM' : unitMode === 'avg' ? 'currAvgM' : 'growthPct'}
+                  name={
+                    unitMode === 'total'
+                      ? `مجموع ${dataset.title} (م.ر)`
+                      : unitMode === 'avg'
+                      ? `میانگین سرانه ${dataset.title} (م.ر)`
+                      : `درصد تغییر ${dataset.title} (٪)`
+                  }
+                  radius={[6, 6, 0, 0]}
+                  maxBarSize={42}
+                >
+                  {dataset.unitRows.slice(0, 12).map((entry, idx) => (
+                    <Cell
+                      key={idx}
+                      fill={
+                        unitMode === 'growth'
+                          ? entry.growthPct >= 0
+                            ? '#059669'
+                            : '#be123c'
+                          : unitMode === 'avg'
+                          ? dataset.secondaryHex
+                          : dataset.accentHex
+                      }
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-full flex items-center justify-center text-xs text-slate-400">
+              داده‌ای برای تفکیک واحدهای سازمانی در بخش «{dataset.title}» ثبت نشده است.
+            </div>
+          )}
+        </div>
+
+        {dataset.unitRows.length > 0 && (
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-right text-xs min-w-[780px]">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
+                  <th className="py-2.5 px-3 text-center w-12">ردیف</th>
+                  <th className="py-2.5 px-3">واحد سازمانی</th>
+                  <th className="py-2.5 px-3 text-center">تعداد {dataset.recordUnitLabel}</th>
+                  <th className="py-2.5 px-3">جمع {dataset.title} (دوره جاری)</th>
+                  <th className="py-2.5 px-3">میانگین سرانه واحد</th>
+                  <th className="py-2.5 px-3">جمع دوره قبل</th>
+                  <th className="py-2.5 px-3">اختلاف ریالی</th>
+                  <th className="py-2.5 px-3 text-center">افزایش / کاهش</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dataset.unitRows.map((u, idx) => (
+                  <tr key={u.key} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">
+                      {toPersianDigits(idx + 1)}
+                    </td>
+                    <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">{u.key}</td>
+                    <td className="py-2.5 px-3 text-center tabular-nums persian-num">
+                      {toPersianDigits(u.count)}
+                    </td>
+                    <td className="py-2.5 px-3 font-bold text-slate-900 tabular-nums persian-num">
+                      {formatRial(u.currTotal)}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">
+                      {formatRial(u.currAvg)}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600 tabular-nums persian-num">
+                      {dataset.hasPrev ? formatRial(u.prevTotal) : '—'}
+                    </td>
+                    <td
+                      className={`py-2.5 px-3 font-semibold tabular-nums persian-num ${
+                        !dataset.hasPrev
+                          ? 'text-slate-400'
+                          : u.diff >= 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                      }`}
+                    >
+                      {dataset.hasPrev ? `${u.diff > 0 ? '+' : ''}${formatRial(u.diff)}` : '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <GrowthBadgeText pct={u.growthPct} hasPrev={dataset.hasPrev} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 3. Operator-Level Dedicated Breakdown (Single Metric Only) */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <UserCog className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
+              آنالیز «{dataset.title}» بر اساس اپراتور
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              بررسی تخصصی عناوین اپراتوری، رده‌های شغلی و اپراتورهای ثبت/تأییدکننده سامانه فقط برای شاخص {dataset.title}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px]">
+              <button
+                type="button"
+                onClick={() => setOperatorLens('titles')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  operatorLens === 'titles' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                عناوین اپراتوری ({toPersianDigits(dataset.operatorTitleRows.length)})
+              </button>
+              <button
+                type="button"
+                onClick={() => setOperatorLens('roles')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  operatorLens === 'roles' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                رده‌های سازمانی
+              </button>
+              <button
+                type="button"
+                onClick={() => setOperatorLens('submitters')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  operatorLens === 'submitters' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                اپراتور ثبت‌کننده ({toPersianDigits(dataset.submitterRows.length)})
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px]">
+              <button
+                type="button"
+                onClick={() => setOperatorMode('total')}
+                className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  operatorMode === 'total' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                جمع
+              </button>
+              <button
+                type="button"
+                onClick={() => setOperatorMode('avg')}
+                className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  operatorMode === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                میانگین
+              </button>
+              <button
+                type="button"
+                onClick={() => setOperatorMode('growth')}
+                className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  operatorMode === 'growth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                رشد/کاهش ٪
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="h-72 w-full min-w-0" dir="ltr">
+          {activeOperatorRows.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={activeOperatorRows.slice(0, 12)} margin={{ top: 10, right: 16, left: 4, bottom: 24 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis
+                  dataKey="key"
+                  tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
+                  axisLine={{ stroke: '#cbd5e1' }}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v) => toPersianDigits(v)}
+                />
+                <Tooltip
+                  content={
+                    <CustomPersianTooltip mode={operatorMode === 'growth' ? 'percent' : 'million'} />
+                  }
+                />
+                <Bar
+                  dataKey={
+                    operatorMode === 'total' ? 'currTotalM' : operatorMode === 'avg' ? 'currAvgM' : 'growthPct'
+                  }
+                  name={
+                    operatorMode === 'total'
+                      ? `مجموع ${dataset.title} (م.ر)`
+                      : operatorMode === 'avg'
+                      ? `میانگین سرانه ${dataset.title} (م.ر)`
+                      : `درصد تغییر ${dataset.title} (٪)`
+                  }
+                  radius={[6, 6, 0, 0]}
+                  maxBarSize={42}
+                >
+                  {activeOperatorRows.slice(0, 12).map((entry, idx) => (
+                    <Cell
+                      key={idx}
+                      fill={
+                        operatorMode === 'growth'
+                          ? entry.growthPct >= 0
+                            ? '#059669'
+                            : '#be123c'
+                          : operatorMode === 'avg'
+                          ? dataset.secondaryHex
+                          : dataset.accentHex
+                      }
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-full flex items-center justify-center text-xs text-slate-400">
+              {operatorLens === 'titles'
+                ? 'در دوره فعلی پستی با عنوان شغلی «اپراتور» یافت نشد؛ تب «رده‌های سازمانی» یا «اپراتور ثبت‌کننده» را بررسی کنید.'
+                : 'داده‌ای در این دسته‌بندی یافت نشد.'}
+            </div>
+          )}
+        </div>
+
+        {activeOperatorRows.length > 0 && (
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-right text-xs min-w-[780px]">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
+                  <th className="py-2.5 px-3 text-center w-12">ردیف</th>
+                  <th className="py-2.5 px-3">
+                    {operatorLens === 'titles'
+                      ? 'عنوان شغل / پست اپراتوری'
+                      : operatorLens === 'roles'
+                      ? 'رده سازمانی'
+                      : 'اپراتور ثبت / تأییدکننده'}
+                  </th>
+                  <th className="py-2.5 px-3 text-center">تعداد {dataset.recordUnitLabel}</th>
+                  <th className="py-2.5 px-3">جمع {dataset.title} (جاری)</th>
+                  <th className="py-2.5 px-3">میانگین سرانه</th>
+                  <th className="py-2.5 px-3">جمع دوره قبل</th>
+                  <th className="py-2.5 px-3">اختلاف ریالی</th>
+                  <th className="py-2.5 px-3 text-center">افزایش / کاهش</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {activeOperatorRows.map((row, idx) => (
+                  <tr key={row.key} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">
+                      {toPersianDigits(idx + 1)}
+                    </td>
+                    <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">{row.key}</td>
+                    <td className="py-2.5 px-3 text-center tabular-nums persian-num">
+                      {toPersianDigits(row.count)}
+                    </td>
+                    <td className="py-2.5 px-3 font-bold text-slate-900 tabular-nums persian-num">
+                      {formatRial(row.currTotal)}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">
+                      {formatRial(row.currAvg)}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600 tabular-nums persian-num">
+                      {dataset.hasPrev ? formatRial(row.prevTotal) : '—'}
+                    </td>
+                    <td
+                      className={`py-2.5 px-3 font-semibold tabular-nums persian-num ${
+                        !dataset.hasPrev
+                          ? 'text-slate-400'
+                          : row.diff >= 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                      }`}
+                    >
+                      {dataset.hasPrev ? `${row.diff > 0 ? '+' : ''}${formatRial(row.diff)}` : '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <GrowthBadgeText pct={row.growthPct} hasPrev={dataset.hasPrev} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = ({
   personnel,
   jobGroups,
@@ -338,14 +981,13 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
   const canExport = isSuperAdmin || Boolean(granularPermissions?.exportExcel);
   const canPrint = isSuperAdmin || Boolean(granularPermissions?.print);
 
-  // Global Filters
-  const [sectionView, setSectionView] = useState<'all' | 'compensation' | 'workforce'>('all');
+  // 4 strictly separated modules — zero mixing between Benefits, Karaneh, and Net Pay
+  const [sectionView, setSectionView] = useState<SectionTab>('benefits');
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [employmentFilter, setEmploymentFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [includeArchivedCommitments, setIncludeArchivedCommitments] = useState<boolean>(true);
 
-  // Period Selectors for Payroll & Karaneh
   const payrollPeriodsDesc = useMemo(() => {
     const set = new Set<string>();
     payrollList.forEach((p) => {
@@ -366,26 +1008,26 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
   const [selectedKaranehPeriod, setSelectedKaranehPeriod] = useState<string>('');
 
   useEffect(() => {
-    if (payrollPeriodsDesc.length > 0 && (!selectedPayrollPeriod || !payrollPeriodsDesc.includes(selectedPayrollPeriod))) {
+    if (
+      payrollPeriodsDesc.length > 0 &&
+      (!selectedPayrollPeriod || !payrollPeriodsDesc.includes(selectedPayrollPeriod))
+    ) {
       setSelectedPayrollPeriod(payrollPeriodsDesc[0]);
     }
   }, [payrollPeriodsDesc, selectedPayrollPeriod]);
 
   useEffect(() => {
-    if (karanehPeriodsDesc.length > 0 && (!selectedKaranehPeriod || !karanehPeriodsDesc.includes(selectedKaranehPeriod))) {
+    if (
+      karanehPeriodsDesc.length > 0 &&
+      (!selectedKaranehPeriod || !karanehPeriodsDesc.includes(selectedKaranehPeriod))
+    ) {
       setSelectedKaranehPeriod(karanehPeriodsDesc[0]);
     }
   }, [karanehPeriodsDesc, selectedKaranehPeriod]);
 
-  // Chart Display Modes
-  const [trendMode, setTrendMode] = useState<'total' | 'avg'>('total');
-  const [unitChartMode, setUnitChartMode] = useState<'total' | 'avg' | 'growth'>('total');
-  const [operatorViewTab, setOperatorViewTab] = useState<'titles' | 'roles' | 'submitters'>('titles');
-  const [operatorChartMode, setOperatorChartMode] = useState<'total' | 'avg' | 'growth'>('total');
   const [jobGroupMetric, setJobGroupMetric] = useState<'count' | 'salary'>('count');
   const [commitmentMetric, setCommitmentMetric] = useState<'count' | 'amount'>('count');
 
-  // Lookup Maps for Personnel attributes
   const personnelLookup = useMemo(() => {
     const byId = new Map<string, Personnel>();
     const byCode = new Map<string, Personnel>();
@@ -439,7 +1081,6 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
     [filteredPersonnel]
   );
 
-  // Filter Payroll & Karaneh respecting global dept / employment / status filters
   const filteredPayrollAll = useMemo(() => {
     return payrollList.filter((r) => {
       const code = String(r.personnelCode || '').trim();
@@ -470,7 +1111,6 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
     });
   }, [karanehList, personnelLookup, deptFilter, employmentFilter, statusFilter]);
 
-  // Active & Previous Period Records
   const activePayrollPeriod = selectedPayrollPeriod || payrollPeriodsDesc[0] || '';
   const prevPayrollPeriod = useMemo(() => {
     const idx = payrollPeriodsDesc.indexOf(activePayrollPeriod);
@@ -501,233 +1141,209 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
     [filteredKaranehAll, prevKaranehPeriod]
   );
 
-  // Top Compensation KPIs (Net Pay, Benefits, Karaneh, Operators)
-  const compensationKpis = useMemo(() => {
-    const currNet = currPayrollRecords.reduce((s, r) => s + Number(r.netPayable || 0), 0);
-    const prevNet = prevPayrollRecords.reduce((s, r) => s + Number(r.netPayable || 0), 0);
-    const avgNet = currPayrollRecords.length > 0 ? Math.round(currNet / currPayrollRecords.length) : 0;
-    const prevAvgNet = prevPayrollRecords.length > 0 ? Math.round(prevNet / prevPayrollRecords.length) : 0;
+  // Build 100% SEPARATE Payroll-based helper
+  const buildPayrollMetricDataset = (
+    domain: 'benefits' | 'net',
+    title: string,
+    subtitle: string,
+    accentHex: string,
+    secondaryHex: string,
+    getAmount: (r: PayrollRecord) => number
+  ): SingleMetricDataset => {
+    const currTotal = currPayrollRecords.reduce((s, r) => s + Number(getAmount(r) || 0), 0);
+    const prevTotal = prevPayrollRecords.reduce((s, r) => s + Number(getAmount(r) || 0), 0);
+    const currAvg = currPayrollRecords.length > 0 ? Math.round(currTotal / currPayrollRecords.length) : 0;
+    const prevAvg = prevPayrollRecords.length > 0 ? Math.round(prevTotal / prevPayrollRecords.length) : 0;
+    const hasPrev = Boolean(prevPayrollPeriod);
 
-    const currBenefits = currPayrollRecords.reduce((s, r) => s + Number(r.totalBenefits || 0), 0);
-    const prevBenefits = prevPayrollRecords.reduce((s, r) => s + Number(r.totalBenefits || 0), 0);
-    const avgBenefits = currPayrollRecords.length > 0 ? Math.round(currBenefits / currPayrollRecords.length) : 0;
-    const prevAvgBenefits = prevPayrollRecords.length > 0 ? Math.round(prevBenefits / prevPayrollRecords.length) : 0;
+    const unitRows = buildSingleMetricGroupRows(
+      currPayrollRecords,
+      prevPayrollRecords,
+      (r) => {
+        const matchedP = personnelLookup.byCode.get(String(r.personnelCode || '').trim());
+        return (r.department || matchedP?.department || r.workLocation || 'سایر واحدها').trim();
+      },
+      getAmount
+    );
 
-    const currKaraneh = currKaranehRecords.reduce((s, k) => s + Number(k.finalKaraneh || 0), 0);
-    const prevKaraneh = prevKaranehRecords.reduce((s, k) => s + Number(k.finalKaraneh || 0), 0);
-    const avgKaraneh = currKaranehRecords.length > 0 ? Math.round(currKaraneh / currKaranehRecords.length) : 0;
-    const prevAvgKaraneh = prevKaranehRecords.length > 0 ? Math.round(prevKaraneh / prevKaranehRecords.length) : 0;
-    const submittedKaranehCount = currKaranehRecords.filter((k) => k.status === 'submitted').length;
+    const roleTierRows = buildSingleMetricGroupRows(
+      currPayrollRecords,
+      prevPayrollRecords,
+      (r) => classifyPayrollRoleTier(r.position, r.jobTitle),
+      getAmount,
+      ROLE_TIER_ORDER
+    );
 
-    const currCombined = currNet + currKaraneh;
-    const prevCombined = prevNet + prevKaraneh;
-    const combinedHeadcount = Math.max(currPayrollRecords.length, currKaranehRecords.length);
-    const prevCombinedHeadcount = Math.max(prevPayrollRecords.length, prevKaranehRecords.length);
-    const avgCombined = combinedHeadcount > 0 ? Math.round(currCombined / combinedHeadcount) : 0;
-    const prevAvgCombined = prevCombinedHeadcount > 0 ? Math.round(prevCombined / prevCombinedHeadcount) : 0;
+    const opCurr = currPayrollRecords.filter(
+      (r) => classifyPayrollRoleTier(r.position, r.jobTitle) === 'اپراتور'
+    );
+    const opPrev = prevPayrollRecords.filter(
+      (r) => classifyPayrollRoleTier(r.position, r.jobTitle) === 'اپراتور'
+    );
+    const operatorTitleRows = buildSingleMetricGroupRows(
+      opCurr,
+      opPrev,
+      (r) => (r.position || r.jobTitle || 'اپراتور عمومی').trim(),
+      getAmount
+    );
+
+    const submitterRows = buildSingleMetricGroupRows(
+      currPayrollRecords,
+      prevPayrollRecords,
+      (r) => (r.updatedByName || r.updatedByUsername || 'ثبت اکسل / سامانه').trim(),
+      getAmount
+    );
+
+    const monthlyTrend = buildSingleMetricTrend(filteredPayrollAll, (r) => r.period, getAmount);
 
     return {
-      payrollCount: currPayrollRecords.length,
-      prevPayrollCount: prevPayrollRecords.length,
-      currNet,
-      prevNet,
-      netDiff: currNet - prevNet,
-      netGrowthPct: calcGrowthPct(currNet, prevNet),
-      avgNet,
-      prevAvgNet,
-      avgNetGrowthPct: calcGrowthPct(avgNet, prevAvgNet),
-
-      currBenefits,
-      prevBenefits,
-      benefitsDiff: currBenefits - prevBenefits,
-      benefitsGrowthPct: calcGrowthPct(currBenefits, prevBenefits),
-      avgBenefits,
-      prevAvgBenefits,
-      avgBenefitsGrowthPct: calcGrowthPct(avgBenefits, prevAvgBenefits),
-
-      karanehCount: currKaranehRecords.length,
-      prevKaranehCount: prevKaranehRecords.length,
-      submittedKaranehCount,
-      currKaraneh,
-      prevKaraneh,
-      karanehDiff: currKaraneh - prevKaraneh,
-      karanehGrowthPct: calcGrowthPct(currKaraneh, prevKaraneh),
-      avgKaraneh,
-      prevAvgKaraneh,
-      avgKaranehGrowthPct: calcGrowthPct(avgKaraneh, prevAvgKaraneh),
-
-      currCombined,
-      prevCombined,
-      combinedDiff: currCombined - prevCombined,
-      combinedGrowthPct: calcGrowthPct(currCombined, prevCombined),
-      avgCombined,
-      prevAvgCombined,
-      hasPrevPayroll: Boolean(prevPayrollPeriod),
-      hasPrevKaraneh: Boolean(prevKaranehPeriod),
+      domain,
+      title,
+      subtitle,
+      recordUnitLabel: 'فیش حقوق',
+      accentHex,
+      secondaryHex,
+      activePeriod: activePayrollPeriod,
+      prevPeriod: prevPayrollPeriod,
+      hasPrev,
+      count: currPayrollRecords.length,
+      prevCount: prevPayrollRecords.length,
+      currTotal,
+      prevTotal,
+      diff: currTotal - prevTotal,
+      growthPct: calcGrowthPct(currTotal, prevTotal),
+      currAvg,
+      prevAvg,
+      avgGrowthPct: calcGrowthPct(currAvg, prevAvg),
+      extraNote:
+        payrollPeriodsDesc.length === 0
+          ? 'برای مشاهده این تحلیل، جدول حقوق را بارگذاری کنید یا ثبت نمایید'
+          : 'نخستین دوره حقوقی ثبت‌شده',
+      topUnit: unitRows[0] || null,
+      monthlyTrend,
+      unitRows,
+      operatorTitleRows,
+      roleTierRows,
+      submitterRows,
     };
-  }, [currPayrollRecords, prevPayrollRecords, currKaranehRecords, prevKaranehRecords, prevPayrollPeriod, prevKaranehPeriod]);
+  };
 
-  // Multi-Period Monthly Trend (Chronological Ascending)
-  const monthlyTrendRows = useMemo(() => {
-    const periodSet = new Set<string>();
-    filteredPayrollAll.forEach((p) => {
-      if (p.period) periodSet.add(p.period);
-    });
-    filteredKaranehAll.forEach((k) => {
-      if (k.period) periodSet.add(k.period);
-    });
-    const sortedAsc = sortPeriodsAsc(Array.from(periodSet));
-
-    let prevNet = 0;
-    let prevBenefits = 0;
-    let prevKaraneh = 0;
-
-    return sortedAsc.map((period, idx) => {
-      const pRows = filteredPayrollAll.filter((r) => r.period === period);
-      const kRows = filteredKaranehAll.filter((k) => k.period === period);
-      const totalNet = pRows.reduce((s, r) => s + Number(r.netPayable || 0), 0);
-      const totalBenefits = pRows.reduce((s, r) => s + Number(r.totalBenefits || 0), 0);
-      const totalKaraneh = kRows.reduce((s, k) => s + Number(k.finalKaraneh || 0), 0);
-      const avgNet = pRows.length > 0 ? Math.round(totalNet / pRows.length) : 0;
-      const avgBenefits = pRows.length > 0 ? Math.round(totalBenefits / pRows.length) : 0;
-      const avgKaraneh = kRows.length > 0 ? Math.round(totalKaraneh / kRows.length) : 0;
-      const maxCount = Math.max(pRows.length, kRows.length);
-      const avgCombined = maxCount > 0 ? Math.round((totalNet + totalKaraneh) / maxCount) : 0;
-
-      const netGrowthPct = idx === 0 ? 0 : calcGrowthPct(totalNet, prevNet);
-      const benefitsGrowthPct = idx === 0 ? 0 : calcGrowthPct(totalBenefits, prevBenefits);
-      const karanehGrowthPct = idx === 0 ? 0 : calcGrowthPct(totalKaraneh, prevKaraneh);
-
-      prevNet = totalNet;
-      prevBenefits = totalBenefits;
-      prevKaraneh = totalKaraneh;
-
-      return {
-        period,
-        periodLabel: getPeriodLabel(period),
-        payrollCount: pRows.length,
-        totalNet,
-        avgNet,
-        netGrowthPct,
-        totalBenefits,
-        avgBenefits,
-        benefitsGrowthPct,
-        karanehCount: kRows.length,
-        totalKaraneh,
-        avgKaraneh,
-        karanehGrowthPct,
-        avgCombined,
-        totalNetM: toMillion(totalNet),
-        totalBenefitsM: toMillion(totalBenefits),
-        totalKaranehM: toMillion(totalKaraneh),
-        avgNetM: toMillion(avgNet),
-        avgBenefitsM: toMillion(avgBenefits),
-        avgKaranehM: toMillion(avgKaraneh),
-        avgCombinedM: toMillion(avgCombined),
-      };
-    });
-  }, [filteredPayrollAll, filteredKaranehAll]);
-
-  // Unit-Level Breakdown (خالص، مزایا، کارانه، میانگین و رشد/کاهش ماهانه)
-  const unitCompensationStats = useMemo(
+  // DATASET 1: ONLY Total Benefits (جمع مزایا)
+  const benefitsDataset = useMemo(
     () =>
-      buildCompensationGroupRows(
-        currPayrollRecords,
-        prevPayrollRecords,
-        currKaranehRecords,
-        prevKaranehRecords,
-        (r) => {
-          const matchedP = personnelLookup.byCode.get(String(r.personnelCode || '').trim());
-          return (r.department || matchedP?.department || r.workLocation || 'سایر واحدها').trim();
-        },
-        (k) => {
-          const matchedP =
-            personnelLookup.byId.get(k.personnelId) ||
-            personnelLookup.byCode.get(String(k.personnelCode || '').trim());
-          return (k.department || matchedP?.department || 'سایر واحدها').trim();
-        }
+      buildPayrollMetricDataset(
+        'benefits',
+        'جمع مزایا',
+        'رصد اختصاصی مجموع و میانگین مزایای پرداختی پرسنل در دوره‌های مختلف بر حسب میلیون ریال',
+        '#059669',
+        '#0d9488',
+        (r) => Number(r.totalBenefits || 0)
       ),
-    [currPayrollRecords, prevPayrollRecords, currKaranehRecords, prevKaranehRecords, personnelLookup]
+    [currPayrollRecords, prevPayrollRecords, filteredPayrollAll, activePayrollPeriod, prevPayrollPeriod, personnelLookup, payrollPeriodsDesc.length]
   );
 
-  // Role Tier Breakdown (مدیر، رئیس، مسئول، کارشناس، اپراتور، سایر رده‌ها)
-  const roleTierCompensationStats = useMemo(
-    () =>
-      buildCompensationGroupRows(
-        currPayrollRecords,
-        prevPayrollRecords,
-        currKaranehRecords,
-        prevKaranehRecords,
-        (r) => classifyPayrollRoleTier(r.position, r.jobTitle),
-        (k) => {
-          const matchedP =
-            personnelLookup.byId.get(k.personnelId) ||
-            personnelLookup.byCode.get(String(k.personnelCode || '').trim());
-          return classifyPayrollRoleTier(k.position || matchedP?.position, matchedP?.jobTitle);
-        },
-        ROLE_TIER_ORDER
-      ),
-    [currPayrollRecords, prevPayrollRecords, currKaranehRecords, prevKaranehRecords, personnelLookup]
-  );
-
-  // Dedicated Operator Titles Breakdown (اپراتورها بر اساس عنوان دقیق پست / شغل + رده اپراتوری)
-  const operatorTitlesCompensationStats = useMemo(() => {
-    const isOperatorPayroll = (r: PayrollRecord) =>
-      classifyPayrollRoleTier(r.position, r.jobTitle) === 'اپراتور';
-    const isOperatorKaraneh = (k: KaranehRecord) => {
+  // DATASET 2: ONLY Karaneh (کارانه)
+  const karanehDataset: SingleMetricDataset = useMemo(() => {
+    const getKarAmount = (k: KaranehRecord) => Number(k.finalKaraneh || 0);
+    const getKarDept = (k: KaranehRecord) => {
       const matchedP =
         personnelLookup.byId.get(k.personnelId) ||
         personnelLookup.byCode.get(String(k.personnelCode || '').trim());
-      return classifyPayrollRoleTier(k.position || matchedP?.position, matchedP?.jobTitle) === 'اپراتور';
+      return (k.department || matchedP?.department || 'سایر واحدها').trim();
+    };
+    const getKarRoleTier = (k: KaranehRecord) => {
+      const matchedP =
+        personnelLookup.byId.get(k.personnelId) ||
+        personnelLookup.byCode.get(String(k.personnelCode || '').trim());
+      return classifyPayrollRoleTier(k.position || matchedP?.position, matchedP?.jobTitle);
+    };
+    const getKarOpTitle = (k: KaranehRecord) => {
+      const matchedP =
+        personnelLookup.byId.get(k.personnelId) ||
+        personnelLookup.byCode.get(String(k.personnelCode || '').trim());
+      return (k.position || matchedP?.position || matchedP?.jobTitle || 'اپراتور عمومی').trim();
     };
 
-    const opCurrPayroll = currPayrollRecords.filter(isOperatorPayroll);
-    const opPrevPayroll = prevPayrollRecords.filter(isOperatorPayroll);
-    const opCurrKaraneh = currKaranehRecords.filter(isOperatorKaraneh);
-    const opPrevKaraneh = prevKaranehRecords.filter(isOperatorKaraneh);
+    const currTotal = currKaranehRecords.reduce((s, k) => s + getKarAmount(k), 0);
+    const prevTotal = prevKaranehRecords.reduce((s, k) => s + getKarAmount(k), 0);
+    const currAvg = currKaranehRecords.length > 0 ? Math.round(currTotal / currKaranehRecords.length) : 0;
+    const prevAvg = prevKaranehRecords.length > 0 ? Math.round(prevTotal / prevKaranehRecords.length) : 0;
+    const submittedCount = currKaranehRecords.filter((k) => k.status === 'submitted').length;
+    const hasPrev = Boolean(prevKaranehPeriod);
 
-    return buildCompensationGroupRows(
-      opCurrPayroll,
-      opPrevPayroll,
-      opCurrKaraneh,
-      opPrevKaraneh,
-      (r) => (r.position || r.jobTitle || 'اپراتور عمومی').trim(),
-      (k) => {
-        const matchedP =
-          personnelLookup.byId.get(k.personnelId) ||
-          personnelLookup.byCode.get(String(k.personnelCode || '').trim());
-        return (k.position || matchedP?.position || matchedP?.jobTitle || 'اپراتور عمومی').trim();
-      }
+    const unitRows = buildSingleMetricGroupRows(
+      currKaranehRecords,
+      prevKaranehRecords,
+      getKarDept,
+      getKarAmount
     );
-  }, [currPayrollRecords, prevPayrollRecords, currKaranehRecords, prevKaranehRecords, personnelLookup]);
 
-  // System Submitter / Data-Entry Operator Breakdown (ثبت‌کننده / تأییدکننده حقوق و کارانه)
-  const submitterCompensationStats = useMemo(
+    const roleTierRows = buildSingleMetricGroupRows(
+      currKaranehRecords,
+      prevKaranehRecords,
+      getKarRoleTier,
+      getKarAmount,
+      ROLE_TIER_ORDER
+    );
+
+    const opCurr = currKaranehRecords.filter((k) => getKarRoleTier(k) === 'اپراتور');
+    const opPrev = prevKaranehRecords.filter((k) => getKarRoleTier(k) === 'اپراتور');
+    const operatorTitleRows = buildSingleMetricGroupRows(opCurr, opPrev, getKarOpTitle, getKarAmount);
+
+    const submitterRows = buildSingleMetricGroupRows(
+      currKaranehRecords,
+      prevKaranehRecords,
+      (k) =>
+        (k.submittedByName || k.updatedByName || k.createdByName || k.updatedByUsername || 'ثبت کارانه واحد').trim(),
+      getKarAmount
+    );
+
+    const monthlyTrend = buildSingleMetricTrend(filteredKaranehAll, (k) => k.period, getKarAmount);
+
+    return {
+      domain: 'karaneh',
+      title: 'کارانه',
+      subtitle: 'رصد اختصاصی مجموع و میانگین کارانه پرسنل و اپراتورها در دوره‌های مختلف بر حسب میلیون ریال',
+      recordUnitLabel: 'نفر مشمول',
+      accentHex: '#0284c7',
+      secondaryHex: '#0d9488',
+      activePeriod: activeKaranehPeriod,
+      prevPeriod: prevKaranehPeriod,
+      hasPrev,
+      count: currKaranehRecords.length,
+      prevCount: prevKaranehRecords.length,
+      currTotal,
+      prevTotal,
+      diff: currTotal - prevTotal,
+      growthPct: calcGrowthPct(currTotal, prevTotal),
+      currAvg,
+      prevAvg,
+      avgGrowthPct: calcGrowthPct(currAvg, prevAvg),
+      extraNote: `${toPersianDigits(submittedCount)} ردیف ارسال نهایی شده`,
+      topUnit: unitRows[0] || null,
+      monthlyTrend,
+      unitRows,
+      operatorTitleRows,
+      roleTierRows,
+      submitterRows,
+    };
+  }, [currKaranehRecords, prevKaranehRecords, filteredKaranehAll, activeKaranehPeriod, prevKaranehPeriod, personnelLookup]);
+
+  // DATASET 3: ONLY Net Pay (خالص پرداختی)
+  const netPayDataset = useMemo(
     () =>
-      buildCompensationGroupRows(
-        currPayrollRecords,
-        prevPayrollRecords,
-        currKaranehRecords,
-        prevKaranehRecords,
-        (r) => (r.updatedByName || r.updatedByUsername || 'ورود اکسل / سامانه').trim(),
-        (k) => (k.submittedByName || k.updatedByName || k.createdByName || k.updatedByUsername || 'ثبت کارانه واحد').trim()
+      buildPayrollMetricDataset(
+        'net',
+        'خالص پرداختی',
+        'رصد اختصاصی مجموع و میانگین خالص پرداختی حقوق پرسنل در دوره‌های مختلف بر حسب میلیون ریال',
+        '#4338ca',
+        '#6d28d9',
+        (r) => Number(r.netPayable || 0)
       ),
-    [currPayrollRecords, prevPayrollRecords, currKaranehRecords, prevKaranehRecords]
+    [currPayrollRecords, prevPayrollRecords, filteredPayrollAll, activePayrollPeriod, prevPayrollPeriod, personnelLookup, payrollPeriodsDesc.length]
   );
 
-  const activeOperatorStats = useMemo(() => {
-    if (operatorViewTab === 'titles') return operatorTitlesCompensationStats;
-    if (operatorViewTab === 'roles') return roleTierCompensationStats;
-    return submitterCompensationStats;
-  }, [operatorViewTab, operatorTitlesCompensationStats, roleTierCompensationStats, submitterCompensationStats]);
-
-  // Operator overall summary KPI
-  const operatorTierRow = useMemo(
-    () => roleTierCompensationStats.find((r) => r.key === 'اپراتور') || null,
-    [roleTierCompensationStats]
-  );
-
-  // Existing Workforce & Commitments Analytics
+  // Workforce, Job Groups & Commitments
   const filteredCommitments = useMemo(() => {
     const isPersonnelFiltered = deptFilter !== 'all' || employmentFilter !== 'all' || statusFilter !== 'all';
     return commitments.filter((c) => {
@@ -946,12 +1562,18 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
     return [...nonZero].sort((a, b) => b.count - a.count)[0];
   }, [jobGroupStats]);
 
+  const activePeriodSummary =
+    sectionView === 'karaneh'
+      ? `دوره کارانه: ${activeKaranehPeriod ? getPeriodLabel(activeKaranehPeriod) : '—'}`
+      : sectionView === 'benefits' || sectionView === 'net'
+      ? `دوره حقوق: ${activePayrollPeriod ? getPeriodLabel(activePayrollPeriod) : '—'}`
+      : `پرسنل: ${toPersianDigits(filteredPersonnel.length)} نفر`;
+
   const filterSummaryText = [
     deptFilter === 'all' ? 'همه واحدها' : `واحد: ${deptFilter}`,
     employmentFilter === 'all' ? 'همه نوع استخدام' : `استخدام: ${employmentFilter}`,
     statusFilter === 'all' ? 'همه وضعیت‌ها' : `وضعیت: ${statusFilter}`,
-    activePayrollPeriod ? `حقوق: ${getPeriodLabel(activePayrollPeriod)}` : 'حقوق: —',
-    activeKaranehPeriod ? `کارانه: ${getPeriodLabel(activeKaranehPeriod)}` : 'کارانه: —',
+    activePeriodSummary,
   ].join(' · ');
 
   const handleResetFilters = () => {
@@ -962,6 +1584,59 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
     if (payrollPeriodsDesc[0]) setSelectedPayrollPeriod(payrollPeriodsDesc[0]);
     if (karanehPeriodsDesc[0]) setSelectedKaranehPeriod(karanehPeriodsDesc[0]);
   };
+
+  const toExcelBlock = (ds: SingleMetricDataset) => ({
+    periodLabel: ds.activePeriod ? getPeriodLabel(ds.activePeriod) : '—',
+    prevPeriodLabel: ds.prevPeriod ? getPeriodLabel(ds.prevPeriod) : '—',
+    count: ds.count,
+    currentTotal: ds.currTotal,
+    prevTotal: ds.prevTotal,
+    diffAmount: ds.diff,
+    growthPercent: ds.growthPct,
+    currentAvg: ds.currAvg,
+    prevAvg: ds.prevAvg,
+    unitRows: ds.unitRows.map((u) => ({
+      name: u.key,
+      count: u.count,
+      currTotal: u.currTotal,
+      prevTotal: u.prevTotal,
+      diff: u.diff,
+      growthPct: u.growthPct,
+      currAvg: u.currAvg,
+    })),
+    operatorTitleRows: ds.operatorTitleRows.map((o) => ({
+      name: o.key,
+      count: o.count,
+      currTotal: o.currTotal,
+      prevTotal: o.prevTotal,
+      growthPct: o.growthPct,
+      currAvg: o.currAvg,
+    })),
+    roleTierRows: ds.roleTierRows.map((r) => ({
+      name: r.key,
+      count: r.count,
+      currTotal: r.currTotal,
+      prevTotal: r.prevTotal,
+      growthPct: r.growthPct,
+      currAvg: r.currAvg,
+    })),
+    submitterRows: ds.submitterRows.map((s) => ({
+      name: s.key,
+      count: s.count,
+      currTotal: s.currTotal,
+      prevTotal: s.prevTotal,
+      growthPct: s.growthPct,
+      currAvg: s.currAvg,
+    })),
+    monthlyTrendRows: ds.monthlyTrend.map((t) => ({
+      periodLabel: t.periodLabel,
+      count: t.count,
+      total: t.total,
+      avg: t.avg,
+      diff: t.diff,
+      growthPct: t.growthPct,
+    })),
+  });
 
   const handleExportExcel = () => {
     exportSmartPersonnelReportToExcel({
@@ -995,182 +1670,172 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
         totalAmount: t.totalAmount,
       })),
       departmentBreakdown,
-      compensationAnalytics: {
-        payrollPeriodLabel: activePayrollPeriod ? getPeriodLabel(activePayrollPeriod) : '—',
-        prevPayrollPeriodLabel: prevPayrollPeriod ? getPeriodLabel(prevPayrollPeriod) : '—',
-        karanehPeriodLabel: activeKaranehPeriod ? getPeriodLabel(activeKaranehPeriod) : '—',
-        prevKaranehPeriodLabel: prevKaranehPeriod ? getPeriodLabel(prevKaranehPeriod) : '—',
-        summaryRows: [
-          {
-            metric: 'خالص پرداختی حقوق',
-            currentTotal: compensationKpis.currNet,
-            prevTotal: compensationKpis.prevNet,
-            diffAmount: compensationKpis.netDiff,
-            growthPercent: compensationKpis.netGrowthPct,
-            currentAvg: compensationKpis.avgNet,
-            prevAvg: compensationKpis.prevAvgNet,
-            count: compensationKpis.payrollCount,
-          },
-          {
-            metric: 'جمع مزایای حقوق',
-            currentTotal: compensationKpis.currBenefits,
-            prevTotal: compensationKpis.prevBenefits,
-            diffAmount: compensationKpis.benefitsDiff,
-            growthPercent: compensationKpis.benefitsGrowthPct,
-            currentAvg: compensationKpis.avgBenefits,
-            prevAvg: compensationKpis.prevAvgBenefits,
-            count: compensationKpis.payrollCount,
-          },
-          {
-            metric: 'کارانه نهایی پرسنل',
-            currentTotal: compensationKpis.currKaraneh,
-            prevTotal: compensationKpis.prevKaraneh,
-            diffAmount: compensationKpis.karanehDiff,
-            growthPercent: compensationKpis.karanehGrowthPct,
-            currentAvg: compensationKpis.avgKaraneh,
-            prevAvg: compensationKpis.prevAvgKaraneh,
-            count: compensationKpis.karanehCount,
-          },
-        ],
-        unitRows: unitCompensationStats.map((u) => ({
-          unitName: u.key,
-          payrollCount: u.payrollCount,
-          currNet: u.currNet,
-          prevNet: u.prevNet,
-          netGrowthPct: u.netGrowthPct,
-          avgNet: u.avgNet,
-          currBenefits: u.currBenefits,
-          prevBenefits: u.prevBenefits,
-          benefitsGrowthPct: u.benefitsGrowthPct,
-          avgBenefits: u.avgBenefits,
-          karanehCount: u.karanehCount,
-          currKaraneh: u.currKaraneh,
-          prevKaraneh: u.prevKaraneh,
-          karanehGrowthPct: u.karanehGrowthPct,
-          avgKaraneh: u.avgKaraneh,
-        })),
-        operatorTitleRows: operatorTitlesCompensationStats.map((o) => ({
-          title: o.key,
-          payrollCount: o.payrollCount,
-          currNet: o.currNet,
-          avgNet: o.avgNet,
-          netGrowthPct: o.netGrowthPct,
-          currBenefits: o.currBenefits,
-          avgBenefits: o.avgBenefits,
-          benefitsGrowthPct: o.benefitsGrowthPct,
-          karanehCount: o.karanehCount,
-          currKaraneh: o.currKaraneh,
-          avgKaraneh: o.avgKaraneh,
-          karanehGrowthPct: o.karanehGrowthPct,
-        })),
-        roleTierRows: roleTierCompensationStats.map((r) => ({
-          tier: r.key,
-          payrollCount: r.payrollCount,
-          currNet: r.currNet,
-          avgNet: r.avgNet,
-          netGrowthPct: r.netGrowthPct,
-          currBenefits: r.currBenefits,
-          avgBenefits: r.avgBenefits,
-          benefitsGrowthPct: r.benefitsGrowthPct,
-          karanehCount: r.karanehCount,
-          currKaraneh: r.currKaraneh,
-          avgKaraneh: r.avgKaraneh,
-          karanehGrowthPct: r.karanehGrowthPct,
-        })),
-        monthlyTrendRows: monthlyTrendRows.map((t) => ({
-          periodLabel: t.periodLabel,
-          payrollCount: t.payrollCount,
-          totalNet: t.totalNet,
-          avgNet: t.avgNet,
-          netGrowthPct: t.netGrowthPct,
-          totalBenefits: t.totalBenefits,
-          avgBenefits: t.avgBenefits,
-          benefitsGrowthPct: t.benefitsGrowthPct,
-          karanehCount: t.karanehCount,
-          totalKaraneh: t.totalKaraneh,
-          avgKaraneh: t.avgKaraneh,
-          karanehGrowthPct: t.karanehGrowthPct,
-        })),
-      },
+      benefitsAnalytics: toExcelBlock(benefitsDataset),
+      karanehAnalytics: toExcelBlock(karanehDataset),
+      netPayAnalytics: toExcelBlock(netPayDataset),
     });
   };
 
   const buildPrintableHtml = () => {
-    const unitCompRowsHtml = unitCompensationStats
-      .map(
-        (u, idx) => `
-      <tr>
-        <td>${toPersianDigits(idx + 1)}</td>
-        <td><b>${u.key}</b></td>
-        <td>${toPersianDigits(u.payrollCount)}</td>
-        <td>${formatRial(u.currNet)}</td>
-        <td>${formatRial(u.avgNet)}</td>
-        <td>${formatDeltaBadge(u.netGrowthPct, Boolean(prevPayrollPeriod))}</td>
-        <td>${formatRial(u.currBenefits)}</td>
-        <td>${formatRial(u.avgBenefits)}</td>
-        <td>${formatDeltaBadge(u.benefitsGrowthPct, Boolean(prevPayrollPeriod))}</td>
-        <td>${toPersianDigits(u.karanehCount)}</td>
-        <td>${formatRial(u.currKaraneh)}</td>
-        <td>${formatRial(u.avgKaraneh)}</td>
-        <td>${formatDeltaBadge(u.karanehGrowthPct, Boolean(prevKaranehPeriod))}</td>
-      </tr>`
-      )
-      .join('');
+    const activeDs: SingleMetricDataset | null =
+      sectionView === 'benefits'
+        ? benefitsDataset
+        : sectionView === 'karaneh'
+        ? karanehDataset
+        : sectionView === 'net'
+        ? netPayDataset
+        : null;
 
-    const opRowsHtml = activeOperatorStats
-      .map(
-        (o, idx) => `
-      <tr>
-        <td>${toPersianDigits(idx + 1)}</td>
-        <td><b>${o.key}</b></td>
-        <td>${toPersianDigits(o.payrollCount)}</td>
-        <td>${formatRial(o.currNet)}</td>
-        <td>${formatRial(o.avgNet)}</td>
-        <td>${formatDeltaBadge(o.netGrowthPct, Boolean(prevPayrollPeriod))}</td>
-        <td>${formatRial(o.currBenefits)}</td>
-        <td>${formatRial(o.avgBenefits)}</td>
-        <td>${formatRial(o.currKaraneh)}</td>
-        <td>${formatRial(o.avgKaraneh)}</td>
-        <td>${formatDeltaBadge(o.karanehGrowthPct, Boolean(prevKaranehPeriod))}</td>
-      </tr>`
-      )
-      .join('');
+    let reportTitle = 'گزارش هوشمند پرسنل، گروه‌های شغلی و تعهدات';
+    let bodyContentHtml = '';
 
-    const jgRowsHtml = jobGroupStats
-      .map(
-        (g, idx) => `
-      <tr>
-        <td>${toPersianDigits(idx + 1)}</td>
-        <td><b>${g.code}</b></td>
-        <td>${g.title}</td>
-        <td>${toPersianDigits(g.count)} نفر</td>
-        <td>${formatPercent(g.percent)}</td>
-        <td>${formatRial(g.avgSalary)}</td>
-        <td>${formatRial(g.totalSalary)}</td>
-      </tr>`
-      )
-      .join('');
+    if (activeDs) {
+      reportTitle = `گزارش اختصاصی آنالیز ${activeDs.title} (تفکیک واحد، اپراتور و روند ماهانه)`;
+      const unitHtml = activeDs.unitRows
+        .map(
+          (u, idx) => `
+          <tr>
+            <td>${toPersianDigits(idx + 1)}</td>
+            <td><b>${u.key}</b></td>
+            <td>${toPersianDigits(u.count)}</td>
+            <td>${formatRial(u.currTotal)}</td>
+            <td>${formatRial(u.currAvg)}</td>
+            <td>${activeDs.hasPrev ? formatRial(u.prevTotal) : '—'}</td>
+            <td>${activeDs.hasPrev ? `${u.diff > 0 ? '+' : ''}${formatRial(u.diff)}` : '—'}</td>
+            <td>${formatDeltaBadge(u.growthPct, activeDs.hasPrev)}</td>
+          </tr>`
+        )
+        .join('');
 
-    const csRowsHtml = commitmentStatusStats
-      .map(
-        (c, idx) => `
-      <tr>
-        <td>${toPersianDigits(idx + 1)}</td>
-        <td><b>${c.status}</b></td>
-        <td>${toPersianDigits(c.count)} فقره</td>
-        <td>${toPersianDigits(c.archivedCount)}</td>
-        <td>${formatPercent(c.percent)}</td>
-        <td>${formatRial(c.totalAmount)}</td>
-        <td>${formatRial(c.maxAllowed)}</td>
-      </tr>`
-      )
-      .join('');
+      const opHtml = activeDs.operatorTitleRows
+        .map(
+          (o, idx) => `
+          <tr>
+            <td>${toPersianDigits(idx + 1)}</td>
+            <td><b>${o.key}</b></td>
+            <td>${toPersianDigits(o.count)}</td>
+            <td>${formatRial(o.currTotal)}</td>
+            <td>${formatRial(o.currAvg)}</td>
+            <td>${activeDs.hasPrev ? formatRial(o.prevTotal) : '—'}</td>
+            <td>${formatDeltaBadge(o.growthPct, activeDs.hasPrev)}</td>
+          </tr>`
+        )
+        .join('');
+
+      const roleHtml = activeDs.roleTierRows
+        .map(
+          (r, idx) => `
+          <tr>
+            <td>${toPersianDigits(idx + 1)}</td>
+            <td><b>${r.key}</b></td>
+            <td>${toPersianDigits(r.count)}</td>
+            <td>${formatRial(r.currTotal)}</td>
+            <td>${formatRial(r.currAvg)}</td>
+            <td>${activeDs.hasPrev ? formatRial(r.prevTotal) : '—'}</td>
+            <td>${formatDeltaBadge(r.growthPct, activeDs.hasPrev)}</td>
+          </tr>`
+        )
+        .join('');
+
+      const trendHtml = activeDs.monthlyTrend
+        .map(
+          (t, idx) => `
+          <tr>
+            <td>${toPersianDigits(idx + 1)}</td>
+            <td><b>${t.periodLabel}</b></td>
+            <td>${toPersianDigits(t.count)}</td>
+            <td>${formatRial(t.total)}</td>
+            <td>${formatRial(t.avg)}</td>
+            <td>${idx === 0 ? '—' : `${t.diff > 0 ? '+' : ''}${formatRial(t.diff)}`}</td>
+            <td>${formatDeltaBadge(t.growthPct, idx > 0)}</td>
+          </tr>`
+        )
+        .join('');
+
+      bodyContentHtml = `
+        <div class="kpi-grid">
+          <div class="kpi"><span>مجموع ${activeDs.title}</span><b>${formatRial(activeDs.currTotal)}</b></div>
+          <div class="kpi"><span>میانگین سرانه هر نفر</span><b>${formatRial(activeDs.currAvg)}</b></div>
+          <div class="kpi"><span>میزان تغییر ماهانه</span><b>${formatDeltaBadge(activeDs.growthPct, activeDs.hasPrev)}</b></div>
+          <div class="kpi"><span>بیشترین واحد</span><b>${activeDs.topUnit ? `${activeDs.topUnit.key} (${formatRial(activeDs.topUnit.currAvg)})` : '—'}</b></div>
+        </div>
+        <h2>روند ماهانه ${activeDs.title}</h2>
+        <table>
+          <thead><tr><th>#</th><th>دوره</th><th>تعداد</th><th>مجموع</th><th>میانگین سرانه</th><th>تغییر ریالی</th><th>درصد رشد/کاهش</th></tr></thead>
+          <tbody>${trendHtml || '<tr><td colspan="7">داده‌ای یافت نشد</td></tr>'}</tbody>
+        </table>
+        <h2>تفکیک واحدهای سازمانی — ${activeDs.title}</h2>
+        <table>
+          <thead><tr><th>#</th><th>واحد</th><th>تعداد</th><th>مجموع جاری</th><th>میانگین سرانه</th><th>دوره قبل</th><th>اختلاف ریالی</th><th>رشد/کاهش</th></tr></thead>
+          <tbody>${unitHtml || '<tr><td colspan="8">داده‌ای یافت نشد</td></tr>'}</tbody>
+        </table>
+        <h2>تفکیک عناوین اپراتوری — ${activeDs.title}</h2>
+        <table>
+          <thead><tr><th>#</th><th>عنوان اپراتوری</th><th>تعداد</th><th>مجموع</th><th>میانگین سرانه</th><th>دوره قبل</th><th>رشد/کاهش</th></tr></thead>
+          <tbody>${opHtml || '<tr><td colspan="7">اپراتوری یافت نشد</td></tr>'}</tbody>
+        </table>
+        <h2>تفکیک رده‌های سازمانی — ${activeDs.title}</h2>
+        <table>
+          <thead><tr><th>#</th><th>رده سازمانی</th><th>تعداد</th><th>مجموع</th><th>میانگین سرانه</th><th>دوره قبل</th><th>رشد/کاهش</th></tr></thead>
+          <tbody>${roleHtml || '<tr><td colspan="7">داده‌ای یافت نشد</td></tr>'}</tbody>
+        </table>
+      `;
+    } else {
+      const jgRowsHtml = jobGroupStats
+        .map(
+          (g, idx) => `
+          <tr>
+            <td>${toPersianDigits(idx + 1)}</td>
+            <td><b>${g.code}</b></td>
+            <td>${g.title}</td>
+            <td>${toPersianDigits(g.count)} نفر</td>
+            <td>${formatPercent(g.percent)}</td>
+            <td>${formatRial(g.avgSalary)}</td>
+            <td>${formatRial(g.totalSalary)}</td>
+          </tr>`
+        )
+        .join('');
+
+      const csRowsHtml = commitmentStatusStats
+        .map(
+          (c, idx) => `
+          <tr>
+            <td>${toPersianDigits(idx + 1)}</td>
+            <td><b>${c.status}</b></td>
+            <td>${toPersianDigits(c.count)} فقره</td>
+            <td>${toPersianDigits(c.archivedCount)}</td>
+            <td>${formatPercent(c.percent)}</td>
+            <td>${formatRial(c.totalAmount)}</td>
+            <td>${formatRial(c.maxAllowed)}</td>
+          </tr>`
+        )
+        .join('');
+
+      bodyContentHtml = `
+        <div class="kpi-grid">
+          <div class="kpi"><span>کل پرسنل</span><b>${toPersianDigits(filteredPersonnel.length)} نفر</b></div>
+          <div class="kpi"><span>پرسنل فعال</span><b>${toPersianDigits(activePersonnelCount)} نفر</b></div>
+          <div class="kpi"><span>اسناد تعهدات</span><b>${toPersianDigits(filteredCommitments.length)} فقره</b></div>
+          <div class="kpi"><span>جمع مبلغ تعهدات</span><b>${formatRial(totalCommitmentsAmount)}</b></div>
+        </div>
+        <h2>توزیع پرسنل و حقوق پایه در گروه‌های شغلی</h2>
+        <table>
+          <thead><tr><th>ردیف</th><th>کد گروه</th><th>عنوان گروه شغلی</th><th>تعداد</th><th>سهم</th><th>میانگین پایه</th><th>مجموع پایه</th></tr></thead>
+          <tbody>${jgRowsHtml}</tbody>
+        </table>
+        <h2>وضعیت تعهدات و تضامین پرسنلی</h2>
+        <table>
+          <thead><tr><th>ردیف</th><th>وضعیت</th><th>تعداد فقره</th><th>بایگانی</th><th>سهم</th><th>مبلغ فعلی</th><th>سقف مجاز</th></tr></thead>
+          <tbody>${csRowsHtml}</tbody>
+        </table>
+      `;
+    }
 
     return `<!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <title>گزارش هوشمند پرسنل، کارانه و حقوق (خالص و جمع مزایا)</title>
+  <title>${reportTitle}</title>
   <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet" />
   <style>
     @page { size: A4 landscape; margin: 10mm; }
@@ -1193,39 +1858,14 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
 <body>
   <div class="hdr">
     <div>
-      <h1>گزارش هوشمند پرسنل، آنالیز کارانه و حقوق (خالص پرداختی و جمع مزایا)</h1>
+      <h1>${reportTitle}</h1>
       <p>محدوده گزارش: ${filterSummaryText}</p>
     </div>
     <div style="text-align:left; font-size:9.5px;">
       <div>تاریخ گزارش: <b>${new Date().toLocaleDateString('fa-IR')}</b></div>
     </div>
   </div>
-  <div class="kpi-grid">
-    <div class="kpi"><span>خالص پرداختی حقوق (${toPersianDigits(compensationKpis.payrollCount)} فیش)</span><b>${formatRial(compensationKpis.currNet)} (میانگین: ${formatRial(compensationKpis.avgNet)})</b></div>
-    <div class="kpi"><span>جمع مزایای حقوق (تغییر: ${formatDeltaBadge(compensationKpis.benefitsGrowthPct, compensationKpis.hasPrevPayroll)})</span><b>${formatRial(compensationKpis.currBenefits)} (میانگین: ${formatRial(compensationKpis.avgBenefits)})</b></div>
-    <div class="kpi"><span>کارانه نهایی (${toPersianDigits(compensationKpis.karanehCount)} نفر)</span><b>${formatRial(compensationKpis.currKaraneh)} (میانگین: ${formatRial(compensationKpis.avgKaraneh)})</b></div>
-    <div class="kpi"><span>نیروی انسانی و تعهدات</span><b>${toPersianDigits(filteredPersonnel.length)} نفر · ${formatRial(totalCommitmentsAmount)}</b></div>
-  </div>
-  <h2>آنالیز کارانه و حقوق بر اساس واحد سازمانی (خالص پرداختی، جمع مزایا، کارانه و درصد رشد/کاهش)</h2>
-  <table>
-    <thead><tr><th>#</th><th>واحد</th><th>فیش</th><th>خالص حقوق</th><th>میانگین خالص</th><th>رشد خالص</th><th>جمع مزایا</th><th>میانگین مزایا</th><th>رشد مزایا</th><th>تعداد کارانه</th><th>جمع کارانه</th><th>میانگین کارانه</th><th>رشد کارانه</th></tr></thead>
-    <tbody>${unitCompRowsHtml || '<tr><td colspan="13">داده‌ای یافت نشد</td></tr>'}</tbody>
-  </table>
-  <h2>آنالیز کارانه و حقوق بر اساس اپراتور / رده شغلی</h2>
-  <table>
-    <thead><tr><th>#</th><th>عنوان / اپراتور</th><th>فیش</th><th>خالص حقوق</th><th>میانگین خالص</th><th>رشد خالص</th><th>جمع مزایا</th><th>میانگین مزایا</th><th>جمع کارانه</th><th>میانگین کارانه</th><th>رشد کارانه</th></tr></thead>
-    <tbody>${opRowsHtml || '<tr><td colspan="11">داده‌ای یافت نشد</td></tr>'}</tbody>
-  </table>
-  <h2>توزیع پرسنل و حقوق پایه در گروه‌های شغلی</h2>
-  <table>
-    <thead><tr><th>ردیف</th><th>کد گروه</th><th>عنوان گروه شغلی</th><th>تعداد</th><th>سهم</th><th>میانگین پایه</th><th>مجموع پایه</th></tr></thead>
-    <tbody>${jgRowsHtml}</tbody>
-  </table>
-  <h2>وضعیت تعهدات و تضامین پرسنلی</h2>
-  <table>
-    <thead><tr><th>ردیف</th><th>وضعیت</th><th>تعداد فقره</th><th>بایگانی</th><th>سهم</th><th>مبلغ فعلی</th><th>سقف مجاز</th></tr></thead>
-    <tbody>${csRowsHtml}</tbody>
-  </table>
+  ${bodyContentHtml}
 </body>
 </html>`;
   };
@@ -1281,28 +1921,25 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `گزارش_هوشمند_پرسنل_حقوق_کارانه_${Date.now()}.html`;
+    a.download = `گزارش_هوشمند_${sectionView}_${Date.now()}.html`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const showCompensation = sectionView === 'all' || sectionView === 'compensation';
-  const showWorkforce = sectionView === 'all' || sectionView === 'workforce';
-
   return (
     <div className="space-y-6">
-      {/* Header & Smart Filter Bar */}
+      {/* Header & Separated Module Tabs */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4 no-print">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
               <BarChart3 className="w-5 h-5 text-indigo-600 shrink-0" />
               <h2 className="text-lg font-bold text-slate-900">
-                داشبورد گزارش‌گیری هوشمند پرسنل، کارانه و حقوق و دستمزد
+                داشبورد گزارش‌گیری هوشمند پرسنل
               </h2>
             </div>
             <p className="text-xs text-slate-500 mt-1 persian-num">
-              آنالیز خالص پرداختی، جمع مزایا و کارانه بر اساس واحد و اپراتور با بررسی کاهش/افزایش و میانگین · {filterSummaryText}
+              آنالیز کاملاً تفکیک‌شده جمع مزایا، کارانه، خالص پرداختی و وضعیت سرمایه انسانی بر اساس واحد و اپراتور · {filterSummaryText}
             </p>
           </div>
 
@@ -1313,7 +1950,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4" />
-                <span>خروجی اکسل جامع</span>
+                <span>خروجی اکسل تفکیک‌شده</span>
               </button>
             )}
             {canPrint && (
@@ -1323,7 +1960,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
                   className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>چاپ گزارش (A4)</span>
+                  <span>چاپ بخش فعال (A4)</span>
                 </button>
                 <button
                   onClick={handleDownloadHtml}
@@ -1338,32 +1975,49 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
           </div>
         </div>
 
-        {/* Section Navigation Switcher */}
+        {/* 4 Completely Separate Analytics Modules */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
-          <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl text-xs">
             <button
               type="button"
-              onClick={() => setSectionView('all')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                sectionView === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              onClick={() => setSectionView('benefits')}
+              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                sectionView === 'benefits'
+                  ? 'bg-emerald-600 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              نمای یکپارچه کامل
+              آنالیز جمع مزایا
             </button>
             <button
               type="button"
-              onClick={() => setSectionView('compensation')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                sectionView === 'compensation' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              onClick={() => setSectionView('karaneh')}
+              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                sectionView === 'karaneh'
+                  ? 'bg-sky-600 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              آنالیز کارانه و حقوق (خالص و مزایا · واحد و اپراتور)
+              آنالیز کارانه
+            </button>
+            <button
+              type="button"
+              onClick={() => setSectionView('net')}
+              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                sectionView === 'net'
+                  ? 'bg-indigo-600 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              آنالیز خالص پرداختی
             </button>
             <button
               type="button"
               onClick={() => setSectionView('workforce')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                sectionView === 'workforce' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                sectionView === 'workforce'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               پرسنل، گروه‌های شغلی و تعهدات
@@ -1371,8 +2025,8 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
           </div>
         </div>
 
-        {/* Interactive Filters */}
-        <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end text-xs">
+        {/* Contextual Interactive Filters */}
+        <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end text-xs">
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">
               <Filter className="w-3 h-3 inline ml-1 text-indigo-600" />
@@ -1423,49 +2077,63 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
             </select>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-              <Calendar className="w-3 h-3 inline ml-1 text-emerald-600" />
-              دوره مبنای حقوق:
-            </label>
-            <select
-              value={activePayrollPeriod}
-              onChange={(e) => setSelectedPayrollPeriod(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500 persian-num"
-            >
-              {payrollPeriodsDesc.length === 0 ? (
-                <option value="">بدون داده حقوق</option>
-              ) : (
-                payrollPeriodsDesc.map((p) => (
-                  <option key={p} value={p}>
-                    {getPeriodLabel(p)}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-              <Calendar className="w-3 h-3 inline ml-1 text-teal-600" />
-              دوره مبنای کارانه:
-            </label>
-            <select
-              value={activeKaranehPeriod}
-              onChange={(e) => setSelectedKaranehPeriod(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500 persian-num"
-            >
-              {karanehPeriodsDesc.length === 0 ? (
-                <option value="">بدون داده کارانه</option>
-              ) : (
-                karanehPeriodsDesc.map((p) => (
-                  <option key={p} value={p}>
-                    {getPeriodLabel(p)}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
+          {sectionView === 'karaneh' ? (
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <Calendar className="w-3 h-3 inline ml-1 text-sky-600" />
+                دوره مبنای کارانه:
+              </label>
+              <select
+                value={activeKaranehPeriod}
+                onChange={(e) => setSelectedKaranehPeriod(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-sky-500 persian-num"
+              >
+                {karanehPeriodsDesc.length === 0 ? (
+                  <option value="">بدون داده کارانه</option>
+                ) : (
+                  karanehPeriodsDesc.map((p) => (
+                    <option key={p} value={p}>
+                      {getPeriodLabel(p)}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+          ) : sectionView === 'benefits' || sectionView === 'net' ? (
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <Calendar className="w-3 h-3 inline ml-1 text-emerald-600" />
+                دوره مبنای حقوق:
+              </label>
+              <select
+                value={activePayrollPeriod}
+                onChange={(e) => setSelectedPayrollPeriod(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500 persian-num"
+              >
+                {payrollPeriodsDesc.length === 0 ? (
+                  <option value="">بدون داده حقوق</option>
+                ) : (
+                  payrollPeriodsDesc.map((p) => (
+                    <option key={p} value={p}>
+                      {getPeriodLabel(p)}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+          ) : (
+            <div className="flex items-center h-[38px] px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeArchivedCommitments}
+                  onChange={(e) => setIncludeArchivedCommitments(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded text-indigo-600"
+                />
+                <span>شامل تعهدات بایگانی‌شده</span>
+              </label>
+            </div>
+          )}
 
           <button
             onClick={handleResetFilters}
@@ -1478,579 +2146,25 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
       </div>
 
       {/* ===================================================================== */}
-      {/* SECTION A: COMPREHENSIVE KARANEH & PAYROLL ANALYTICS (UNIT & OPERATOR) */}
+      {/* 1. SEPARATE BENEFITS ANALYSIS                                         */}
       {/* ===================================================================== */}
-      {showCompensation && (
+      {sectionView === 'benefits' && <SingleMetricAnalysisView key="benefits" dataset={benefitsDataset} />}
+
+      {/* ===================================================================== */}
+      {/* 2. SEPARATE KARANEH ANALYSIS                                          */}
+      {/* ===================================================================== */}
+      {sectionView === 'karaneh' && <SingleMetricAnalysisView key="karaneh" dataset={karanehDataset} />}
+
+      {/* ===================================================================== */}
+      {/* 3. SEPARATE NET PAY ANALYSIS                                          */}
+      {/* ===================================================================== */}
+      {sectionView === 'net' && <SingleMetricAnalysisView key="net" dataset={netPayDataset} />}
+
+      {/* ===================================================================== */}
+      {/* 4. WORKFORCE, JOB GROUPS & COMMITMENTS ANALYTICS                      */}
+      {/* ===================================================================== */}
+      {sectionView === 'workforce' && (
         <div className="space-y-6">
-          {/* 4 Compensation KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between text-slate-500 text-xs">
-                <span>جمع خالص پرداختی حقوق</span>
-                <Wallet className="w-4 h-4 text-indigo-600" />
-              </div>
-              <div className="text-xl font-extrabold text-slate-900 tabular-nums persian-num">
-                {formatRial(compensationKpis.currNet)}
-              </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 persian-num">
-                <span>میانگین: <b className="text-slate-900">{formatRial(compensationKpis.avgNet)}</b></span>
-                <GrowthBadgeText pct={compensationKpis.netGrowthPct} hasPrev={compensationKpis.hasPrevPayroll} />
-              </div>
-              <div className="text-[10.5px] text-slate-500 tabular-nums persian-num">
-                {toPersianDigits(compensationKpis.payrollCount)} فیش حقوق ·{' '}
-                {compensationKpis.hasPrevPayroll
-                  ? `ماه قبل: ${formatRial(compensationKpis.prevNet)}`
-                  : 'بدون دوره قبل برای مقایسه'}
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between text-slate-500 text-xs">
-                <span>جمع کل مزایای حقوق</span>
-                <TrendingUp className="w-4 h-4 text-emerald-600" />
-              </div>
-              <div className="text-xl font-extrabold text-slate-900 tabular-nums persian-num">
-                {formatRial(compensationKpis.currBenefits)}
-              </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 persian-num">
-                <span>میانگین مزایا: <b className="text-slate-900">{formatRial(compensationKpis.avgBenefits)}</b></span>
-                <GrowthBadgeText pct={compensationKpis.benefitsGrowthPct} hasPrev={compensationKpis.hasPrevPayroll} />
-              </div>
-              <div className="text-[10.5px] text-slate-500 tabular-nums persian-num">
-                {compensationKpis.hasPrevPayroll
-                  ? `اختلاف ماه قبل: ${compensationKpis.benefitsDiff >= 0 ? '+' : ''}${formatRial(compensationKpis.benefitsDiff)}`
-                  : `نسبت مزایا به خالص: ${compensationKpis.currNet > 0 ? formatPercent((compensationKpis.currBenefits / compensationKpis.currNet) * 100) : '۰٪'}`}
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between text-slate-500 text-xs">
-                <span>جمع کارانه نهایی ({activeKaranehPeriod ? getPeriodLabel(activeKaranehPeriod) : '—'})</span>
-                <Award className="w-4 h-4 text-teal-600" />
-              </div>
-              <div className="text-xl font-extrabold text-slate-900 tabular-nums persian-num">
-                {formatRial(compensationKpis.currKaraneh)}
-              </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 persian-num">
-                <span>میانگین کارانه: <b className="text-slate-900">{formatRial(compensationKpis.avgKaraneh)}</b></span>
-                <GrowthBadgeText pct={compensationKpis.karanehGrowthPct} hasPrev={compensationKpis.hasPrevKaraneh} />
-              </div>
-              <div className="text-[10.5px] text-slate-500 tabular-nums persian-num">
-                {toPersianDigits(compensationKpis.karanehCount)} نفر مشمول · {toPersianDigits(compensationKpis.submittedKaranehCount)} ارسال نهایی
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between text-slate-500 text-xs">
-                <span>خلاصه دریافتی اپراتورها و کل جبران خدمت</span>
-                <UserCog className="w-4 h-4 text-violet-600" />
-              </div>
-              <div className="text-xl font-extrabold text-slate-900 tabular-nums persian-num">
-                {operatorTierRow && operatorTierRow.payrollCount > 0
-                  ? formatRial(operatorTierRow.avgNet)
-                  : formatRial(compensationKpis.avgCombined)}
-              </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 persian-num">
-                <span>
-                  {operatorTierRow && operatorTierRow.payrollCount > 0
-                    ? `میانگین خالص اپراتور (${toPersianDigits(operatorTierRow.payrollCount)} نفر)`
-                    : 'میانگین سرانه کل دریافتی'}
-                </span>
-                <GrowthBadgeText
-                  pct={operatorTierRow && operatorTierRow.payrollCount > 0 ? operatorTierRow.avgNetGrowthPct : compensationKpis.combinedGrowthPct}
-                  hasPrev={compensationKpis.hasPrevPayroll}
-                />
-              </div>
-              <div className="text-[10.5px] text-slate-500 tabular-nums persian-num">
-                مجموع خالص + کارانه: {formatRial(compensationKpis.currCombined)}
-              </div>
-            </div>
-          </div>
-
-          {/* 1. Multi-Period Monthly Trend Chart & Growth Table */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <BarChart3 className="w-4 h-4 text-indigo-600" />
-                  نمودار روند ماهانه کارانه، خالص پرداختی و جمع مزایا (بررسی کاهش و افزایش)
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  رصد تغییرات دوره‌ای مبالغ کل و میانگین سرانه دریافتی پرسنل بر حسب میلیون ریال
-                </p>
-              </div>
-              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setTrendMode('total')}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    trendMode === 'total' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
-                  }`}
-                >
-                  مجموع ریالی (م.ر)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTrendMode('avg')}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    trendMode === 'avg' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
-                  }`}
-                >
-                  میانگین سرانه هر نفر (م.ر)
-                </button>
-              </div>
-            </div>
-
-            <div className="h-72 w-full min-w-0" dir="ltr">
-              {monthlyTrendRows.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={monthlyTrendRows} margin={{ top: 10, right: 16, left: 4, bottom: 16 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis
-                      dataKey="periodLabel"
-                      tick={{ fill: '#334155', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                      axisLine={{ stroke: '#cbd5e1' }}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                      axisLine={false}
-                      tickLine={false}
-                      tickFormatter={(v) => toPersianDigits(v)}
-                    />
-                    <Tooltip content={<CustomPersianTooltip mode="million" />} />
-                    <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                    <Bar
-                      dataKey={trendMode === 'total' ? 'totalNetM' : 'avgNetM'}
-                      name={trendMode === 'total' ? 'خالص پرداختی حقوق (م.ر)' : 'میانگین خالص حقوق (م.ر)'}
-                      fill="#4338ca"
-                      radius={[5, 5, 0, 0]}
-                      maxBarSize={32}
-                    />
-                    <Bar
-                      dataKey={trendMode === 'total' ? 'totalBenefitsM' : 'avgBenefitsM'}
-                      name={trendMode === 'total' ? 'جمع مزایا (م.ر)' : 'میانگین مزایا (م.ر)'}
-                      fill="#059669"
-                      radius={[5, 5, 0, 0]}
-                      maxBarSize={32}
-                    />
-                    <Bar
-                      dataKey={trendMode === 'total' ? 'totalKaranehM' : 'avgKaranehM'}
-                      name={trendMode === 'total' ? 'کارانه نهایی (م.ر)' : 'میانگین کارانه (م.ر)'}
-                      fill="#0d9488"
-                      radius={[5, 5, 0, 0]}
-                      maxBarSize={32}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="avgCombinedM"
-                      name="میانگین سرانه کل دریافتی (م.ر)"
-                      stroke="#d97706"
-                      strokeWidth={2.5}
-                      dot={{ r: 3.5 }}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                  هنوز داده حقوق یا کارانه‌ای در سامانه برای رسم روند ماهانه ثبت نشده است.
-                </div>
-              )}
-            </div>
-
-            {monthlyTrendRows.length > 0 && (
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="w-full text-right text-xs min-w-[920px]">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                      <th className="py-2.5 px-3">دوره</th>
-                      <th className="py-2.5 px-3 text-center">تعداد فیش</th>
-                      <th className="py-2.5 px-3">جمع خالص حقوق</th>
-                      <th className="py-2.5 px-3">میانگین خالص</th>
-                      <th className="py-2.5 px-3 text-center">تغییر خالص</th>
-                      <th className="py-2.5 px-3">جمع مزایا</th>
-                      <th className="py-2.5 px-3">میانگین مزایا</th>
-                      <th className="py-2.5 px-3 text-center">تغییر مزایا</th>
-                      <th className="py-2.5 px-3">جمع کارانه</th>
-                      <th className="py-2.5 px-3">میانگین کارانه</th>
-                      <th className="py-2.5 px-3 text-center">تغییر کارانه</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {monthlyTrendRows.map((row, idx) => (
-                      <tr key={row.period} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap persian-num">{row.periodLabel}</td>
-                        <td className="py-2.5 px-3 text-center tabular-nums persian-num">{toPersianDigits(row.payrollCount)}</td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-800 tabular-nums persian-num">{formatRial(row.totalNet)}</td>
-                        <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">{formatRial(row.avgNet)}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <GrowthBadgeText pct={row.netGrowthPct} hasPrev={idx > 0} />
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-emerald-800 tabular-nums persian-num">{formatRial(row.totalBenefits)}</td>
-                        <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">{formatRial(row.avgBenefits)}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <GrowthBadgeText pct={row.benefitsGrowthPct} hasPrev={idx > 0} />
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-teal-800 tabular-nums persian-num">{formatRial(row.totalKaraneh)}</td>
-                        <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">{formatRial(row.avgKaraneh)}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <GrowthBadgeText pct={row.karanehGrowthPct} hasPrev={idx > 0} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* 2. Unit-by-Unit Analysis (خالص حقوق، جمع مزایا و کارانه) */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-indigo-600" />
-                  آنالیز کارانه، خالص حقوق و جمع مزایا به تفکیک واحد سازمانی
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5 persian-num">
-                  مقایسه مجموع، میانگین سرانه و درصد افزایش/کاهش هر واحد ({toPersianDigits(unitCompensationStats.length)} واحد)
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setUnitChartMode('total')}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    unitChartMode === 'total' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
-                  }`}
-                >
-                  جمع خالص، مزایا و کارانه
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUnitChartMode('avg')}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    unitChartMode === 'avg' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
-                  }`}
-                >
-                  میانگین سرانه واحدها
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUnitChartMode('growth')}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    unitChartMode === 'growth' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
-                  }`}
-                >
-                  درصد افزایش / کاهش (٪)
-                </button>
-              </div>
-            </div>
-
-            <div className="h-72 w-full min-w-0" dir="ltr">
-              {unitCompensationStats.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={unitCompensationStats.slice(0, 12)}
-                    margin={{ top: 10, right: 16, left: 4, bottom: 24 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis
-                      dataKey="key"
-                      tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
-                      axisLine={{ stroke: '#cbd5e1' }}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                      axisLine={false}
-                      tickLine={false}
-                      tickFormatter={(v) => toPersianDigits(v)}
-                    />
-                    <Tooltip
-                      content={
-                        <CustomPersianTooltip mode={unitChartMode === 'growth' ? 'percent' : 'million'} />
-                      }
-                    />
-                    <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                    {unitChartMode === 'total' && (
-                      <>
-                        <Bar dataKey="currNetM" name="جمع خالص حقوق (م.ر)" fill="#4338ca" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="currBenefitsM" name="جمع مزایا (م.ر)" fill="#059669" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="currKaranehM" name="جمع کارانه (م.ر)" fill="#0d9488" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      </>
-                    )}
-                    {unitChartMode === 'avg' && (
-                      <>
-                        <Bar dataKey="avgNetM" name="میانگین خالص حقوق (م.ر)" fill="#4338ca" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="avgBenefitsM" name="میانگین مزایا (م.ر)" fill="#059669" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="avgKaranehM" name="میانگین کارانه (م.ر)" fill="#0d9488" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      </>
-                    )}
-                    {unitChartMode === 'growth' && (
-                      <>
-                        <Bar dataKey="netGrowthPct" name="تغییر خالص حقوق (٪)" fill="#4338ca" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="benefitsGrowthPct" name="تغییر جمع مزایا (٪)" fill="#059669" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="karanehGrowthPct" name="تغییر کارانه (٪)" fill="#d97706" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      </>
-                    )}
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                  داده‌ای برای مقایسه واحدها در این دوره یافت نشد.
-                </div>
-              )}
-            </div>
-
-            {unitCompensationStats.length > 0 && (
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="w-full text-right text-xs min-w-[1060px]">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                      <th className="py-2.5 px-3 text-center w-10">ردیف</th>
-                      <th className="py-2.5 px-3">واحد سازمانی</th>
-                      <th className="py-2.5 px-3 text-center">فیش حقوق</th>
-                      <th className="py-2.5 px-3">جمع خالص حقوق</th>
-                      <th className="py-2.5 px-3">میانگین خالص</th>
-                      <th className="py-2.5 px-3 text-center">تغییر خالص</th>
-                      <th className="py-2.5 px-3">جمع مزایا</th>
-                      <th className="py-2.5 px-3">میانگین مزایا</th>
-                      <th className="py-2.5 px-3 text-center">تغییر مزایا</th>
-                      <th className="py-2.5 px-3 text-center">تعداد کارانه</th>
-                      <th className="py-2.5 px-3">جمع کارانه</th>
-                      <th className="py-2.5 px-3">میانگین کارانه</th>
-                      <th className="py-2.5 px-3 text-center">تغییر کارانه</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {unitCompensationStats.map((u, idx) => (
-                      <tr key={u.key} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">{toPersianDigits(idx + 1)}</td>
-                        <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">{u.key}</td>
-                        <td className="py-2.5 px-3 text-center tabular-nums persian-num">{toPersianDigits(u.payrollCount)}</td>
-                        <td className="py-2.5 px-3 font-semibold text-indigo-900 tabular-nums persian-num">{formatRial(u.currNet)}</td>
-                        <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">{formatRial(u.avgNet)}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <GrowthBadgeText pct={u.netGrowthPct} hasPrev={Boolean(prevPayrollPeriod)} />
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-emerald-800 tabular-nums persian-num">{formatRial(u.currBenefits)}</td>
-                        <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">{formatRial(u.avgBenefits)}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <GrowthBadgeText pct={u.benefitsGrowthPct} hasPrev={Boolean(prevPayrollPeriod)} />
-                        </td>
-                        <td className="py-2.5 px-3 text-center tabular-nums persian-num">{toPersianDigits(u.karanehCount)}</td>
-                        <td className="py-2.5 px-3 font-semibold text-teal-800 tabular-nums persian-num">{formatRial(u.currKaraneh)}</td>
-                        <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">{formatRial(u.avgKaraneh)}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <GrowthBadgeText pct={u.karanehGrowthPct} hasPrev={Boolean(prevKaranehPeriod)} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* 3. Operator-Level Deep Analytics (عنوان اپراتور / رده شغلی / کاربر ثبت‌کننده) */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <UserCog className="w-4 h-4 text-violet-600" />
-                  تحلیل تخصصی کارانه و حقوق بر اساس اپراتور (خالص، جمع مزایا، میانگین و رشد/کاهش)
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  بررسی دقیق در ۳ سطح: عناوین شغلی اپراتورها، ۵ رده سازمانی و اپراتورهای ثبت/تأییدکننده سامانه
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 no-print">
-                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setOperatorViewTab('titles')}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      operatorViewTab === 'titles' ? 'bg-white text-violet-700 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    عناوین اپراتوری ({toPersianDigits(operatorTitlesCompensationStats.length)})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOperatorViewTab('roles')}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      operatorViewTab === 'roles' ? 'bg-white text-violet-700 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    رده‌های سازمانی (اپراتور تا مدیر)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOperatorViewTab('submitters')}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      operatorViewTab === 'submitters' ? 'bg-white text-violet-700 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    اپراتور ثبت‌کننده سامانه ({toPersianDigits(submitterCompensationStats.length)})
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setOperatorChartMode('total')}
-                    className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      operatorChartMode === 'total' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    جمع
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOperatorChartMode('avg')}
-                    className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      operatorChartMode === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    میانگین
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOperatorChartMode('growth')}
-                    className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      operatorChartMode === 'growth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    رشد/کاهش ٪
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="h-72 w-full min-w-0" dir="ltr">
-              {activeOperatorStats.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={activeOperatorStats.slice(0, 12)}
-                    margin={{ top: 10, right: 16, left: 4, bottom: 24 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis
-                      dataKey="key"
-                      tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
-                      axisLine={{ stroke: '#cbd5e1' }}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                      axisLine={false}
-                      tickLine={false}
-                      tickFormatter={(v) => toPersianDigits(v)}
-                    />
-                    <Tooltip
-                      content={
-                        <CustomPersianTooltip mode={operatorChartMode === 'growth' ? 'percent' : 'million'} />
-                      }
-                    />
-                    <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                    {operatorChartMode === 'total' && (
-                      <>
-                        <Bar dataKey="currNetM" name="خالص حقوق (م.ر)" fill="#6d28d9" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="currBenefitsM" name="جمع مزایا (م.ر)" fill="#059669" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="currKaranehM" name="کارانه نهایی (م.ر)" fill="#0d9488" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      </>
-                    )}
-                    {operatorChartMode === 'avg' && (
-                      <>
-                        <Bar dataKey="avgNetM" name="میانگین خالص (م.ر)" fill="#6d28d9" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="avgBenefitsM" name="میانگین مزایا (م.ر)" fill="#059669" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="avgKaranehM" name="میانگین کارانه (م.ر)" fill="#0d9488" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      </>
-                    )}
-                    {operatorChartMode === 'growth' && (
-                      <>
-                        <Bar dataKey="netGrowthPct" name="تغییر خالص (٪)" fill="#6d28d9" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="benefitsGrowthPct" name="تغییر مزایا (٪)" fill="#059669" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                        <Bar dataKey="karanehGrowthPct" name="تغییر کارانه (٪)" fill="#d97706" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      </>
-                    )}
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                  {operatorViewTab === 'titles'
-                    ? 'در دوره فعلی ردیفی با عنوان شغلی «اپراتور» یافت نشد؛ برای مقایسه همه رده‌ها تب «رده‌های سازمانی» را بزنید.'
-                    : 'داده‌ای در این دسته‌بندی یافت نشد.'}
-                </div>
-              )}
-            </div>
-
-            {activeOperatorStats.length > 0 && (
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="w-full text-right text-xs min-w-[1060px]">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                      <th className="py-2.5 px-3 text-center w-10">ردیف</th>
-                      <th className="py-2.5 px-3">
-                        {operatorViewTab === 'titles'
-                          ? 'عنوان شغل / پست اپراتوری'
-                          : operatorViewTab === 'roles'
-                          ? 'رده سازمانی'
-                          : 'اپراتور ثبت / تأییدکننده'}
-                      </th>
-                      <th className="py-2.5 px-3 text-center">فیش حقوق</th>
-                      <th className="py-2.5 px-3">جمع خالص حقوق</th>
-                      <th className="py-2.5 px-3">میانگین خالص</th>
-                      <th className="py-2.5 px-3 text-center">رشد خالص</th>
-                      <th className="py-2.5 px-3">جمع مزایا</th>
-                      <th className="py-2.5 px-3">میانگین مزایا</th>
-                      <th className="py-2.5 px-3 text-center">رشد مزایا</th>
-                      <th className="py-2.5 px-3 text-center">تعداد کارانه</th>
-                      <th className="py-2.5 px-3">جمع کارانه</th>
-                      <th className="py-2.5 px-3">میانگین کارانه</th>
-                      <th className="py-2.5 px-3 text-center">رشد کارانه</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {activeOperatorStats.map((row, idx) => (
-                      <tr key={row.key} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">{toPersianDigits(idx + 1)}</td>
-                        <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">{row.key}</td>
-                        <td className="py-2.5 px-3 text-center tabular-nums persian-num">{toPersianDigits(row.payrollCount)}</td>
-                        <td className="py-2.5 px-3 font-semibold text-violet-900 tabular-nums persian-num">{formatRial(row.currNet)}</td>
-                        <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">{formatRial(row.avgNet)}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <GrowthBadgeText pct={row.netGrowthPct} hasPrev={Boolean(prevPayrollPeriod)} />
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-emerald-800 tabular-nums persian-num">{formatRial(row.currBenefits)}</td>
-                        <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">{formatRial(row.avgBenefits)}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <GrowthBadgeText pct={row.benefitsGrowthPct} hasPrev={Boolean(prevPayrollPeriod)} />
-                        </td>
-                        <td className="py-2.5 px-3 text-center tabular-nums persian-num">{toPersianDigits(row.karanehCount)}</td>
-                        <td className="py-2.5 px-3 font-semibold text-teal-800 tabular-nums persian-num">{formatRial(row.currKaraneh)}</td>
-                        <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">{formatRial(row.avgKaraneh)}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <GrowthBadgeText pct={row.karanehGrowthPct} hasPrev={Boolean(prevKaranehPeriod)} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* SECTION B: WORKFORCE, JOB GROUPS & COMMITMENTS ANALYTICS               */}
-      {/* ===================================================================== */}
-      {showWorkforce && (
-        <div className="space-y-6">
-          {/* Top 4 Workforce KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
               <div className="flex items-center justify-between text-slate-500 text-xs">
@@ -2101,22 +2215,12 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
               <div className="text-xl font-extrabold text-slate-900 tabular-nums persian-num">
                 {formatRial(totalCommitmentsAmount)}
               </div>
-              <div className="flex items-center justify-between text-[11px] text-slate-600 persian-num">
-                <span>حقوق پایه: {formatRial(totalBaseSalary)}</span>
-                <label className="inline-flex items-center gap-1 cursor-pointer select-none no-print">
-                  <input
-                    type="checkbox"
-                    checked={includeArchivedCommitments}
-                    onChange={(e) => setIncludeArchivedCommitments(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded text-indigo-600"
-                  />
-                  <span>با بایگانی</span>
-                </label>
+              <div className="text-[11px] text-slate-600 persian-num">
+                حقوق پایه کل: {formatRial(totalBaseSalary)}
               </div>
             </div>
           </div>
 
-          {/* Primary Charts Row: Job Groups Distribution (Bar + Pie) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -2253,7 +2357,6 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
             </div>
           </div>
 
-          {/* Secondary Charts Row: Commitments Status (Pie + Bar) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
               <div className="flex items-center justify-between gap-2">
@@ -2405,7 +2508,6 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
             </div>
           </div>
 
-          {/* Detailed Workforce Tables */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
               <div className="p-4 border-b border-slate-100 flex items-center justify-between">

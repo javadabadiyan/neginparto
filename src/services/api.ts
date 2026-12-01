@@ -1813,12 +1813,16 @@ export const api = {
     if (engine === 'indexeddb') return null;
     if (engine === 'cloudflare') {
       const cfUrl = getCloudflareApiUrl();
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
       try {
         const res = await fetch(`${cfUrl}/api/sync-version`, {
           method: 'GET',
           headers: getHeaders(false),
           cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
         });
+        if (timer) clearTimeout(timer);
         const text = await res.text().catch(() => '');
         let json: any = null;
         try {
@@ -1846,13 +1850,23 @@ export const api = {
         }
         if (res.status === 404) {
           // Fallback to /health on older Worker deployments
-          const hRes = await fetch(`${cfUrl}/api/health`, { cache: 'no-store' });
-          const hJson: any = await hRes.json().catch(() => null);
-          if (hJson?.syncVersion) {
-            return { syncVersion: String(hJson.syncVersion) };
+          const hController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const hTimer = hController ? setTimeout(() => hController.abort(), 8000) : null;
+          try {
+            const hRes = await fetch(`${cfUrl}/api/health`, {
+              cache: 'no-store',
+              ...(hController ? { signal: hController.signal } : {}),
+            });
+            const hJson: any = await hRes.json().catch(() => null);
+            if (hJson?.syncVersion) {
+              return { syncVersion: String(hJson.syncVersion) };
+            }
+          } finally {
+            if (hTimer) clearTimeout(hTimer);
           }
         }
       } catch (err: any) {
+        if (timer) clearTimeout(timer);
         if (err?.code === 'D1_QUOTA_EXCEEDED') throw err;
         return null;
       }
@@ -1907,8 +1921,8 @@ export const api = {
 
     if (engine === 'cloudflare') {
       const json = await callBackend(wantLite ? '/bootstrap?lite=1' : '/bootstrap', {
-        timeoutMs: wantLite ? 11000 : 45000,
-        retries: wantLite ? 0 : 2,
+        timeoutMs: wantLite ? 26000 : 45000,
+        retries: wantLite ? 1 : 2,
       });
 
       let d: any = null;
@@ -1924,8 +1938,7 @@ export const api = {
       } else if (json?.status === 401 || json?.status === 403) {
         throw new Error(json?.message || 'نشست کاربری معتبر نیست.');
       } else if (json?.status !== 404) {
-        // Permission-aware resilient fallback: skip endpoints the signed-in user has no permission to read,
-        // and defer /karaneh/unit-personnel to lazy post-paint loading in App.tsx.
+        // Permission-aware resilient fallback executed in compact batches of 3 to avoid saturating browser/worker connections
         let storedUser: any = null;
         try {
           const rawUser = localStorage.getItem('hr_current_user');
@@ -1944,19 +1957,24 @@ export const api = {
         const canKaranehAny = can('karaneh', 'view') || can('finalKaraneh', 'view');
         const canMiningAny = can('ceoDashboard', 'view') || can('unitOperations', 'view');
         const emptyOk = () => Promise.resolve({ success: true, data: [], total: 0 });
+        const fbOpts = { timeoutMs: 22000, retries: 1 };
 
-        const [sRes, pRes, kRes, kpRes, jgRes, jcRes, cRes, mvRes, mmRes, urRes, uRes] = await Promise.allSettled([
-          callBackend('/database/status', { timeoutMs: 14000, retries: 1 }),
-          can('personnel') ? callBackend('/personnel?lite=1&limit=80&offset=0', { timeoutMs: 14000, retries: 1 }) : emptyOk(),
-          canKaranehAny ? callBackend('/karaneh?limit=100&offset=0', { timeoutMs: 14000, retries: 1 }) : emptyOk(),
-          emptyOk(),
-          can('jobGroups') ? callBackend('/job-groups', { timeoutMs: 14000, retries: 1 }) : emptyOk(),
-          can('jobGroups') ? callBackend('/job-classifications?limit=80&offset=0', { timeoutMs: 14000, retries: 1 }) : emptyOk(),
-          can('commitments') ? callBackend('/commitments?limit=80&offset=0', { timeoutMs: 14000, retries: 1 }) : emptyOk(),
-          canMiningAny ? callBackend('/mining-volumes', { timeoutMs: 14000, retries: 1 }) : emptyOk(),
-          canMiningAny ? callBackend('/mining-machinery', { timeoutMs: 14000, retries: 1 }) : emptyOk(),
-          canMiningAny ? callBackend('/unit-reports?limit=80&offset=0', { timeoutMs: 14000, retries: 1 }) : emptyOk(),
-          can('users') ? callBackend('/users', { timeoutMs: 14000, retries: 1 }) : emptyOk(),
+        const [sRes, pRes, kRes] = await Promise.allSettled([
+          callBackend('/database/status', fbOpts),
+          can('personnel') ? callBackend('/personnel?lite=1&limit=80&offset=0', fbOpts) : emptyOk(),
+          canKaranehAny ? callBackend('/karaneh?limit=100&offset=0', fbOpts) : emptyOk(),
+        ]);
+        const kpRes: PromiseSettledResult<any> = { status: 'fulfilled', value: { success: true, data: [], total: 0 } };
+        const [jgRes, jcRes, cRes, uRes] = await Promise.allSettled([
+          can('jobGroups') ? callBackend('/job-groups', fbOpts) : emptyOk(),
+          can('jobGroups') ? callBackend('/job-classifications?limit=80&offset=0', fbOpts) : emptyOk(),
+          can('commitments') ? callBackend('/commitments?limit=80&offset=0', fbOpts) : emptyOk(),
+          can('users') ? callBackend('/users', fbOpts) : emptyOk(),
+        ]);
+        const [mvRes, mmRes, urRes] = await Promise.allSettled([
+          canMiningAny ? callBackend('/mining-volumes', fbOpts) : emptyOk(),
+          canMiningAny ? callBackend('/mining-machinery', fbOpts) : emptyOk(),
+          canMiningAny ? callBackend('/unit-reports?limit=80&offset=0', fbOpts) : emptyOk(),
         ]);
 
         const okVal = (r: PromiseSettledResult<any>) =>

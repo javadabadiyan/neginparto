@@ -36,7 +36,7 @@ import {
 } from './types';
 import { normalizePermissions, getFullAdminPermissions, getFirstAccessibleTab, isCeoExecutiveUser } from './utils/permissions';
 import { isUnitOperationsTabId, isUnitTabPermitted, getFirstAccessibleUnitTab } from './utils/unitCatalog';
-import { getCachedSnapshot, saveCachedSnapshot, clearCachedSnapshot } from './services/clientCache';
+import { getCachedSnapshot, saveCachedSnapshot } from './services/clientCache';
 import { buildEditorStamp } from './utils/audit';
 import { toEnglishDigits } from './utils/persian';
 import { parseYearMonthToPeriod } from './utils/payrollColumns';
@@ -369,8 +369,8 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    const prevUid = loadedForUserIdRef.current;
-    if (prevUid) void clearCachedSnapshot(prevUid);
+    // Keep per-user IndexedDB snapshot across automatic 2-hour session expiries so daily re-logins
+    // render instantaneously from local cache and only perform a 1-row /sync-version check.
     resetWorkspaceState();
     setCurrentUser(null);
     setActiveTab('dashboard');
@@ -552,7 +552,28 @@ export default function App() {
         onFirstPaint: (firstBundle) => {
           if (loadedForUserIdRef.current !== activeUserId || (isBatchImportActive() && !force)) return;
           firstPaintApplied = true;
-          applyBundleToState(firstBundle, useLiteFirst && payrollList.length > 0);
+          const keepCachedPayroll =
+            useLiteFirst &&
+            (firstBundle.payroll || []).length === 0 &&
+            Array.isArray(cachedSnap?.bundle?.payroll) &&
+            cachedSnap.bundle.payroll.length > 0;
+          applyBundleToState(firstBundle, useLiteFirst && (payrollList.length > 0 || keepCachedPayroll));
+          if (keepCachedPayroll && payrollList.length === 0) {
+            setPayrollList(cachedSnap!.bundle.payroll);
+          }
+          if (activeUserId && !cachedSnap?.bundle) {
+            const firstSync = String(
+              firstBundle.syncVersion || (firstBundle.dbStatus as any)?.syncVersion || Date.now()
+            );
+            void saveCachedSnapshot({
+              userId: activeUserId,
+              syncVersion: firstSync,
+              savedAt: Date.now(),
+              hasFullDocs: false,
+              hasFullPayroll: (firstBundle.payroll || []).length > 0,
+              bundle: firstBundle,
+            });
+          }
           if (!firstBundle.partialErrors?.length) {
             setSyncError(null);
           }
@@ -577,8 +598,19 @@ export default function App() {
         !bundle.isLite &&
         Boolean(bundle.personnel?.some((p: any) => Boolean(p.nationalCardImage || p.shenasnamehPages?.length)));
 
+      const cachedPayrollFallback =
+        useLiteFirst &&
+        (bundle.payroll || []).length === 0 &&
+        Array.isArray(cachedSnap?.bundle?.payroll) &&
+        cachedSnap.bundle.payroll.length > 0
+          ? cachedSnap.bundle.payroll
+          : null;
+
       if (!firstPaintApplied) {
-        applyBundleToState(bundle, useLiteFirst && payrollList.length > 0);
+        applyBundleToState(bundle, useLiteFirst && (payrollList.length > 0 || Boolean(cachedPayrollFallback)));
+        if (cachedPayrollFallback && payrollList.length === 0) {
+          setPayrollList(cachedPayrollFallback);
+        }
       } else {
         setPersonnelList(bundle.personnel || []);
         setKaranehList(bundle.karaneh || []);
@@ -591,15 +623,27 @@ export default function App() {
         hasLoadedOnceRef.current = true;
       }
 
-      if (activeUserId && !bundle.partialErrors?.length) {
-        const resolvedSync = String(bundle.syncVersion || (bundle.dbStatus as any)?.syncVersion || Date.now());
+      const hasAnyCachedUsefulData =
+        (bundle.personnel?.length || 0) > 0 ||
+        (bundle.karaneh?.length || 0) > 0 ||
+        (bundle.payroll?.length || 0) > 0 ||
+        (bundle.unitReports?.length || 0) > 0 ||
+        (bundle.users?.length || 0) > 0;
+
+      if (activeUserId && (!bundle.partialErrors?.length || hasAnyCachedUsefulData)) {
+        const resolvedSync = String(
+          bundle.syncVersion || (bundle.dbStatus as any)?.syncVersion || Date.now()
+        );
+        const mergedBundleForCache = cachedPayrollFallback
+          ? { ...bundle, payroll: cachedPayrollFallback }
+          : bundle;
         void saveCachedSnapshot({
           userId: activeUserId,
-          syncVersion: resolvedSync,
+          syncVersion: bundle.partialErrors?.length ? `${resolvedSync}-partial` : resolvedSync,
           savedAt: Date.now(),
           hasFullDocs: hasLoadedFullDocsRef.current,
-          hasFullPayroll: !bundle.isLite && (bundle.payroll || []).length > 0,
-          bundle,
+          hasFullPayroll: Boolean(cachedPayrollFallback) || (!bundle.isLite && (bundle.payroll || []).length > 0),
+          bundle: mergedBundleForCache,
         });
       }
 
@@ -673,16 +717,16 @@ export default function App() {
     }
   }, [currentUser, activeTab]);
 
-  // Lazy-load full payroll slice ONLY when user navigates to payroll or ceo-dashboard and payrollList is still empty
+  // Lazy-load full payroll slice ONLY when user navigates to payroll, ceo-dashboard, or smart-dashboard and payrollList is still empty
   useEffect(() => {
     if (!currentUser?.id || isBatchImportActive()) return;
-    if (activeTab !== 'payroll' && activeTab !== 'ceo-dashboard') return;
+    if (activeTab !== 'payroll' && activeTab !== 'ceo-dashboard' && activeTab !== 'smart-dashboard') return;
     if (payrollList.length > 0) return;
     if (Number(dbStatus?.totalPayrollRecords || 0) <= 0) return;
     const isAdmin = currentUser.role === 'super_admin' || currentUser.username === 'javadabadiyan';
     const isCeoExec = isCeoExecutiveUser(currentUser);
     const perms = isAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions);
-    if (!isAdmin && !isCeoExec && !perms.payroll?.view && !perms.ceoDashboard?.view) return;
+    if (!isAdmin && !isCeoExec && !perms.payroll?.view && !perms.ceoDashboard?.view && !perms.smartDashboard?.view) return;
     const uid = currentUser.id;
     api.getPayroll()
       .then(async (payData) => {
@@ -1052,8 +1096,8 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    const prevUid = loadedForUserIdRef.current;
-    if (prevUid) void clearCachedSnapshot(prevUid);
+    // Note: Cached snapshot in IndexedDB is strictly keyed by authenticated userId and is only hydrated
+    // after server authentication succeeds; retaining it prevents full D1 cold downloads on next-day login.
     lockGitHubSession();
     githubAutoPulledRef.current = false;
     resetWorkspaceState();

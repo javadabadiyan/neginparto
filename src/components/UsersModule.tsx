@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Shield,
   Plus,
@@ -71,6 +71,7 @@ interface UsersModuleProps {
   granularPermissions?: GranularUsersPermissions;
   canViewUsers?: boolean;
   canViewSecurityLogs?: boolean;
+  extraUnitNames?: string[];
   onRefreshData?: () => Promise<void> | void;
   isRefreshing?: boolean;
 }
@@ -112,9 +113,14 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
   granularPermissions,
   canViewUsers = true,
   canViewSecurityLogs = false,
+  extraUnitNames = [],
   onRefreshData,
   isRefreshing = false
 }) => {
+  const allUnitCatalogEntries = useMemo(
+    () => getAccessibleUnitCatalogEntries(undefined, true, extraUnitNames),
+    [extraUnitNames]
+  );
   const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'javadabadiyan';
   const showUsersTab = isSuperAdmin || canViewUsers;
   const showSecurityTab = isSuperAdmin || canViewSecurityLogs;
@@ -1396,6 +1402,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                         {Array.from(
                           new Set([
                             ...COMPANY_KARANEH_UNITS,
+                            ...extraUnitNames,
                             ...(formData.permissions.karaneh?.allowedUnits || [])
                           ])
                         ).map(unitName => {
@@ -1859,7 +1866,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                           </span>
                           <span className="text-[10px] text-slate-500 mr-2">
                             {(formData.permissions.unitOperations?.allowedUnits?.length || 0) === 0
-                              ? 'در حالت انتخاب‌نشده، کاربر به تمام ۱۳ صفحه مجزای واحدها دسترسی دارد.'
+                              ? `در حالت انتخاب‌نشده، کاربر به تمام ${toPersianDigits(allUnitCatalogEntries.length)} صفحه مجزای واحدها دسترسی دارد.`
                               : `${toPersianDigits(formData.permissions.unitOperations?.allowedUnits?.length || 0)} واحد انتخاب شده است — کاربر فقط زیرمنوی همین واحد(ها) را می‌بیند.`}
                           </span>
                         </div>
@@ -1875,7 +1882,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-                        {MINING_UNITS_CATALOG.map(unit => {
+                        {allUnitCatalogEntries.map(unit => {
                           const isChecked = Boolean(
                             formData.permissions.unitOperations?.allowedUnits?.includes(unit.unitName)
                           );

@@ -42,7 +42,8 @@ import {
 } from '../types';
 import { formatRial, toPersianDigits, getPeriodLabel } from '../utils/persian';
 import { exportCeoSectionToExcel } from '../utils/excel';
-import { unitNamesMatch } from '../utils/unitCatalog';
+import { unitNamesMatch, resolveCanonicalUnitCatalogEntry } from '../utils/unitCatalog';
+import { getUnitWorkProfile } from '../utils/unitWorkTemplates';
 import { CeoPrintModal, CeoPrintSectionPayload, SectionActionButtons } from './CeoPrintModal';
 
 export interface MiningUnitCatalogEntry {
@@ -199,6 +200,8 @@ export interface AggregatedMiningUnit {
   netMillion: number;
   karanehMillion: number;
   overtimeMillion: number;
+  isFromKaraneh: boolean;
+  workHighlights: string[];
 }
 
 const normalizeMatchText = (val?: string) =>
@@ -283,6 +286,8 @@ const createEmptyUnitBucket = (
   netMillion: 0,
   karanehMillion: 0,
   overtimeMillion: 0,
+  isFromKaraneh: false,
+  workHighlights: [],
 });
 
 export function buildMiningUnitsBreakdown(params: {
@@ -320,15 +325,17 @@ export function buildMiningUnitsBreakdown(params: {
   });
 
   const ensureDynamicUnit = (deptName: string): AggregatedMiningUnit => {
-    const key = `custom:${normalizeMatchText(deptName)}`;
+    const cleanName = deptName.trim();
+    const key = `custom:${normalizeMatchText(cleanName)}`;
     if (!map.has(key)) {
+      const profile = getUnitWorkProfile(cleanName);
       map.set(
         key,
         createEmptyUnitBucket(
           key,
-          deptName.trim(),
-          'سایر واحدهای ثبت‌شده در پایگاه داده',
-          `واحد سازمانی ثبت‌شده با عنوان «${deptName.trim()}» در پرونده پرسنل، فیش‌های حقوقی یا گزارش‌های اکسل واحدها`,
+          cleanName,
+          profile.category || 'واحد اختصاصی ثبت‌شده در کارانه و پایگاه داده',
+          profile.dutySummary,
           false
         )
       );
@@ -336,7 +343,37 @@ export function buildMiningUnitsBreakdown(params: {
     return map.get(key)!;
   };
 
+  // Preserve distinct Karaneh / unit-report department names so they are never swallowed into broad generic buckets
+  const explicitDynamicNorms = new Map<string, string>();
+  [...currKaranehRecords, ...prevKaranehRecords].forEach((k) => {
+    const clean = String(k.department || '').trim();
+    if (!clean || resolveCanonicalUnitCatalogEntry(clean)) return;
+    const norm = normalizeMatchText(clean);
+    if (norm && !explicitDynamicNorms.has(norm)) {
+      explicitDynamicNorms.set(norm, clean);
+      ensureDynamicUnit(clean);
+    }
+  });
+  unitReports.forEach((ur) => {
+    const clean = String(ur.unitName || '').trim();
+    if (!clean || resolveCanonicalUnitCatalogEntry(clean)) return;
+    const norm = normalizeMatchText(clean);
+    if (norm && !explicitDynamicNorms.has(norm)) {
+      explicitDynamicNorms.set(norm, clean);
+      ensureDynamicUnit(clean);
+    }
+  });
+
   const resolveBucket = (dept?: string, loc?: string, job?: string): AggregatedMiningUnit | null => {
+    const cleanDept = String(dept || '').trim();
+    if (cleanDept) {
+      const canonical = resolveCanonicalUnitCatalogEntry(cleanDept);
+      if (canonical && map.has(canonical.id)) return map.get(canonical.id)!;
+      const dynNorm = normalizeMatchText(cleanDept);
+      if (explicitDynamicNorms.has(dynNorm)) {
+        return ensureDynamicUnit(explicitDynamicNorms.get(dynNorm)!);
+      }
+    }
     const matched = resolveMiningUnitCatalog(dept, loc, job);
     if (matched) return map.get(matched.id)!;
     const fallbackName = (dept || loc || '').trim();
@@ -551,6 +588,28 @@ export function buildMiningUnitsBreakdown(params: {
         ? 'مطلوب'
         : 'نیازمند پیگیری';
 
+      const workHighlights: string[] = [];
+      u.unitReports.slice(0, 3).forEach((ur) => {
+        const snippet = ur.notes?.trim()
+          ? `${ur.metricName}: ${ur.notes.trim()}`
+          : `${ur.metricName} (${toPersianDigits(ur.actualValue)} ${ur.unitLabel || ''})`;
+        if (snippet && !workHighlights.includes(snippet)) workHighlights.push(snippet);
+      });
+      if (workHighlights.length < 3) {
+        u.volumeRecords.slice(0, 2).forEach((v) => {
+          const snippet = `${v.activityType} - ${v.metricTitle} (${toPersianDigits(v.volumeValue)} ${v.unitLabel})`;
+          if (!workHighlights.includes(snippet)) workHighlights.push(snippet);
+        });
+      }
+      if (workHighlights.length < 3 && u.machineryRecords.length > 0) {
+        const broken = u.machineryRecords.filter((m) => m.status !== 'آماده به کار');
+        if (broken.length > 0) {
+          workHighlights.push(`تعمیر و نگهداری ${toPersianDigits(broken.length)} دستگاه (${broken[0].machineName})`);
+        } else {
+          workHighlights.push(`تامین ${toPersianDigits(u.readyMachineryCount)} دستگاه آماده به‌کار`);
+        }
+      }
+
       return {
         ...u,
         payrollGrowthPct,
@@ -569,6 +628,8 @@ export function buildMiningUnitsBreakdown(params: {
         netMillion: Number((u.totalNetPayroll / 1_000_000).toFixed(1)),
         karanehMillion: Number((u.totalKaraneh / 1_000_000).toFixed(1)),
         overtimeMillion: Number((u.overtimeCost / 1_000_000).toFixed(1)),
+        isFromKaraneh: u.karanehRecords.length > 0 || u.prevTotalKaraneh > 0,
+        workHighlights,
       };
     })
     .sort((a, b) => {
@@ -1081,8 +1142,18 @@ export const CeoMiningUnitsPanel: React.FC<CeoMiningUnitsPanelProps> = ({
                     <div className="flex items-center gap-2 font-bold text-slate-900">
                       {getUnitIcon(u.id)}
                       <span>{u.unitName}</span>
+                      {u.isFromKaraneh && (
+                        <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">
+                          کارانه
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] text-slate-500">{u.category}</div>
+                    {u.workHighlights.length > 0 && (
+                      <div className="text-[10px] text-indigo-700 mt-0.5 truncate max-w-[240px]" title={u.workHighlights[0]}>
+                        کار: {u.workHighlights[0]}
+                      </div>
+                    )}
                   </td>
                   <td className="py-2.5 px-3">
                     <div className="flex items-center gap-2">
@@ -1247,6 +1318,17 @@ export const CeoMiningUnitsPanel: React.FC<CeoMiningUnitsPanelProps> = ({
                 </div>
               </div>
 
+              <div className="text-[10.5px] text-slate-700 bg-slate-50/90 border border-slate-200/70 rounded-lg px-2.5 py-1.5 line-clamp-2 min-h-[34px]">
+                {u.workHighlights.length > 0 ? (
+                  <>
+                    <span className="font-bold text-indigo-800">کار انجام‌شده: </span>
+                    <span>{u.workHighlights[0]}</span>
+                  </>
+                ) : (
+                  <span className="text-slate-500">شرح وظایف: {u.description}</span>
+                )}
+              </div>
+
               <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 persian-num">
                 <span>
                   ناوگان: {toPersianDigits(u.readyMachineryCount)} آماده / {toPersianDigits(u.brokenMachineryCount)} متوقف
@@ -1381,32 +1463,44 @@ export const CeoMiningUnitsPanel: React.FC<CeoMiningUnitsPanelProps> = ({
             <div className="p-5 overflow-y-auto flex-1 text-xs space-y-4">
               {drillTab === 'reports' && (
                 <div className="space-y-4">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <div className="font-bold text-slate-900">شرح وظایف و مأموریت تخصصی {selectedUnit.unitName}:</div>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      {getUnitWorkProfile(selectedUnit.unitName, selectedUnit.id).dutySummary}
+                    </p>
+                  </div>
+
                   <div className="space-y-2">
-                    <h4 className="font-bold text-slate-900">گزارش‌های ارسالی و اکسل واحد ({toPersianDigits(selectedUnit.unitReports.length)} مورد):</h4>
+                    <h4 className="font-bold text-slate-900">گزارش کارها، شاخص‌ها و اکسل‌های ارسالی واحد ({toPersianDigits(selectedUnit.unitReports.length)} مورد):</h4>
                     {selectedUnit.unitReports.length === 0 ? (
-                      <div className="p-4 text-center text-slate-500 bg-slate-50 rounded-xl">گزارش اکسل/عملیاتی برای این واحد ثبت نشده است.</div>
+                      <div className="p-4 text-center text-slate-500 bg-slate-50 rounded-xl">گزارش اکسل/عملیاتی برای این واحد هنوز ثبت نشده است.</div>
                     ) : (
                       <div className="overflow-x-auto border border-slate-200 rounded-xl">
                         <table className="w-full text-right">
                           <thead className="bg-slate-50 border-b border-slate-200 font-bold text-slate-700">
                             <tr>
                               <th className="p-2.5">دوره</th>
-                              <th className="p-2.5">عنوان شاخص / موضوع</th>
+                              <th className="p-2.5">دسته‌بندی و عنوان کار / شاخص</th>
                               <th className="p-2.5">مقدار ماه جاری</th>
                               <th className="p-2.5">ماه قبل</th>
                               <th className="p-2.5">هدف مصوب</th>
+                              <th className="p-2.5">شرح کار انجام‌شده واحد</th>
                               <th className="p-2.5">مسئول ثبت</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
                             {selectedUnit.unitReports.map((ur) => (
                               <tr key={ur.id} className="hover:bg-slate-50">
-                                <td className="p-2.5 font-bold persian-num">{getPeriodLabel(ur.period)}</td>
-                                <td className="p-2.5 font-bold text-slate-900">{ur.metricName}</td>
-                                <td className="p-2.5 font-extrabold text-indigo-700 persian-num">{toPersianDigits(ur.actualValue)} {ur.unitLabel}</td>
-                                <td className="p-2.5 persian-num">{toPersianDigits(ur.previousValue || 0)} {ur.unitLabel}</td>
-                                <td className="p-2.5 persian-num">{toPersianDigits(ur.targetValue || 0)} {ur.unitLabel}</td>
-                                <td className="p-2.5 text-slate-600">{ur.submittedBy || '—'}</td>
+                                <td className="p-2.5 font-bold persian-num whitespace-nowrap">{getPeriodLabel(ur.period)}</td>
+                                <td className="p-2.5">
+                                  <div className="font-bold text-slate-900">{ur.metricName}</div>
+                                  <div className="text-[10px] text-slate-500">{ur.reportCategory || 'عملیاتی'}</div>
+                                </td>
+                                <td className="p-2.5 font-extrabold text-indigo-700 persian-num whitespace-nowrap">{toPersianDigits(ur.actualValue)} {ur.unitLabel}</td>
+                                <td className="p-2.5 persian-num whitespace-nowrap">{toPersianDigits(ur.previousValue || 0)} {ur.unitLabel}</td>
+                                <td className="p-2.5 persian-num whitespace-nowrap">{toPersianDigits(ur.targetValue || 0)} {ur.unitLabel}</td>
+                                <td className="p-2.5 text-slate-700 max-w-xs leading-relaxed">{ur.notes || '—'}</td>
+                                <td className="p-2.5 text-slate-600 whitespace-nowrap">{ur.submittedBy || '—'}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -1499,6 +1593,16 @@ export const CeoMiningUnitsPanel: React.FC<CeoMiningUnitsPanelProps> = ({
                       </span>
                     </div>
                   </div>
+                  {selectedUnit.workHighlights.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1.5">
+                      <span className="text-[11px] font-bold text-slate-900 block">خلاصه کارها و فعالیت‌های گزارش‌شده این واحد برای مدیرعامل:</span>
+                      <ul className="space-y-1 text-[11px] text-slate-700">
+                        {selectedUnit.workHighlights.map((wh, idx) => (
+                          <li key={idx}>• {wh}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                     <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
                       <span className="text-slate-500 flex items-center gap-1.5"><Users className="w-4 h-4 text-indigo-600" />نیروی انسانی کارگزینی</span>

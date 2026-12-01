@@ -1,4 +1,5 @@
 import { UserPermissions } from '../types';
+import { getUnitWorkProfile } from './unitWorkTemplates';
 
 export type UnitOperationsMode = 'dispatching' | 'workshop' | 'report';
 
@@ -9,6 +10,7 @@ export interface UnitCatalogEntry {
   category: string;
   description: string;
   mode: UnitOperationsMode;
+  isFromKaraneh?: boolean;
 }
 
 export const UNIT_TAB_PREFIX = 'unit-ops:';
@@ -126,15 +128,57 @@ export const UNIT_OPERATIONS_CATALOG: UnitCatalogEntry[] = [
   },
 ];
 
+// Direct 1-to-1 unit aliases (only unequivocal naming variants of the exact same unit, never collapsing distinct Karaneh units)
+const CANONICAL_UNIT_ALIASES: Record<string, string[]> = {
+  dispatching: ['دیسپچینگ', 'کنترل تولید', 'دیسپچینگ و کنترل تولید', 'واحد دیسپچینگ'],
+  workshop: ['تعمیرگاه', 'تعمیرگاه مرکزی', 'ماشین آلات سنگین', 'تعمیرگاه ماشین آلات'],
+  extraction: ['استخراج', 'معدن کاری', 'استخراج معدن'],
+  'drilling-blasting': ['حفاری و آتشباری', 'آتشباری', 'حفاری'],
+  processing: ['فرآوری و سنگ شکن', 'فراوری و سنگ شکن', 'کارخانه فرآوری', 'کارخانه فراوری', 'سنگ شکن'],
+  haulage: ['حمل و نقل و بارگیری', 'حمل و نقل معدنی', 'ترابری معدنی', 'حمل و نقل'],
+  maintenance: ['نگهداری و تعمیرات', 'نت و تاسیسات', 'تاسیسات و نت', 'برق و تاسیسات'],
+  geology: ['زمین شناسی', 'اکتشاف و نقشه برداری', 'نقشه برداری و زمین شناسی'],
+  hse: ['hse', 'ایمنی و بهداشت', 'ایمنی، بهداشت و محیط زیست', 'بهداشت و ایمنی'],
+  warehouse: ['انبار و تدارکات', 'انبار مرکزی', 'انبار، تدارکات و بازرگانی'],
+  security: ['حراست و انتظامات', 'حراست', 'انتظامات'],
+};
+
 export function normalizeUnitNameText(s: string): string {
   return String(s || '')
     .replace(/[\u200c\u200e\u200f\ufeff]/g, ' ')
     .replace(/[يیئى]/g, 'ی')
     .replace(/[كک]/g, 'ک')
     .replace(/[أإآ]/g, 'ا')
+    .replace(/[-–—]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
+}
+
+function stripUnitPrefix(norm: string): string {
+  return norm.replace(/^(واحد|بخش|اداره|کارخانه|دفتر|مدیریت)\s+/, '').trim();
+}
+
+export function resolveCanonicalUnitCatalogEntry(rawName: string): UnitCatalogEntry | null {
+  const norm = normalizeUnitNameText(rawName);
+  if (!norm) return null;
+  const stripped = stripUnitPrefix(norm);
+
+  for (const entry of UNIT_OPERATIONS_CATALOG) {
+    const en = normalizeUnitNameText(entry.unitName);
+    const es = stripUnitPrefix(en);
+    if (norm === en || stripped === es || norm === normalizeUnitNameText(entry.shortTitle)) {
+      return entry;
+    }
+    const aliases = CANONICAL_UNIT_ALIASES[entry.id];
+    if (aliases && aliases.some((a) => {
+      const na = normalizeUnitNameText(a);
+      return na === norm || na === stripped;
+    })) {
+      return entry;
+    }
+  }
+  return null;
 }
 
 export function unitNamesMatch(a: string, b: string): boolean {
@@ -142,22 +186,21 @@ export function unitNamesMatch(a: string, b: string): boolean {
   const nb = normalizeUnitNameText(b);
   if (!na || !nb) return false;
   if (na === nb) return true;
-  // Normalize known alias for workshop ("واحد تعمیرگاه و ماشین‌آلات سنگین" == "تعمیرگاه و ماشین‌آلات سنگین")
-  const stripUnitPrefix = (x: string) => x.replace(/^واحد\s+/, '').trim();
-  const sa = stripUnitPrefix(na);
-  const sb = stripUnitPrefix(nb);
-  if (sa === sb) return true;
+  if (stripUnitPrefix(na) === stripUnitPrefix(nb)) return true;
+  const ca = resolveCanonicalUnitCatalogEntry(a);
+  const cb = resolveCanonicalUnitCatalogEntry(b);
+  if (ca && cb && ca.id === cb.id) return true;
   return false;
 }
 
 export function isDispatchingUnitName(unitName: string): boolean {
-  const n = normalizeUnitNameText(unitName);
-  return unitNamesMatch(unitName, DISPATCHING_UNIT_NAME) || n === 'دیسپچینگ';
+  const ca = resolveCanonicalUnitCatalogEntry(unitName);
+  return ca?.id === 'dispatching' || unitNamesMatch(unitName, DISPATCHING_UNIT_NAME);
 }
 
 export function isWorkshopUnitName(unitName: string): boolean {
-  const n = normalizeUnitNameText(unitName);
-  return unitNamesMatch(unitName, WORKSHOP_UNIT_NAME) || n === 'تعمیرگاه';
+  const ca = resolveCanonicalUnitCatalogEntry(unitName);
+  return ca?.id === 'workshop' || unitNamesMatch(unitName, WORKSHOP_UNIT_NAME);
 }
 
 export function isUnitOperationsTabId(tabId: string): boolean {
@@ -169,8 +212,8 @@ export function getUnitTabId(unitNameOrId: string): string {
   if (!raw) return UNIT_ALL_TAB_ID;
   const byId = UNIT_OPERATIONS_CATALOG.find((u) => u.id === raw);
   if (byId) return `${UNIT_TAB_PREFIX}${byId.id}`;
-  const byName = UNIT_OPERATIONS_CATALOG.find((u) => unitNamesMatch(u.unitName, raw));
-  if (byName) return `${UNIT_TAB_PREFIX}${byName.id}`;
+  const canonical = resolveCanonicalUnitCatalogEntry(raw);
+  if (canonical) return `${UNIT_TAB_PREFIX}${canonical.id}`;
   return `${UNIT_TAB_PREFIX}custom:${encodeURIComponent(raw)}`;
 }
 
@@ -193,6 +236,7 @@ export function resolveUnitFromTabId(tabId: string): {
     } catch {
       customName = rawId.slice('custom:'.length);
     }
+    const profile = getUnitWorkProfile(customName);
     return {
       mode: 'report',
       unitId: rawId,
@@ -201,8 +245,8 @@ export function resolveUnitFromTabId(tabId: string): {
         id: rawId,
         unitName: customName,
         shortTitle: customName,
-        category: 'واحد اختصاصی',
-        description: `پنل اختصاصی ثبت و پایش گزارش‌های ماهانه ${customName}`,
+        category: profile.category,
+        description: profile.dutySummary,
         mode: 'report',
       },
     };
@@ -236,34 +280,91 @@ export function isCatalogUnitAllowed(
   });
 }
 
+export function collectDynamicUnitNames(sources: {
+  karanehList?: Array<{ department?: string }>;
+  unitReports?: Array<{ unitName?: string }>;
+  miningVolumes?: Array<{ unitName?: string }>;
+  miningMachinery?: Array<{ unitName?: string }>;
+  personnelList?: Array<{ department?: string }>;
+  payrollList?: Array<{ department?: string }>;
+}): { allExtraUnitNames: string[]; karanehUnitNames: string[] } {
+  const seenNorms = new Set<string>();
+  const allExtras: string[] = [];
+  const karanehSeen = new Set<string>();
+  const karanehListNames: string[] = [];
+
+  const pushCandidate = (raw?: string, isKaraneh = false) => {
+    const clean = String(raw || '').trim();
+    if (!clean) return;
+    const canonical = resolveCanonicalUnitCatalogEntry(clean);
+    if (isKaraneh) {
+      const kDisplay = canonical ? canonical.unitName : clean;
+      const kn = normalizeUnitNameText(kDisplay);
+      if (kn && !karanehSeen.has(kn)) {
+        karanehSeen.add(kn);
+        karanehListNames.push(kDisplay);
+      }
+    }
+    if (canonical) return; // Already represented in UNIT_OPERATIONS_CATALOG
+    const stripped = stripUnitPrefix(normalizeUnitNameText(clean));
+    if (!stripped || seenNorms.has(stripped)) return;
+    seenNorms.add(stripped);
+    allExtras.push(clean);
+  };
+
+  // Prioritize Karaneh table units first so their exact names win deduplication
+  (sources.karanehList || []).forEach((k) => pushCandidate(k.department, true));
+  (sources.unitReports || []).forEach((r) => pushCandidate(r.unitName, false));
+  (sources.miningVolumes || []).forEach((v) => pushCandidate(v.unitName, false));
+  (sources.miningMachinery || []).forEach((m) => pushCandidate(m.unitName, false));
+  (sources.personnelList || []).forEach((p) => pushCandidate(p.department, false));
+  (sources.payrollList || []).forEach((r) => pushCandidate(r.department, false));
+
+  return { allExtraUnitNames: allExtras, karanehUnitNames: karanehListNames };
+}
+
 export function getAccessibleUnitCatalogEntries(
   perms: UserPermissions | undefined,
   isAdmin: boolean,
-  extraUnitNames: string[] = []
+  extraUnitNames: string[] = [],
+  karanehUnitNames: string[] = []
 ): UnitCatalogEntry[] {
   if (!isAdmin && !perms?.ceoDashboard?.view && !perms?.unitOperations?.view) {
     return [];
   }
+  const karanehNormSet = new Set(karanehUnitNames.map((k) => normalizeUnitNameText(k)));
+
   const baseEntries = UNIT_OPERATIONS_CATALOG.filter((entry) =>
     isCatalogUnitAllowed(perms, isAdmin, entry.unitName)
-  );
-  const knownNames = new Set(UNIT_OPERATIONS_CATALOG.map((u) => normalizeUnitNameText(u.unitName)));
+  ).map((entry) => ({
+    ...entry,
+    isFromKaraneh:
+      karanehNormSet.has(normalizeUnitNameText(entry.unitName)) ||
+      karanehUnitNames.some((k) => unitNamesMatch(k, entry.unitName)),
+  }));
+
   const extras: UnitCatalogEntry[] = [];
   const seenExtras = new Set<string>();
 
   for (const rawName of extraUnitNames) {
     const clean = String(rawName || '').trim();
-    const norm = normalizeUnitNameText(clean);
-    if (!clean || knownNames.has(norm) || seenExtras.has(norm)) continue;
+    if (!clean) continue;
+    if (resolveCanonicalUnitCatalogEntry(clean)) continue;
+    const norm = stripUnitPrefix(normalizeUnitNameText(clean));
+    if (!norm || seenExtras.has(norm)) continue;
     if (!isCatalogUnitAllowed(perms, isAdmin, clean)) continue;
     seenExtras.add(norm);
+    const profile = getUnitWorkProfile(clean);
     extras.push({
       id: `custom:${encodeURIComponent(clean)}`,
       unitName: clean,
       shortTitle: clean,
-      category: 'واحد اختصاصی',
-      description: `پنل اختصاصی ثبت و پایش گزارش‌های ماهانه ${clean}`,
+      category: profile.category,
+      description: profile.dutySummary,
       mode: 'report',
+      isFromKaraneh:
+        karanehNormSet.has(normalizeUnitNameText(clean)) ||
+        karanehUnitNames.some((k) => unitNamesMatch(k, clean)),
     });
   }
 
@@ -282,9 +383,10 @@ export function canAccessAllUnitsSummary(
 
 export function getFirstAccessibleUnitTab(
   perms: UserPermissions | undefined,
-  isAdmin: boolean
+  isAdmin: boolean,
+  extraUnitNames: string[] = []
 ): string {
-  const entries = getAccessibleUnitCatalogEntries(perms, isAdmin);
+  const entries = getAccessibleUnitCatalogEntries(perms, isAdmin, extraUnitNames);
   if (entries.length > 0) {
     return `${UNIT_TAB_PREFIX}${entries[0].id}`;
   }
@@ -311,3 +413,4 @@ export function isUnitTabPermitted(
   const accessible = getAccessibleUnitCatalogEntries(perms, isAdmin, extraUnitNames);
   return accessible.some((e) => e.id === resolved.unitId || unitNamesMatch(e.unitName, resolved.unitName));
 }
+
