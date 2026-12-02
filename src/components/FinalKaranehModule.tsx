@@ -181,10 +181,24 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
     [allSubmittedRecords, currentPeriod]
   );
 
-  useEffect(() => {
-    const validIds = new Set(currentSubmittedRecords.map((k) => k.id));
-    setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
+  const { submittedById, submittedByCode } = useMemo(() => {
+    const byId = new Map<string, KaranehRecord>();
+    const byCode = new Map<string, KaranehRecord>();
+    for (const k of currentSubmittedRecords) {
+      if (k.id) byId.set(k.id, k);
+      const code = String(k.personnelCode || '').trim();
+      if (code && !byCode.has(code)) byCode.set(code, k);
+    }
+    return { submittedById: byId, submittedByCode: byCode };
   }, [currentSubmittedRecords]);
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.length === 0) return prev;
+      const filtered = prev.filter((id) => submittedById.has(id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [submittedById]);
 
   const personnelByCode = useMemo(() => {
     const map = new Map<string, Personnel>();
@@ -359,16 +373,20 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
     [filteredRows, safePage, pageSize]
   );
 
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const filteredRecordIds = useMemo(
     () => filteredRows.map((r) => r.id).filter((id): id is string => Boolean(id)),
     [filteredRows]
   );
-  const allFilteredSelected =
-    filteredRecordIds.length > 0 && filteredRecordIds.every((id) => selectedIds.includes(id));
+  const allFilteredSelected = useMemo(
+    () => filteredRecordIds.length > 0 && filteredRecordIds.every((id) => selectedIdSet.has(id)),
+    [filteredRecordIds, selectedIdSet]
+  );
 
   const toggleSelectAll = () => {
     if (allFilteredSelected) {
-      setSelectedIds((prev) => prev.filter((id) => !filteredRecordIds.includes(id)));
+      const filteredSet = new Set(filteredRecordIds);
+      setSelectedIds((prev) => prev.filter((id) => !filteredSet.has(id)));
     } else {
       setSelectedIds((prev) => Array.from(new Set([...prev, ...filteredRecordIds])));
     }
@@ -380,7 +398,9 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
 
   // Edit Handlers
   const handleOpenEdit = (row: KaranehComparisonRow) => {
-    const rec = currentSubmittedRecords.find((k) => k.id === row.id || k.personnelCode === row.personnelCode);
+    const rec =
+      (row.id ? submittedById.get(row.id) : undefined) ||
+      submittedByCode.get(String(row.personnelCode || '').trim());
     if (!rec) return;
     setEditingRecord(rec);
     setEditError('');
@@ -1089,13 +1109,22 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
               {filteredRows.length === 0 ? (
                 <tr>
                   <td colSpan={13 + (canDelete ? 1 : 0) + ((canEdit || canDelete) ? 1 : 0)} className="py-12 text-center text-slate-500">
-                    ردیف کارانه ارسالی برای این دوره یا فیلتر یافت نشد.
+                    {isRefreshing && karanehList.length === 0 ? (
+                      <div className="inline-flex items-center gap-2 text-violet-700 font-medium">
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>در حال دریافت اطلاعات کارانه از سرور...</span>
+                      </div>
+                    ) : (
+                      <>ردیف کارانه ارسالی برای این دوره یا فیلتر یافت نشد.</>
+                    )}
                   </td>
                 </tr>
               ) : (
                 paginatedRows.map((row, idx) => {
-                  const isSelected = Boolean(row.id) && selectedIds.includes(row.id!);
-                  const orig = currentSubmittedRecords.find((k) => k.id === row.id || k.personnelCode === row.personnelCode);
+                  const isSelected = Boolean(row.id) && selectedIdSet.has(row.id!);
+                  const orig =
+                    (row.id ? submittedById.get(row.id) : undefined) ||
+                    submittedByCode.get(String(row.personnelCode || '').trim());
                   const dupReasons = duplicateIndex.getRowDuplicateReasons(row);
                   const isDup = dupReasons.length > 0;
                   const nid = personnelNationalIdByCode.get(normalizeDuplicateKey(row.personnelCode)) || '';

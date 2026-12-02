@@ -280,19 +280,43 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     setPrevMonthIndex(parsed.monthIndex);
   };
 
-  // Calculate comparison rows between currentPeriod and previousPeriod (unit-isolated)
-  const currentRecords = scopedKaranehList.filter(k => k.period === currentPeriod);
+  // Calculate comparison rows between currentPeriod and previousPeriod (unit-isolated, memoized)
+  const currentRecords = useMemo(
+    () => scopedKaranehList.filter((k) => k.period === currentPeriod),
+    [scopedKaranehList, currentPeriod]
+  );
+
+  const { currentRecordById, currentRecordByCode } = useMemo(() => {
+    const byId = new Map<string, KaranehRecord>();
+    const byCode = new Map<string, KaranehRecord>();
+    for (const k of currentRecords) {
+      if (k.id) byId.set(k.id, k);
+      const code = String(k.personnelCode || '').trim();
+      if (code && !byCode.has(code)) byCode.set(code, k);
+    }
+    return { currentRecordById: byId, currentRecordByCode: byCode };
+  }, [currentRecords]);
 
   useEffect(() => {
-    const validIds = new Set(scopedKaranehList.filter(k => k.period === currentPeriod).map(k => k.id));
-    setSelectedIds(prev => prev.filter(id => validIds.has(id)));
-  }, [scopedKaranehList, currentPeriod]);
-  const previousRecords = scopedKaranehList.filter(k => k.period === previousPeriod);
+    setSelectedIds((prev) => {
+      if (prev.length === 0) return prev;
+      const filtered = prev.filter((id) => currentRecordById.has(id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [currentRecordById]);
 
-  const prevMap = new Map<string, KaranehRecord>();
-  previousRecords.forEach(p => {
-    prevMap.set(String(p.personnelCode).trim(), p);
-  });
+  const previousRecords = useMemo(
+    () => scopedKaranehList.filter((k) => k.period === previousPeriod),
+    [scopedKaranehList, previousPeriod]
+  );
+
+  const prevMap = useMemo(() => {
+    const map = new Map<string, KaranehRecord>();
+    for (const p of previousRecords) {
+      map.set(String(p.personnelCode).trim(), p);
+    }
+    return map;
+  }, [previousRecords]);
 
   const personnelByCode = useMemo(() => {
     const map = new Map<string, Personnel>();
@@ -509,17 +533,44 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     [scopedKaranehList, personnelByCode, currentPeriod, previousPeriod]
   );
 
-  // Summary KPIs
-  const totalCurrent = comparisonRows.reduce((sum, r) => sum + r.currentKaraneh, 0);
-  const totalPrevious = comparisonRows.reduce((sum, r) => sum + r.previousKaraneh, 0);
-  const totalDiff = totalCurrent - totalPrevious;
-  const growthPercent = totalPrevious > 0 ? Number(((totalDiff / totalPrevious) * 100).toFixed(1)) : 0;
-
-  const countIncreased = comparisonRows.filter(r => r.trend === 'increase').length;
-  const countDecreased = comparisonRows.filter(r => r.trend === 'decrease').length;
-  const countNew = comparisonRows.filter(r => r.trend === 'new').length;
-
-  const departments = Array.from(new Set(comparisonRows.map(r => r.department))).filter(Boolean);
+  // Summary KPIs (single-pass memoized)
+  const {
+    totalCurrent,
+    totalPrevious,
+    totalDiff,
+    growthPercent,
+    countIncreased,
+    countDecreased,
+    countNew,
+    departments,
+  } = useMemo(() => {
+    let currSum = 0;
+    let prevSum = 0;
+    let inc = 0;
+    let dec = 0;
+    let nw = 0;
+    const deptSet = new Set<string>();
+    for (const r of comparisonRows) {
+      currSum += r.currentKaraneh;
+      prevSum += r.previousKaraneh;
+      if (r.trend === 'increase') inc += 1;
+      else if (r.trend === 'decrease') dec += 1;
+      else if (r.trend === 'new') nw += 1;
+      if (r.department) deptSet.add(r.department);
+    }
+    const diff = currSum - prevSum;
+    const growth = prevSum > 0 ? Number(((diff / prevSum) * 100).toFixed(1)) : 0;
+    return {
+      totalCurrent: currSum,
+      totalPrevious: prevSum,
+      totalDiff: diff,
+      growthPercent: growth,
+      countIncreased: inc,
+      countDecreased: dec,
+      countNew: nw,
+      departments: Array.from(deptSet),
+    };
+  }, [comparisonRows]);
 
   const personnelNationalIdByCode = useMemo(() => {
     const map = new Map<string, string>();
@@ -542,25 +593,26 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     [comparisonRows, personnelNationalIdByCode]
   );
 
-  // Filtered comparison rows
-  const filteredRows = comparisonRows.filter(r => {
-    const term = searchTerm.toLowerCase();
-    const nid = personnelNationalIdByCode.get(normalizeDuplicateKey(r.personnelCode)) || '';
-    const matchesSearch =
-      (r.firstName || '').toLowerCase().includes(term) ||
-      (r.lastName || '').toLowerCase().includes(term) ||
-      r.fullName.toLowerCase().includes(term) ||
-      r.personnelCode.toLowerCase().includes(term) ||
-      nid.toLowerCase().includes(term) ||
-      r.department.toLowerCase().includes(term) ||
-      r.position.toLowerCase().includes(term);
-
-    const matchesTrend = filterTrend === 'all' || r.trend === filterTrend;
-    const matchesDept = filterDepartment === 'all' || r.department === filterDepartment;
-    const matchesDup = !onlyDuplicates || duplicateIndex.isDuplicateRow(r);
-
-    return matchesSearch && matchesTrend && matchesDept && matchesDup;
-  });
+  // Filtered comparison rows (memoized)
+  const filteredRows = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return comparisonRows.filter((r) => {
+      if (filterTrend !== 'all' && r.trend !== filterTrend) return false;
+      if (filterDepartment !== 'all' && r.department !== filterDepartment) return false;
+      if (onlyDuplicates && !duplicateIndex.isDuplicateRow(r)) return false;
+      if (!term) return true;
+      const nid = personnelNationalIdByCode.get(normalizeDuplicateKey(r.personnelCode)) || '';
+      return (
+        (r.firstName || '').toLowerCase().includes(term) ||
+        (r.lastName || '').toLowerCase().includes(term) ||
+        r.fullName.toLowerCase().includes(term) ||
+        r.personnelCode.toLowerCase().includes(term) ||
+        nid.toLowerCase().includes(term) ||
+        r.department.toLowerCase().includes(term) ||
+        r.position.toLowerCase().includes(term)
+      );
+    });
+  }, [comparisonRows, searchTerm, filterTrend, filterDepartment, onlyDuplicates, duplicateIndex, personnelNationalIdByCode]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -722,8 +774,8 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
   // Handle open Edit Modal
   const handleOpenEdit = (row: KaranehComparisonRow) => {
     const originalRecord =
-      currentRecords.find(k => (row.id ? k.id === row.id : k.personnelCode === row.personnelCode)) ||
-      currentRecords.find(k => k.personnelCode === row.personnelCode);
+      (row.id ? currentRecordById.get(row.id) : undefined) ||
+      currentRecordByCode.get(String(row.personnelCode || '').trim());
     if (!originalRecord) return;
 
     setEditingRecord(originalRecord);
@@ -814,8 +866,8 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
   // Delete record
   const handleDeleteRecord = (row: KaranehComparisonRow) => {
     const original =
-      currentRecords.find(k => (row.id ? k.id === row.id : k.personnelCode === row.personnelCode)) ||
-      currentRecords.find(k => k.personnelCode === row.personnelCode);
+      (row.id ? currentRecordById.get(row.id) : undefined) ||
+      currentRecordByCode.get(String(row.personnelCode || '').trim());
     if (!original) return;
     setDeleteTarget(original);
   };
@@ -826,16 +878,25 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     setDeleteTarget(null);
   };
 
-  const filteredRecordIds = filteredRows
-    .map(r => r.id || currentRecords.find(k => k.personnelCode === r.personnelCode)?.id)
-    .filter((id): id is string => !!id);
-  const allFilteredSelected = filteredRecordIds.length > 0 && filteredRecordIds.every(id => selectedIds.includes(id));
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const filteredRecordIds = useMemo(
+    () =>
+      filteredRows
+        .map((r) => r.id || currentRecordByCode.get(String(r.personnelCode || '').trim())?.id)
+        .filter((id): id is string => !!id),
+    [filteredRows, currentRecordByCode]
+  );
+  const allFilteredSelected = useMemo(
+    () => filteredRecordIds.length > 0 && filteredRecordIds.every((id) => selectedIdSet.has(id)),
+    [filteredRecordIds, selectedIdSet]
+  );
 
   const toggleSelectAll = () => {
     if (allFilteredSelected) {
-      setSelectedIds(prev => prev.filter(id => !filteredRecordIds.includes(id)));
+      const filteredSet = new Set(filteredRecordIds);
+      setSelectedIds((prev) => prev.filter((id) => !filteredSet.has(id)));
     } else {
-      setSelectedIds(prev => Array.from(new Set([...prev, ...filteredRecordIds])));
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...filteredRecordIds])));
     }
   };
 
@@ -932,7 +993,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
   };
 
   // Previous month bonus for the employee in the manual modal
-  const selectedPrevRecord = previousRecords.find(p => p.personnelCode === formData.personnelCode);
+  const selectedPrevRecord = prevMap.get(String(formData.personnelCode || '').trim());
   const modalPrevKaraneh = selectedPrevRecord ? selectedPrevRecord.finalKaraneh : 0;
   const modalCurrentKaraneh = Number(toEnglishDigits(formData.finalKaraneh)) || 0;
   const modalDiffAmount = modalCurrentKaraneh - modalPrevKaraneh;
@@ -1885,14 +1946,23 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
               {filteredRows.length === 0 ? (
                 <tr>
                   <td colSpan={canDelete ? 16 : 15} className="py-12 text-center text-slate-600">
-                    رکوردی برای دوره {getPeriodLabel(currentPeriod)} با فیلترهای انتخابی یافت نشد.
+                    {isRefreshing && karanehList.length === 0 ? (
+                      <div className="inline-flex items-center gap-2 text-indigo-700 font-medium">
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>در حال دریافت اطلاعات کارانه از سرور...</span>
+                      </div>
+                    ) : (
+                      <>رکوردی برای دوره {getPeriodLabel(currentPeriod)} با فیلترهای انتخابی یافت نشد.</>
+                    )}
                   </td>
                 </tr>
               ) : (
                 paginatedRows.map((row, idx) => {
-                  const origRec = currentRecords.find(k => (row.id ? k.id === row.id : k.personnelCode === row.personnelCode));
+                  const origRec =
+                    (row.id ? currentRecordById.get(row.id) : undefined) ||
+                    currentRecordByCode.get(String(row.personnelCode || '').trim());
                   const rowRecordId = row.id || origRec?.id;
-                  const isSelected = !!rowRecordId && selectedIds.includes(rowRecordId);
+                  const isSelected = !!rowRecordId && selectedIdSet.has(rowRecordId);
                   const dupReasons = duplicateIndex.getRowDuplicateReasons(row);
                   const isDup = dupReasons.length > 0;
                   const nid = personnelNationalIdByCode.get(normalizeDuplicateKey(row.personnelCode)) || '';

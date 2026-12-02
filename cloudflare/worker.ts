@@ -1688,6 +1688,8 @@ async function computeDatabaseStatus(db: D1Database, authUser: any, _lite = fals
 
   let scopedKarAgg: any = null;
   if (!globalStats) {
+    const emptyPersDocs = Promise.resolve<{ docsCount: number } | null>({ docsCount: 0 });
+    const emptyPersRel = Promise.resolve<{ relCount: number } | null>({ relCount: 0 });
     const [
       persTotalRow,
       persDocsRow,
@@ -1704,24 +1706,28 @@ async function computeDatabaseStatus(db: D1Database, authUser: any, _lite = fals
       auditRow,
     ] = await Promise.all([
       db.prepare('SELECT COUNT(*) as total FROM personnel').first<any>().catch(() => null),
-      db
-        .prepare(
-          `SELECT COUNT(*) as docsCount FROM personnel
-           WHERE data_json LIKE '%"nationalCardImage":"data:%'
-              OR data_json LIKE '%"nationalCardImage":"http%'
-              OR data_json LIKE '%"shenasnamehPages":["data:%'
-              OR data_json LIKE '%"shenasnamehPages":["http%'`
-        )
-        .first<any>()
-        .catch(() => null),
-      db
-        .prepare(
-          `SELECT COALESCE(SUM(json_array_length(json_extract(data_json, '$.relatives'))), 0) as relCount
-           FROM personnel
-           WHERE data_json LIKE '%"relatives":[{%' AND json_valid(data_json)`
-        )
-        .first<any>()
-        .catch(() => null),
+      _lite
+        ? emptyPersDocs
+        : db
+            .prepare(
+              `SELECT COUNT(*) as docsCount FROM personnel
+               WHERE data_json LIKE '%"nationalCardImage":"data:%'
+                  OR data_json LIKE '%"nationalCardImage":"http%'
+                  OR data_json LIKE '%"shenasnamehPages":["data:%'
+                  OR data_json LIKE '%"shenasnamehPages":["http%'`
+            )
+            .first<any>()
+            .catch(() => null),
+      _lite
+        ? emptyPersRel
+        : db
+            .prepare(
+              `SELECT COALESCE(SUM(json_array_length(json_extract(data_json, '$.relatives'))), 0) as relCount
+               FROM personnel
+               WHERE data_json LIKE '%"relatives":[{%' AND json_valid(data_json)`
+            )
+            .first<any>()
+            .catch(() => null),
       db
         .prepare(
           `SELECT
@@ -1773,12 +1779,14 @@ async function computeDatabaseStatus(db: D1Database, authUser: any, _lite = fals
       totalUnitReports: Number(urRow?.total || 0),
       totalAuditLogs: Number(auditRow?.total || 0),
     };
-    isolateDbStatusCache = { version: syncVersion, value: globalStats };
-    await db
-      .prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)')
-      .bind(DB_STATUS_META_KEY, JSON.stringify(globalStats))
-      .run()
-      .catch(() => {});
+    if (!_lite) {
+      isolateDbStatusCache = { version: syncVersion, value: globalStats };
+      await db
+        .prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)')
+        .bind(DB_STATUS_META_KEY, JSON.stringify(globalStats))
+        .run()
+        .catch(() => {});
+    }
   }
 
   if (canKar && !fullKarScope && karScopeSql.clause) {
@@ -2418,6 +2426,8 @@ export default {
       // 5. Unified Single-Request Bootstrap (loads keyset-paginated compact slices for minimum D1 row reads)
       if (method === 'GET' && path === '/bootstrap') {
         const isLite = url.searchParams.get('lite') === '1';
+        const priority = url.searchParams.get('priority') || '';
+        const isKaranehPriority = isLite && (priority === 'karaneh' || priority === 'final-karaneh');
         const isCeoOrSuper = isCeoExecutiveUser(authUser);
         const canPers = isCeoOrSuper || checkPermission(authUser, 'personnel', 'view');
         const hideSalary = canPers && !isCeoOrSuper && !checkPermission(authUser, 'personnel', 'viewSalary');
@@ -2432,12 +2442,12 @@ export default {
         const canMining = isCeoOrSuper || hasMiningOrUnitPerm(authUser, 'view');
         const canUsers = isCeoOrSuper || checkPermission(authUser, 'users', 'view');
 
-        const persLimit = isLite ? 120 : 250;
-        const karLimit = isLite ? 140 : 400;
-        const payLimit = canPay ? 150 : 0;
-        const jcLimit = isLite ? 120 : 300;
-        const cmtLimit = isLite ? 120 : 300;
-        const urLimit = isLite ? 120 : 300;
+        const persLimit = isKaranehPriority ? 25 : isLite ? 40 : 120;
+        const karLimit = isKaranehPriority ? 300 : isLite ? 180 : 400;
+        const payLimit = canPay ? 120 : 0;
+        const jcLimit = isKaranehPriority ? 40 : isLite ? 80 : 300;
+        const cmtLimit = isKaranehPriority ? 40 : isLite ? 80 : 300;
+        const urLimit = isKaranehPriority ? 40 : isLite ? 80 : 300;
 
         const karFilter = (() => {
           if (!canAnyKar || canKarFull) return { clause: '', binds: [] as string[] };
@@ -3034,25 +3044,26 @@ export default {
             ? "CASE WHEN data_json LIKE '%\"documents\":%' AND json_valid(data_json) THEN json_remove(data_json, '$.documents') ELSE data_json END"
             : 'data_json';
         const pg = parsePagination(url);
+        const safeLimit = hideSalary || hideDocs ? Math.min(pg.limit, 80) : Math.min(pg.limit, 60);
         if (pg.hasPagination) {
           if (pg.hasCursor || pg.offset === 0) {
-            const page = await getRawJsonArrayPage(env.DB, 'personnel', '', [], selectExpr, pg.limit, pg.cursorRowId);
+            const page = await getRawJsonArrayPage(env.DB, 'personnel', '', [], selectExpr, safeLimit, pg.cursorRowId);
             return rawJsonResponse(
               request,
               env,
-              `{"success":true,"data":${page.json},"limit":${pg.limit},"cursor":${pg.cursorRowId},"nextCursor":${page.nextCursor === null ? 'null' : page.nextCursor},"hasMore":${page.hasMore}}`
+              `{"success":true,"data":${page.json},"limit":${safeLimit},"cursor":${pg.cursorRowId},"nextCursor":${page.nextCursor === null ? 'null' : page.nextCursor},"hasMore":${page.hasMore}}`
             );
           }
           const [countRow, rawArr] = await Promise.all([
             env.DB.prepare('SELECT COUNT(*) as total FROM personnel').first<{ total: number }>(),
-            getRawJsonArrayString(env.DB, 'personnel', '', [], selectExpr, pg.limit, pg.offset),
+            getRawJsonArrayString(env.DB, 'personnel', '', [], selectExpr, safeLimit, pg.offset),
           ]);
           const total = Number(countRow?.total || 0);
-          const hasMore = pg.offset + pg.limit < total;
+          const hasMore = pg.offset + safeLimit < total;
           return rawJsonResponse(
             request,
             env,
-            `{"success":true,"data":${rawArr},"total":${total},"limit":${pg.limit},"offset":${pg.offset},"hasMore":${hasMore}}`
+            `{"success":true,"data":${rawArr},"total":${total},"limit":${safeLimit},"offset":${pg.offset},"hasMore":${hasMore}}`
           );
         }
         const rawArr = await getRawJsonArrayString(env.DB, 'personnel', '', [], selectExpr);

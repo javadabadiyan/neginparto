@@ -99,9 +99,42 @@ export default function App() {
   const hasFullPayrollRawRef = useRef<boolean>(false);
   const payrollFetchModeRef = useRef<'none' | 'lite' | 'full'>('none');
   const lastSyncCheckAtRef = useRef<number>(0);
+  const karanehAutoRecoverTriedRef = useRef<string | null>(null);
 
   const notifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mirrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const patchCachedBundle = (patch: Partial<{
+    personnel: Personnel[];
+    karaneh: KaranehRecord[];
+    karanehPersonnel: Personnel[];
+    payroll: PayrollRecord[];
+    jobGroups: JobGroup[];
+    jobClassifications: JobClassificationRecord[];
+    commitments: PersonnelCommitment[];
+    miningVolumes: MiningVolumeRecord[];
+    miningMachinery: MiningMachineryRecord[];
+    unitReports: UnitOperationalReport[];
+    users: User[];
+    dbStatus: DatabaseStatus | null;
+  }>, newSyncVersion?: string) => {
+    const uid = loadedForUserIdRef.current;
+    if (!uid) return;
+    setTimeout(() => {
+      getCachedSnapshot(uid)
+        .then((snap) => {
+          if (!snap?.bundle) return;
+          const resolvedSync = newSyncVersion || (patch.dbStatus as any)?.syncVersion || snap.syncVersion;
+          return saveCachedSnapshot({
+            ...snap,
+            syncVersion: resolvedSync || snap.syncVersion,
+            savedAt: Date.now(),
+            bundle: { ...snap.bundle, ...patch },
+          });
+        })
+        .catch(() => {});
+    }, 250);
+  };
 
   const refreshDbStatusAsync = () => {
     api.getDatabaseStatus().then((status) => {
@@ -110,6 +143,7 @@ export default function App() {
       if (sv) {
         lastSyncVersionRef.current = String(sv);
       }
+      patchCachedBundle({ dbStatus: status }, sv ? String(sv) : undefined);
     }).catch(() => {});
   };
 
@@ -146,6 +180,7 @@ export default function App() {
         ]);
         if (Array.isArray(liteList) && (!silentBg || liteList.length > 0)) {
           setPersonnelList(liteList);
+          patchCachedBundle({ personnel: liteList, ...(latestStatus ? { dbStatus: latestStatus } : {}) });
         }
         if (latestStatus) {
           setDbStatus(latestStatus);
@@ -162,6 +197,7 @@ export default function App() {
           api.getPersonnel({ lite: false }).then((fullList) => {
             if (Array.isArray(fullList) && fullList.length > 0) {
               setPersonnelList(fullList);
+              patchCachedBundle({ personnel: fullList });
             }
           }).catch(() => {});
         }
@@ -169,12 +205,14 @@ export default function App() {
         const list = await api.getKaraneh();
         if (Array.isArray(list) && (!silentBg || list.length > 0)) {
           setKaranehList(list);
+          patchCachedBundle({ karaneh: list });
         }
         refreshDbStatusAsync();
       } else if (domain === 'payroll') {
         const list = await api.getPayroll();
         if (Array.isArray(list) && (!silentBg || list.length > 0)) {
           setPayrollList(list);
+          patchCachedBundle({ payroll: list });
         }
         refreshDbStatusAsync();
       } else if (domain === 'jobGroups' || domain === 'jobClassifications') {
@@ -188,35 +226,44 @@ export default function App() {
         if (Array.isArray(classes) && (!silentBg || classes.length > 0)) {
           setJobClassifications(classes);
         }
+        patchCachedBundle({
+          ...(Array.isArray(groups) && (!silentBg || groups.length > 0) ? { jobGroups: groups } : {}),
+          ...(Array.isArray(classes) && (!silentBg || classes.length > 0) ? { jobClassifications: classes } : {}),
+        });
         refreshDbStatusAsync();
       } else if (domain === 'commitments') {
         const list = await api.getCommitments();
         if (Array.isArray(list) && (!silentBg || list.length > 0)) {
           setCommitments(list);
+          patchCachedBundle({ commitments: list });
         }
         refreshDbStatusAsync();
       } else if (domain === 'users') {
         const list = await api.getUsers();
         if (Array.isArray(list) && (!silentBg || list.length > 0)) {
           setUsers(list);
+          patchCachedBundle({ users: list });
         }
         refreshDbStatusAsync();
       } else if (domain === 'miningVolumes') {
         const list = await api.getMiningVolumes();
         if (Array.isArray(list) && (!silentBg || list.length > 0)) {
           setMiningVolumes(list);
+          patchCachedBundle({ miningVolumes: list });
         }
         refreshDbStatusAsync();
       } else if (domain === 'miningMachinery') {
         const list = await api.getMiningMachinery();
         if (Array.isArray(list) && (!silentBg || list.length > 0)) {
           setMiningMachinery(list);
+          patchCachedBundle({ miningMachinery: list });
         }
         refreshDbStatusAsync();
       } else if (domain === 'unitReports') {
         const list = await api.getUnitReports();
         if (Array.isArray(list) && (!silentBg || list.length > 0)) {
           setUnitReports(list);
+          patchCachedBundle({ unitReports: list });
         }
         refreshDbStatusAsync();
       } else if (domain === 'unitOperations') {
@@ -228,6 +275,11 @@ export default function App() {
         if (Array.isArray(vols) && (!silentBg || vols.length > 0)) setMiningVolumes(vols);
         if (Array.isArray(machs) && (!silentBg || machs.length > 0)) setMiningMachinery(machs);
         if (Array.isArray(reps) && (!silentBg || reps.length > 0)) setUnitReports(reps);
+        patchCachedBundle({
+          ...(Array.isArray(vols) && (!silentBg || vols.length > 0) ? { miningVolumes: vols } : {}),
+          ...(Array.isArray(machs) && (!silentBg || machs.length > 0) ? { miningMachinery: machs } : {}),
+          ...(Array.isArray(reps) && (!silentBg || reps.length > 0) ? { unitReports: reps } : {}),
+        });
         refreshDbStatusAsync();
       }
 
@@ -467,27 +519,52 @@ export default function App() {
 
   // Fetch data via fast Two-Phase Cloudflare D1 Bootstrap (never blocks UI render)
   const applyBundleToState = (bundle: Awaited<ReturnType<typeof api.getBootstrapData>>, preserveHeavyOnLite = false) => {
-    if (!(preserveHeavyOnLite && bundle.isLite)) {
-      setPersonnelList(bundle.personnel || []);
-      setPayrollList(bundle.payroll || []);
-    } else if ((bundle.personnel || []).length > 0) {
-      setPersonnelList(bundle.personnel || []);
+    const failed = new Set(bundle.failedDomains || []);
+    if (!failed.has('personnel')) {
+      if (!(preserveHeavyOnLite && bundle.isLite)) {
+        setPersonnelList(bundle.personnel || []);
+      } else if ((bundle.personnel || []).length > 0) {
+        setPersonnelList(bundle.personnel || []);
+      }
     }
-    setKaranehList(bundle.karaneh || []);
-    if (Array.isArray(bundle.karanehPersonnel)) {
+    if (!failed.has('payroll')) {
+      if (!(preserveHeavyOnLite && bundle.isLite) || (bundle.payroll || []).length > 0) {
+        setPayrollList(bundle.payroll || []);
+      }
+    }
+    if (!failed.has('karaneh')) {
+      setKaranehList(bundle.karaneh || []);
+    }
+    if (Array.isArray(bundle.karanehPersonnel) && bundle.karanehPersonnel.length > 0) {
       setKaranehUnitPersonnel(bundle.karanehPersonnel);
     }
-    setJobGroups(bundle.jobGroups || []);
-    setJobClassifications(bundle.jobClassifications || []);
-    setCommitments(bundle.commitments || []);
-    setMiningVolumes(bundle.miningVolumes || []);
-    setMiningMachinery(bundle.miningMachinery || []);
-    setUnitReports(bundle.unitReports || []);
-    setUsers(bundle.users || []);
+    if (!failed.has('jobGroups') && ((bundle.jobGroups || []).length > 0 || !hasLoadedOnceRef.current)) {
+      setJobGroups(bundle.jobGroups || []);
+    }
+    if (!failed.has('jobClassifications')) {
+      setJobClassifications(bundle.jobClassifications || []);
+    }
+    if (!failed.has('commitments')) {
+      setCommitments(bundle.commitments || []);
+    }
+    if (!failed.has('miningVolumes') && ((bundle.miningVolumes || []).length > 0 || !hasLoadedOnceRef.current)) {
+      setMiningVolumes(bundle.miningVolumes || []);
+    }
+    if (!failed.has('miningMachinery') && ((bundle.miningMachinery || []).length > 0 || !hasLoadedOnceRef.current)) {
+      setMiningMachinery(bundle.miningMachinery || []);
+    }
+    if (!failed.has('unitReports')) {
+      setUnitReports(bundle.unitReports || []);
+    }
+    if (!failed.has('users') && ((bundle.users || []).length > 0 || !hasLoadedOnceRef.current)) {
+      setUsers(bundle.users || []);
+    }
     if ((bundle as any).ceoProfile) {
       setCeoProfile((bundle as any).ceoProfile);
     }
-    setDbStatus(bundle.dbStatus || null);
+    if (bundle.dbStatus) {
+      setDbStatus(bundle.dbStatus);
+    }
 
     const nextSync = bundle.syncVersion || (bundle.dbStatus as any)?.syncVersion;
     if (nextSync) {
@@ -507,7 +584,7 @@ export default function App() {
     let cachedSnap: Awaited<ReturnType<typeof getCachedSnapshot>> = null;
     try {
       cachedSnap = activeUserId ? await getCachedSnapshot(activeUserId) : null;
-    if (loadedForUserIdRef.current !== activeUserId) return;
+      if (loadedForUserIdRef.current !== activeUserId) return;
 
       if (cachedSnap?.bundle && !hasLoadedOnceRef.current) {
         applyBundleToState(cachedSnap.bundle, Boolean(cachedSnap.hasFullPayroll));
@@ -586,7 +663,7 @@ export default function App() {
           if (keepCachedPayroll && payrollList.length === 0) {
             setPayrollList(cachedSnap!.bundle.payroll);
           }
-          if (activeUserId && !cachedSnap?.bundle) {
+          if (activeUserId && !cachedSnap?.bundle && (firstBundle.karaneh?.length || firstBundle.personnel?.length)) {
             const firstSync = String(
               firstBundle.syncVersion || (firstBundle.dbStatus as any)?.syncVersion || Date.now()
             );
@@ -626,7 +703,16 @@ export default function App() {
 
       hasLoadedFullDocsRef.current =
         !bundle.isLite &&
-        Boolean(bundle.personnel?.some((p: any) => Boolean(p.nationalCardImage || p.shenasnamehPages?.length)));
+        Boolean(
+          bundle.personnel?.some((p: any) =>
+            Boolean(
+              p.nationalCardImage ||
+                p.shenasnamehPages?.length ||
+                p.documents?.nationalCardImage ||
+                p.documents?.shenasnamehPages?.length
+            )
+          )
+        );
 
       const cachedPayrollFallback =
         useLiteFirst &&
@@ -636,51 +722,102 @@ export default function App() {
           ? cachedSnap.bundle.payroll
           : null;
 
+      const failedSet = new Set(bundle.failedDomains || []);
+      const prevSnap = cachedSnap?.bundle;
+      const safeMergeArr = <T,>(domain: string, incoming: T[] | undefined, prevArr: T[] | undefined): T[] => {
+        if (failedSet.has(domain) && Array.isArray(prevArr) && prevArr.length > 0) {
+          return prevArr;
+        }
+        return Array.isArray(incoming) ? incoming : prevArr || [];
+      };
+
+      const mergedBundleForState = {
+        ...bundle,
+        personnel: safeMergeArr('personnel', bundle.personnel, prevSnap?.personnel),
+        karaneh: safeMergeArr('karaneh', bundle.karaneh, prevSnap?.karaneh),
+        karanehPersonnel:
+          (bundle.karanehPersonnel || []).length > 0
+            ? bundle.karanehPersonnel
+            : prevSnap?.karanehPersonnel || [],
+        payroll: cachedPayrollFallback || safeMergeArr('payroll', bundle.payroll, prevSnap?.payroll),
+        jobGroups: safeMergeArr('jobGroups', bundle.jobGroups, prevSnap?.jobGroups),
+        jobClassifications: safeMergeArr('jobClassifications', bundle.jobClassifications, prevSnap?.jobClassifications),
+        commitments: safeMergeArr('commitments', bundle.commitments, prevSnap?.commitments),
+        miningVolumes: safeMergeArr('miningVolumes', bundle.miningVolumes, prevSnap?.miningVolumes),
+        miningMachinery: safeMergeArr('miningMachinery', bundle.miningMachinery, prevSnap?.miningMachinery),
+        unitReports: safeMergeArr('unitReports', bundle.unitReports, prevSnap?.unitReports),
+        users: safeMergeArr('users', bundle.users, prevSnap?.users),
+      };
+
       if (!firstPaintApplied) {
-        applyBundleToState(bundle, useLiteFirst && (payrollList.length > 0 || Boolean(cachedPayrollFallback)));
-        if (cachedPayrollFallback && payrollList.length === 0) {
-          setPayrollList(cachedPayrollFallback);
-        }
+        applyBundleToState(mergedBundleForState, useLiteFirst && (payrollList.length > 0 || Boolean(cachedPayrollFallback)));
       } else {
-        setPersonnelList(bundle.personnel || []);
-        setKaranehList(bundle.karaneh || []);
-        if (!useLiteFirst || (bundle.payroll || []).length > 0) {
-          setPayrollList(bundle.payroll || []);
+        if (!failedSet.has('personnel') || mergedBundleForState.personnel.length > 0) {
+          setPersonnelList(mergedBundleForState.personnel);
         }
-        setJobClassifications(bundle.jobClassifications || []);
-        setCommitments(bundle.commitments || []);
-        setUnitReports(bundle.unitReports || []);
+        if (!failedSet.has('karaneh') || mergedBundleForState.karaneh.length > 0) {
+          setKaranehList(mergedBundleForState.karaneh);
+        }
+        if (Array.isArray(mergedBundleForState.karanehPersonnel) && mergedBundleForState.karanehPersonnel.length > 0) {
+          setKaranehUnitPersonnel(mergedBundleForState.karanehPersonnel);
+        }
+        if (!useLiteFirst || (mergedBundleForState.payroll || []).length > 0) {
+          setPayrollList(mergedBundleForState.payroll || []);
+        }
+        if (!failedSet.has('jobGroups') && mergedBundleForState.jobGroups.length > 0) {
+          setJobGroups(mergedBundleForState.jobGroups);
+        }
+        if (!failedSet.has('jobClassifications')) {
+          setJobClassifications(mergedBundleForState.jobClassifications);
+        }
+        if (!failedSet.has('commitments')) {
+          setCommitments(mergedBundleForState.commitments);
+        }
+        if (!failedSet.has('miningVolumes') && mergedBundleForState.miningVolumes.length > 0) {
+          setMiningVolumes(mergedBundleForState.miningVolumes);
+        }
+        if (!failedSet.has('miningMachinery') && mergedBundleForState.miningMachinery.length > 0) {
+          setMiningMachinery(mergedBundleForState.miningMachinery);
+        }
+        if (!failedSet.has('unitReports')) {
+          setUnitReports(mergedBundleForState.unitReports);
+        }
+        if (!failedSet.has('users') && mergedBundleForState.users.length > 0) {
+          setUsers(mergedBundleForState.users);
+        }
+        if (bundle.dbStatus) {
+          setDbStatus(bundle.dbStatus);
+        }
         hasLoadedOnceRef.current = true;
       }
 
       const hasAnyCachedUsefulData =
-        (bundle.personnel?.length || 0) > 0 ||
-        (bundle.karaneh?.length || 0) > 0 ||
-        (bundle.payroll?.length || 0) > 0 ||
-        (bundle.unitReports?.length || 0) > 0 ||
-        (bundle.users?.length || 0) > 0;
+        (mergedBundleForState.personnel?.length || 0) > 0 ||
+        (mergedBundleForState.karaneh?.length || 0) > 0 ||
+        (mergedBundleForState.payroll?.length || 0) > 0 ||
+        (mergedBundleForState.unitReports?.length || 0) > 0 ||
+        (mergedBundleForState.users?.length || 0) > 0;
 
       if (activeUserId && (!bundle.partialErrors?.length || hasAnyCachedUsefulData)) {
         const resolvedSync = String(
           bundle.syncVersion || (bundle.dbStatus as any)?.syncVersion || Date.now()
         );
-        const mergedBundleForCache = cachedPayrollFallback
-          ? { ...bundle, payroll: cachedPayrollFallback }
-          : bundle;
         setTimeout(() => {
           void saveCachedSnapshot({
             userId: activeUserId,
             syncVersion: bundle.partialErrors?.length ? `${resolvedSync}-partial` : resolvedSync,
             savedAt: Date.now(),
             hasFullDocs: hasLoadedFullDocsRef.current,
-            hasFullPayroll: Boolean(cachedPayrollFallback) || (!bundle.isLite && (bundle.payroll || []).length > 0),
-            bundle: mergedBundleForCache,
+            hasFullPayroll:
+              Boolean(cachedPayrollFallback) || (!bundle.isLite && (mergedBundleForState.payroll || []).length > 0),
+            bundle: mergedBundleForState,
           });
         }, 350);
       }
 
       if (bundle.partialErrors && bundle.partialErrors.length > 0) {
-        setSyncError(`برخی جداول به طور کامل دریافت نشدند (${bundle.partialErrors[0]}). برای تکمیل روی «تلاش مجدد» کلیک کنید.`);
+        const errorText = Array.from(new Set(bundle.partialErrors)).slice(0, 3).join('، ');
+        setSyncError(`برخی جداول به طور کامل دریافت نشدند (${errorText}). برای تکمیل روی «تلاش مجدد» کلیک کنید.`);
       } else {
         setSyncError(null);
       }
@@ -861,6 +998,42 @@ export default function App() {
       cancelled = true;
     };
   }, [activeTab, currentUser?.id, dbStatus?.totalPersonnelWithDocs]);
+
+  // Auto-recover Karaneh list & lightweight unit-personnel when opening Karaneh / Final Karaneh after partial startup failure
+  useEffect(() => {
+    const uid = currentUser?.id;
+    if (!uid || isBatchImportActive()) return;
+    if (activeTab !== 'karaneh' && activeTab !== 'final-karaneh') {
+      karanehAutoRecoverTriedRef.current = null;
+      return;
+    }
+    const isAdmin = currentUser.role === 'super_admin' || currentUser.username === 'javadabadiyan';
+    const isCeoExec = isCeoExecutiveUser(currentUser);
+    const perms = isAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions);
+    if (!isAdmin && !isCeoExec && !perms.karaneh?.view && !perms.finalKaraneh?.view) return;
+
+    if (personnelList.length === 0 && karanehUnitPersonnel.length === 0) {
+      api.getKaranehUnitPersonnel()
+        .then((kp) => {
+          if (loadedForUserIdRef.current === uid && Array.isArray(kp) && kp.length > 0) {
+            setKaranehUnitPersonnel(kp);
+            patchCachedBundle({ karanehPersonnel: kp });
+          }
+        })
+        .catch(() => {});
+    }
+
+    if (
+      hasLoadedOnceRef.current &&
+      !isReloadingDataRef.current &&
+      karanehList.length === 0 &&
+      Number(dbStatus?.totalKaranehRecords ?? 1) > 0 &&
+      karanehAutoRecoverTriedRef.current !== uid
+    ) {
+      karanehAutoRecoverTriedRef.current = uid;
+      void refreshDomainData('karaneh', { silentBg: false });
+    }
+  }, [activeTab, currentUser?.id, karanehList.length, personnelList.length, karanehUnitPersonnel.length, dbStatus?.totalKaranehRecords]);
 
   useEffect(() => {
     const uid = currentUser?.id;

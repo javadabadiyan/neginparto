@@ -968,6 +968,7 @@ async function fetchPaginatedCloudflareList<T>(
     concurrency?: number;
     timeoutMs?: number;
     retries?: number;
+    minPageSize?: number;
     initialCursor?: number | null;
     onProgress?: (itemsSoFar: T[], total: number) => void;
   }
@@ -977,8 +978,9 @@ async function fetchPaginatedCloudflareList<T>(
   }
 
   const sep = baseRoute.includes('?') ? '&' : '?';
-  const reqTimeout = options?.timeoutMs ?? 42000;
-  const reqRetries = options?.retries ?? 2;
+  const reqTimeout = options?.timeoutMs ?? 20000;
+  const reqRetries = options?.retries ?? 1;
+  const minPageSize = Math.max(5, options?.minPageSize ?? 15);
   let results = [...initialItems];
 
   const handleFatal = (res: any) => {
@@ -996,20 +998,20 @@ async function fetchPaginatedCloudflareList<T>(
     }
   };
 
-  const fetchCursorSlice = async (cursorVal: number, lim: number): Promise<{ items: T[]; raw: any }> => {
+  const fetchCursorSlice = async (cursorVal: number, lim: number, retriesOverride?: number): Promise<{ items: T[]; raw: any }> => {
     const res = await callBackend(`${baseRoute}${sep}limit=${lim}&cursor=${cursorVal}`, {
       timeoutMs: reqTimeout,
-      retries: reqRetries,
+      retries: retriesOverride ?? reqRetries,
     });
     handleFatal(res);
     const items = unwrapArrayResponse<T>(res, fallbackError);
     return { items, raw: res };
   };
 
-  const fetchOffsetSlice = async (off: number, lim: number): Promise<{ items: T[]; raw: any }> => {
+  const fetchOffsetSlice = async (off: number, lim: number, retriesOverride?: number): Promise<{ items: T[]; raw: any }> => {
     const res = await callBackend(`${baseRoute}${sep}limit=${lim}&offset=${off}`, {
       timeoutMs: reqTimeout,
-      retries: reqRetries,
+      retries: retriesOverride ?? reqRetries,
     });
     handleFatal(res);
     const items = unwrapArrayResponse<T>(res, fallbackError);
@@ -1031,22 +1033,29 @@ async function fetchPaginatedCloudflareList<T>(
   if (cursor !== null) {
     let curSize = pageSize;
     while (cursor !== null) {
-      let batch: { items: T[]; raw: any };
-      try {
-        batch = await fetchCursorSlice(cursor, curSize);
-      } catch (err: any) {
-        if (err?.status === 401 || err?.status === 403 || err?.code === 'D1_QUOTA_EXCEEDED') {
-          throw err;
-        }
-        if (curSize > 60) {
-          curSize = Math.max(40, Math.floor(curSize / 2));
-          batch = await fetchCursorSlice(cursor, curSize);
-        } else {
-          if (results.length > 0 && err && typeof err === 'object') {
-            err.partialItems = results;
+      let batch: { items: T[]; raw: any } | null = null;
+      let lastErr: any = null;
+      while (!batch) {
+        try {
+          const allowRetries = curSize <= minPageSize ? reqRetries : 0;
+          batch = await fetchCursorSlice(cursor, curSize, allowRetries);
+        } catch (err: any) {
+          if (err?.status === 401 || err?.status === 403 || err?.code === 'D1_QUOTA_EXCEEDED') {
+            throw err;
           }
-          throw err;
+          lastErr = err;
+          if (curSize > minPageSize) {
+            curSize = Math.max(minPageSize, Math.floor(curSize / 2));
+          } else {
+            break;
+          }
         }
+      }
+      if (!batch) {
+        if (results.length > 0 && lastErr && typeof lastErr === 'object') {
+          lastErr.partialItems = results;
+        }
+        throw lastErr || new Error(fallbackError);
       }
 
       if (batch.items.length > 0) {
@@ -1091,22 +1100,29 @@ async function fetchPaginatedCloudflareList<T>(
   let curOffset = legacyNextOffset;
   let curSize = pageSize;
   while (curOffset < totalEst) {
-    let batch: { items: T[]; raw: any };
-    try {
-      batch = await fetchOffsetSlice(curOffset, curSize);
-    } catch (err: any) {
-      if (err?.status === 401 || err?.status === 403 || err?.code === 'D1_QUOTA_EXCEEDED') {
-        throw err;
-      }
-      if (curSize > 60) {
-        curSize = Math.max(40, Math.floor(curSize / 2));
-        batch = await fetchOffsetSlice(curOffset, curSize);
-      } else {
-        if (results.length > 0 && err && typeof err === 'object') {
-          err.partialItems = results;
+    let batch: { items: T[]; raw: any } | null = null;
+    let lastErr: any = null;
+    while (!batch) {
+      try {
+        const allowRetries = curSize <= minPageSize ? reqRetries : 0;
+        batch = await fetchOffsetSlice(curOffset, curSize, allowRetries);
+      } catch (err: any) {
+        if (err?.status === 401 || err?.status === 403 || err?.code === 'D1_QUOTA_EXCEEDED') {
+          throw err;
         }
-        throw err;
+        lastErr = err;
+        if (curSize > minPageSize) {
+          curSize = Math.max(minPageSize, Math.floor(curSize / 2));
+        } else {
+          break;
+        }
       }
+    }
+    if (!batch) {
+      if (results.length > 0 && lastErr && typeof lastErr === 'object') {
+        lastErr.partialItems = results;
+      }
+      throw lastErr || new Error(fallbackError);
     }
     if (batch.items.length === 0) break;
     results = results.concat(batch.items);
@@ -1230,15 +1246,16 @@ export const api = {
       const route = options?.lite ? '/personnel?lite=1' : '/personnel';
       return fetchPaginatedCloudflareList<Personnel>(
         route,
-        options?.lite ? 180 : 100,
+        options?.lite ? 80 : 40,
         'خطا در دریافت اطلاعات پرسنل',
         0,
         [],
         undefined,
         {
-          concurrency: options?.lite ? 2 : 1,
-          timeoutMs: 42000,
-          retries: 3,
+          concurrency: 1,
+          timeoutMs: options?.lite ? 16000 : 18000,
+          retries: 1,
+          minPageSize: options?.lite ? 10 : 8,
           onProgress: options?.onProgress,
         }
       );
@@ -1325,7 +1342,11 @@ export const api = {
     if (engine === 'indexeddb') return embeddedDb.getKaraneh(period);
     const route = period ? `/karaneh?period=${encodeURIComponent(period)}` : '/karaneh';
     if (engine === 'cloudflare') {
-      return fetchPaginatedCloudflareList<KaranehRecord>(route, 400, 'خطا در دریافت اطلاعات کارانه');
+      return fetchPaginatedCloudflareList<KaranehRecord>(route, 300, 'خطا در دریافت اطلاعات کارانه', 0, [], undefined, {
+        timeoutMs: 16000,
+        retries: 1,
+        minPageSize: 40,
+      });
     }
     const json = await callBackend(route);
     return unwrapArrayResponse<KaranehRecord>(json, 'خطا در دریافت اطلاعات کارانه');
@@ -1899,6 +1920,7 @@ export const api = {
       syncVersion?: string;
       isLite?: boolean;
       partialErrors?: string[];
+      failedDomains?: string[];
     }) => void;
     onDomainProgress?: (
       domain: 'personnel' | 'karaneh' | 'payroll' | 'jobClassifications' | 'commitments' | 'unitReports',
@@ -1921,18 +1943,32 @@ export const api = {
     syncVersion?: string;
     isLite?: boolean;
     partialErrors?: string[];
+    failedDomains?: string[];
   }> {
     const engine = await detectStorageEngine();
     const wantLite = Boolean(options?.lite);
+    const pri = options?.priorityDomain || '';
 
     if (engine === 'cloudflare') {
-      const json = await callBackend(wantLite ? '/bootstrap?lite=1' : '/bootstrap', {
-        timeoutMs: wantLite ? 26000 : 45000,
-        retries: wantLite ? 1 : 2,
+      const bootParams: string[] = [];
+      if (wantLite) bootParams.push('lite=1');
+      if (pri) bootParams.push(`priority=${encodeURIComponent(pri)}`);
+      const bootRoute = bootParams.length > 0 ? `/bootstrap?${bootParams.join('&')}` : '/bootstrap';
+
+      const json = await callBackend(bootRoute, {
+        timeoutMs: wantLite ? 12000 : 30000,
+        retries: wantLite ? 0 : 1,
       });
 
       let d: any = null;
       const partialErrors: string[] = [];
+      const failedDomains = new Set<string>();
+      let deferSecondaryFallback = false;
+      let fallbackScope: {
+        can: (section: string, action?: string) => boolean;
+        canKaranehAny: boolean;
+        canMiningAny: boolean;
+      } | null = null;
 
       if (json?.success && json?.data) {
         d = json.data;
@@ -1944,7 +1980,6 @@ export const api = {
       } else if (json?.status === 401 || json?.status === 403) {
         throw new Error(json?.message || 'نشست کاربری معتبر نیست.');
       } else if (json?.status !== 404) {
-        // Permission-aware resilient fallback executed in compact batches of 3 to avoid saturating browser/worker connections
         let storedUser: any = null;
         try {
           const rawUser = localStorage.getItem('hr_current_user');
@@ -1962,92 +1997,190 @@ export const api = {
         };
         const canKaranehAny = can('karaneh', 'view') || can('finalKaraneh', 'view');
         const canMiningAny = can('ceoDashboard', 'view') || can('unitOperations', 'view');
+        fallbackScope = { can, canKaranehAny, canMiningAny };
         const emptyOk = () => Promise.resolve({ success: true, data: [], total: 0 });
-        const fbOpts = { timeoutMs: 22000, retries: 1 };
-
-        const [sRes, pRes, kRes] = await Promise.allSettled([
-          callBackend('/database/status', fbOpts),
-          can('personnel') ? callBackend('/personnel?lite=1&limit=80&offset=0', fbOpts) : emptyOk(),
-          canKaranehAny ? callBackend('/karaneh?limit=100&offset=0', fbOpts) : emptyOk(),
-        ]);
-        const kpRes: PromiseSettledResult<any> = { status: 'fulfilled', value: { success: true, data: [], total: 0 } };
-        const [jgRes, jcRes, cRes, uRes] = await Promise.allSettled([
-          can('jobGroups') ? callBackend('/job-groups', fbOpts) : emptyOk(),
-          can('jobGroups') ? callBackend('/job-classifications?limit=80&offset=0', fbOpts) : emptyOk(),
-          can('commitments') ? callBackend('/commitments?limit=80&offset=0', fbOpts) : emptyOk(),
-          can('users') ? callBackend('/users', fbOpts) : emptyOk(),
-        ]);
-        const [mvRes, mmRes, urRes] = await Promise.allSettled([
-          canMiningAny ? callBackend('/mining-volumes', fbOpts) : emptyOk(),
-          canMiningAny ? callBackend('/mining-machinery', fbOpts) : emptyOk(),
-          canMiningAny ? callBackend('/unit-reports?limit=80&offset=0', fbOpts) : emptyOk(),
-        ]);
-
+        const fbPriorityOpts = { timeoutMs: 16000, retries: 1 };
+        const fbFastOpts = { timeoutMs: 14000, retries: 0 };
         const okVal = (r: PromiseSettledResult<any>) =>
           r.status === 'fulfilled' && r.value && r.value.success !== false ? r.value : null;
 
-        const sOk = okVal(sRes);
-        const pOk = okVal(pRes);
-        const kOk = okVal(kRes);
-        const kpOk = okVal(kpRes);
-        const jgOk = okVal(jgRes);
-        const jcOk = okVal(jcRes);
-        const cOk = okVal(cRes);
-        const mvOk = okVal(mvRes);
-        const mmOk = okVal(mmRes);
-        const urOk = okVal(urRes);
-        const uOk = okVal(uRes);
+        const isKaranehPriority = (pri === 'karaneh' || pri === 'final-karaneh') && canKaranehAny;
 
-        const anyOk = Boolean(sOk || pOk || kOk || jgOk || jcOk || cOk || mvOk || mmOk || urOk || uOk);
-        if (!anyOk) {
-          throw new Error(json?.message || 'خطا در اتصال به سرور کلودفلر');
+        if (isKaranehPriority) {
+          // Priority fast-path for Karaneh / Final Karaneh: paint immediately as soon as Karaneh slice + unit-personnel arrive
+          deferSecondaryFallback = true;
+          let [kRes, sRes, kpRes] = await Promise.allSettled([
+            callBackend('/karaneh?limit=250&cursor=0', fbPriorityOpts),
+            callBackend('/database/status', fbFastOpts),
+            callBackend('/karaneh/unit-personnel?limit=300&cursor=0', fbFastOpts),
+          ]);
+          if (!okVal(kRes)) {
+            kRes = (await Promise.allSettled([callBackend('/karaneh?limit=80&cursor=0', fbPriorityOpts)]))[0];
+          }
+
+          const kOk = okVal(kRes);
+          const sOk = okVal(sRes);
+          const kpOk = okVal(kpRes);
+
+          if (!kOk && !sOk && !kpOk) {
+            // Still try continuing with deferred secondary tables before failing completely
+            deferSecondaryFallback = false;
+          } else {
+            if (!kOk) {
+              partialErrors.push('خطا در دریافت لیست کارانه');
+              failedDomains.add('karaneh');
+            }
+            const statusData = sOk?.data || null;
+            const initialKaraneh = Array.isArray(kOk?.data) ? kOk.data : [];
+            const karanehNextCursor =
+              kOk?.nextCursor !== undefined
+                ? kOk.hasMore && initialKaraneh.length > 0 && kOk.nextCursor !== null
+                  ? Number(kOk.nextCursor)
+                  : null
+                : undefined;
+
+            d = {
+              personnel: [],
+              karaneh: initialKaraneh,
+              karanehPersonnel: Array.isArray(kpOk?.data) ? kpOk.data : [],
+              payroll: [],
+              jobGroups: [],
+              jobClassifications: [],
+              commitments: [],
+              miningVolumes: [],
+              miningMachinery: [],
+              unitReports: [],
+              users: [],
+              dbStatus: statusData,
+              syncVersion: statusData?.syncVersion,
+              lite: wantLite,
+              cursors: {
+                personnel: can('personnel') ? 0 : null,
+                karaneh: karanehNextCursor !== undefined ? karanehNextCursor : undefined,
+                payroll: null,
+                jobClassifications: can('jobGroups') ? 0 : null,
+                commitments: can('commitments') ? 0 : null,
+                unitReports: canMiningAny ? 0 : null,
+              },
+              personnelTotal: can('personnel') ? Number(statusData?.totalPersonnel ?? 0) : 0,
+              karanehTotal: Number(
+                kOk?.total ?? statusData?.totalKaranehRecords ?? (kOk?.hasMore ? initialKaraneh.length + 1 : initialKaraneh.length)
+              ),
+              payrollTotal: 0,
+              jobClassificationsTotal: can('jobGroups') ? Number(statusData?.totalJobClassifications ?? 0) : 0,
+              commitmentsTotal: can('commitments') ? Number(statusData?.totalCommitments ?? 0) : 0,
+              unitReportsTotal: canMiningAny ? Number(statusData?.totalUnitReports ?? 0) : 0,
+            };
+          }
         }
 
-        if (!pOk && can('personnel')) partialErrors.push('خطا در دریافت لیست پرسنل');
-        if (!kOk && canKaranehAny) partialErrors.push('خطا در دریافت لیست کارانه');
+        if (!d) {
+          const [sRes, pRes, kRes] = await Promise.allSettled([
+            callBackend('/database/status', fbFastOpts),
+            can('personnel') ? callBackend('/personnel?lite=1&limit=40&cursor=0', fbPriorityOpts) : emptyOk(),
+            canKaranehAny ? callBackend('/karaneh?limit=200&cursor=0', fbPriorityOpts) : emptyOk(),
+          ]);
+          const kpRes: PromiseSettledResult<any> = { status: 'fulfilled', value: { success: true, data: [], total: 0 } };
+          const [jgRes, jcRes, cRes, uRes] = await Promise.allSettled([
+            can('jobGroups') ? callBackend('/job-groups', fbFastOpts) : emptyOk(),
+            can('jobGroups') ? callBackend('/job-classifications?limit=80&cursor=0', fbFastOpts) : emptyOk(),
+            can('commitments') ? callBackend('/commitments?limit=80&cursor=0', fbFastOpts) : emptyOk(),
+            can('users') ? callBackend('/users', fbFastOpts) : emptyOk(),
+          ]);
+          const [mvRes, mmRes, urRes] = await Promise.allSettled([
+            canMiningAny ? callBackend('/mining-volumes', fbFastOpts) : emptyOk(),
+            canMiningAny ? callBackend('/mining-machinery', fbFastOpts) : emptyOk(),
+            canMiningAny ? callBackend('/unit-reports?limit=80&cursor=0', fbFastOpts) : emptyOk(),
+          ]);
 
-        const statusData = sOk?.data || null;
-        d = {
-          personnel: Array.isArray(pOk?.data) ? pOk.data : [],
-          karaneh: Array.isArray(kOk?.data) ? kOk.data : [],
-          karanehPersonnel: Array.isArray(kpOk?.data) ? kpOk.data : [],
-          payroll: [],
-          jobGroups: Array.isArray(jgOk?.data) ? jgOk.data : [],
-          jobClassifications: Array.isArray(jcOk?.data) ? jcOk.data : [],
-          commitments: Array.isArray(cOk?.data) ? cOk.data : [],
-          miningVolumes: Array.isArray(mvOk?.data) ? mvOk.data : [],
-          miningMachinery: Array.isArray(mmOk?.data) ? mmOk.data : [],
-          unitReports: Array.isArray(urOk?.data) ? urOk.data : [],
-          users: Array.isArray(uOk?.data) ? uOk.data : [],
-          dbStatus: statusData,
-          syncVersion: statusData?.syncVersion,
-          lite: wantLite,
-          personnelTotal: can('personnel')
-            ? Number(pOk?.total ?? statusData?.totalPersonnel ?? (Array.isArray(pOk?.data) ? pOk.data.length : 0))
-            : 0,
-          karanehTotal: canKaranehAny
-            ? Number(kOk?.total ?? statusData?.totalKaranehRecords ?? (Array.isArray(kOk?.data) ? kOk.data.length : 0))
-            : 0,
-          payrollTotal: !wantLite && can('payroll') ? Number(statusData?.totalPayrollRecords ?? 0) : 0,
-          jobClassificationsTotal: can('jobGroups')
-            ? Number(jcOk?.total ?? statusData?.totalJobClassifications ?? (Array.isArray(jcOk?.data) ? jcOk.data.length : 0))
-            : 0,
-          commitmentsTotal: can('commitments')
-            ? Number(cOk?.total ?? statusData?.totalCommitments ?? (Array.isArray(cOk?.data) ? cOk.data.length : 0))
-            : 0,
-          unitReportsTotal: canMiningAny
-            ? Number(urOk?.total ?? statusData?.totalUnitReports ?? (Array.isArray(urOk?.data) ? urOk.data.length : 0))
-            : 0,
-        };
+          const sOk = okVal(sRes);
+          const pOk = okVal(pRes);
+          const kOk = okVal(kRes);
+          const kpOk = okVal(kpRes);
+          const jgOk = okVal(jgRes);
+          const jcOk = okVal(jcRes);
+          const cOk = okVal(cRes);
+          const mvOk = okVal(mvRes);
+          const mmOk = okVal(mmRes);
+          const urOk = okVal(urRes);
+          const uOk = okVal(uRes);
+
+          const anyOk = Boolean(sOk || pOk || kOk || jgOk || jcOk || cOk || mvOk || mmOk || urOk || uOk);
+          if (!anyOk) {
+            throw new Error(json?.message || 'خطا در اتصال به سرور کلودفلر');
+          }
+
+          if (!pOk && can('personnel')) {
+            partialErrors.push('خطا در دریافت لیست پرسنل');
+            failedDomains.add('personnel');
+          }
+          if (!kOk && canKaranehAny) {
+            partialErrors.push('خطا در دریافت لیست کارانه');
+            failedDomains.add('karaneh');
+          }
+
+          const statusData = sOk?.data || null;
+          const pDataArr = Array.isArray(pOk?.data) ? pOk.data : [];
+          const kDataArr = Array.isArray(kOk?.data) ? kOk.data : [];
+          const jcDataArr = Array.isArray(jcOk?.data) ? jcOk.data : [];
+          const cDataArr = Array.isArray(cOk?.data) ? cOk.data : [];
+          const urDataArr = Array.isArray(urOk?.data) ? urOk.data : [];
+
+          d = {
+            personnel: pDataArr,
+            karaneh: kDataArr,
+            karanehPersonnel: Array.isArray(kpOk?.data) ? kpOk.data : [],
+            payroll: [],
+            jobGroups: Array.isArray(jgOk?.data) ? jgOk.data : [],
+            jobClassifications: jcDataArr,
+            commitments: cDataArr,
+            miningVolumes: Array.isArray(mvOk?.data) ? mvOk.data : [],
+            miningMachinery: Array.isArray(mmOk?.data) ? mmOk.data : [],
+            unitReports: urDataArr,
+            users: Array.isArray(uOk?.data) ? uOk.data : [],
+            dbStatus: statusData,
+            syncVersion: statusData?.syncVersion,
+            lite: wantLite,
+            cursors: {
+              personnel: pOk ? (pOk.hasMore && pOk.nextCursor != null ? Number(pOk.nextCursor) : pOk.nextCursor === null ? null : undefined) : can('personnel') ? 0 : null,
+              karaneh: kOk ? (kOk.hasMore && kOk.nextCursor != null ? Number(kOk.nextCursor) : kOk.nextCursor === null ? null : undefined) : canKaranehAny ? 0 : null,
+              payroll: null,
+              jobClassifications: jcOk ? (jcOk.hasMore && jcOk.nextCursor != null ? Number(jcOk.nextCursor) : jcOk.nextCursor === null ? null : undefined) : null,
+              commitments: cOk ? (cOk.hasMore && cOk.nextCursor != null ? Number(cOk.nextCursor) : cOk.nextCursor === null ? null : undefined) : null,
+              unitReports: urOk ? (urOk.hasMore && urOk.nextCursor != null ? Number(urOk.nextCursor) : urOk.nextCursor === null ? null : undefined) : null,
+            },
+            personnelTotal: can('personnel')
+              ? Number(pOk?.total ?? statusData?.totalPersonnel ?? pDataArr.length)
+              : 0,
+            karanehTotal: canKaranehAny
+              ? Number(kOk?.total ?? statusData?.totalKaranehRecords ?? (kOk?.hasMore ? kDataArr.length + 1 : kDataArr.length))
+              : 0,
+            payrollTotal: !wantLite && can('payroll') ? Number(statusData?.totalPayrollRecords ?? 0) : 0,
+            jobClassificationsTotal: can('jobGroups')
+              ? Number(jcOk?.total ?? statusData?.totalJobClassifications ?? jcDataArr.length)
+              : 0,
+            commitmentsTotal: can('commitments')
+              ? Number(cOk?.total ?? statusData?.totalCommitments ?? cDataArr.length)
+              : 0,
+            unitReportsTotal: canMiningAny
+              ? Number(urOk?.total ?? statusData?.totalUnitReports ?? urDataArr.length)
+              : 0,
+          };
+        }
       }
 
       if (d) {
         let personnelList: Personnel[] = Array.isArray(d.personnel) ? d.personnel : [];
         let karanehList: KaranehRecord[] = Array.isArray(d.karaneh) ? d.karaneh : [];
+        let karanehPersonnelList: Personnel[] = Array.isArray(d.karanehPersonnel) ? d.karanehPersonnel : [];
         let payrollList: PayrollRecord[] = Array.isArray(d.payroll) ? d.payroll : [];
         let jcList: JobClassificationRecord[] = Array.isArray(d.jobClassifications) ? d.jobClassifications : [];
         let cmtList: PersonnelCommitment[] = Array.isArray(d.commitments) ? d.commitments : [];
         let urList: UnitOperationalReport[] = Array.isArray(d.unitReports) ? d.unitReports : [];
+        let jobGroupsList: JobGroup[] = Array.isArray(d.jobGroups) ? d.jobGroups : [];
+        let usersList: User[] = Array.isArray(d.users) ? d.users : [];
+        let mvList: MiningVolumeRecord[] = Array.isArray(d.miningVolumes) ? d.miningVolumes : [];
+        let mmList: MiningMachineryRecord[] = Array.isArray(d.miningMachinery) ? d.miningMachinery : [];
 
         const personnelTotal = Number(d.personnelTotal ?? d.dbStatus?.totalPersonnel ?? personnelList.length);
         const karanehTotal = Number(d.karanehTotal ?? d.dbStatus?.totalKaranehRecords ?? karanehList.length);
@@ -2061,22 +2194,27 @@ export const api = {
           ...d,
           personnel: personnelList,
           karaneh: karanehList,
+          karanehPersonnel: karanehPersonnelList,
           payroll: payrollList,
+          jobGroups: jobGroupsList,
           jobClassifications: jcList,
           commitments: cmtList,
+          miningVolumes: mvList,
+          miningMachinery: mmList,
           unitReports: urList,
+          users: usersList,
           isLite: Boolean(d.lite),
           partialErrors: partialErrors.length > 0 ? [...partialErrors] : undefined,
+          failedDomains: failedDomains.size > 0 ? Array.from(failedDomains) : undefined,
         });
 
         type DomainKey = 'personnel' | 'karaneh' | 'payroll' | 'jobClassifications' | 'commitments' | 'unitReports';
         interface HydrationTask {
-          domain: DomainKey;
+          domain: DomainKey | 'meta';
           priority: number;
           run: () => Promise<void>;
         }
 
-        const pri = options?.priorityDomain || '';
         const priorityOf = (domain: DomainKey): number => {
           if (
             (pri === 'personnel' && domain === 'personnel') ||
@@ -2096,25 +2234,30 @@ export const api = {
         const tasks: HydrationTask[] = [];
         const cursors = d.cursors && typeof d.cursors === 'object' ? d.cursors : null;
 
-        const needMorePersonnel = cursors ? cursors.personnel !== null : personnelTotal > personnelList.length;
-        if (needMorePersonnel) {
+        const needMorePersonnel =
+          (cursors && cursors.personnel !== undefined ? cursors.personnel !== null : personnelTotal > personnelList.length) ||
+          failedDomains.has('personnel');
+        if (needMorePersonnel && (fallbackScope ? fallbackScope.can('personnel') : true)) {
           tasks.push({
             domain: 'personnel',
             priority: priorityOf('personnel'),
             run: async () => {
               try {
+                const startCur = failedDomains.has('personnel') ? 0 : cursors?.personnel;
+                const seedList = failedDomains.has('personnel') ? [] : personnelList;
                 const full = await fetchPaginatedCloudflareList<Personnel>(
                   wantLite ? '/personnel?lite=1' : '/personnel',
-                  240,
+                  80,
                   'خطا در دریافت ادامه لیست پرسنل',
-                  personnelList.length,
-                  personnelList,
+                  seedList.length,
+                  seedList,
                   personnelTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 32000,
-                    retries: 2,
-                    initialCursor: cursors ? cursors.personnel : undefined,
+                    timeoutMs: 16000,
+                    retries: 1,
+                    minPageSize: 10,
+                    initialCursor: startCur,
                     onProgress: (itemsSoFar) => {
                       personnelList = itemsSoFar;
                       options?.onDomainProgress?.('personnel', itemsSoFar, false);
@@ -2122,37 +2265,59 @@ export const api = {
                   }
                 );
                 personnelList = full;
+                failedDomains.delete('personnel');
                 options?.onDomainProgress?.('personnel', full, true);
               } catch (err: any) {
                 if (Array.isArray(err?.partialItems) && err.partialItems.length > personnelList.length) {
                   personnelList = err.partialItems;
                   options?.onDomainProgress?.('personnel', personnelList, false);
                 }
+                failedDomains.add('personnel');
                 partialErrors.push(err?.message || 'بخش پرسنل به صورت ناقص بارگذاری شد');
+                // Ensure Karaneh modules still have light personnel metadata if full personnel failed
+                if (karanehPersonnelList.length === 0) {
+                  const kpFallback = await fetchPaginatedCloudflareList<Personnel>(
+                    '/karaneh/unit-personnel',
+                    300,
+                    'خطا در دریافت لیست پرسنل واحد',
+                    0,
+                    [],
+                    undefined,
+                    { timeoutMs: 14000, retries: 0, minPageSize: 60 }
+                  ).catch(() => [] as Personnel[]);
+                  if (kpFallback.length > 0) {
+                    karanehPersonnelList = kpFallback;
+                  }
+                }
               }
             },
           });
         }
 
-        const needMoreKaraneh = cursors ? cursors.karaneh !== null : karanehTotal > karanehList.length;
-        if (needMoreKaraneh) {
+        const needMoreKaraneh =
+          (cursors && cursors.karaneh !== undefined ? cursors.karaneh !== null : karanehTotal > karanehList.length) ||
+          failedDomains.has('karaneh');
+        if (needMoreKaraneh && (fallbackScope ? fallbackScope.canKaranehAny : true)) {
           tasks.push({
             domain: 'karaneh',
             priority: priorityOf('karaneh'),
             run: async () => {
               try {
+                const startCur = failedDomains.has('karaneh') ? 0 : cursors?.karaneh;
+                const seedList = failedDomains.has('karaneh') ? [] : karanehList;
                 const full = await fetchPaginatedCloudflareList<KaranehRecord>(
                   '/karaneh',
-                  280,
+                  300,
                   'خطا در دریافت ادامه لیست کارانه',
-                  karanehList.length,
-                  karanehList,
+                  seedList.length,
+                  seedList,
                   karanehTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 32000,
-                    retries: 2,
-                    initialCursor: cursors ? cursors.karaneh : undefined,
+                    timeoutMs: 16000,
+                    retries: 1,
+                    minPageSize: 40,
+                    initialCursor: startCur,
                     onProgress: (itemsSoFar) => {
                       karanehList = itemsSoFar;
                       options?.onDomainProgress?.('karaneh', itemsSoFar, false);
@@ -2160,12 +2325,14 @@ export const api = {
                   }
                 );
                 karanehList = full;
+                failedDomains.delete('karaneh');
                 options?.onDomainProgress?.('karaneh', full, true);
               } catch (err: any) {
                 if (Array.isArray(err?.partialItems) && err.partialItems.length > karanehList.length) {
                   karanehList = err.partialItems;
                   options?.onDomainProgress?.('karaneh', karanehList, false);
                 }
+                failedDomains.add('karaneh');
                 partialErrors.push(err?.message || 'بخش کارانه به صورت ناقص بارگذاری شد');
               }
             },
@@ -2181,15 +2348,16 @@ export const api = {
               try {
                 const full = await fetchPaginatedCloudflareList<PayrollRecord>(
                   '/payroll',
-                  180,
+                  120,
                   'خطا در دریافت ادامه لیست حقوق',
                   payrollList.length,
                   payrollList,
                   payrollTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 32000,
-                    retries: 2,
+                    timeoutMs: 18000,
+                    retries: 1,
+                    minPageSize: 20,
                     initialCursor: cursors ? cursors.payroll : undefined,
                     onProgress: (itemsSoFar) => {
                       payrollList = itemsSoFar;
@@ -2204,6 +2372,7 @@ export const api = {
                   payrollList = err.partialItems;
                   options?.onDomainProgress?.('payroll', payrollList, false);
                 }
+                failedDomains.add('payroll');
                 partialErrors.push(err?.message || 'بخش حقوق به صورت ناقص بارگذاری شد');
               }
             },
@@ -2219,15 +2388,16 @@ export const api = {
               try {
                 const full = await fetchPaginatedCloudflareList<JobClassificationRecord>(
                   '/job-classifications',
-                  260,
+                  220,
                   'خطا در دریافت ادامه لیست طبقه‌بندی مشاغل',
                   jcList.length,
                   jcList,
                   jcTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 32000,
-                    retries: 2,
+                    timeoutMs: 16000,
+                    retries: 1,
+                    minPageSize: 30,
                     initialCursor: cursors ? cursors.jobClassifications : undefined,
                     onProgress: (itemsSoFar) => {
                       jcList = itemsSoFar;
@@ -2242,6 +2412,7 @@ export const api = {
                   jcList = err.partialItems;
                   options?.onDomainProgress?.('jobClassifications', jcList, false);
                 }
+                failedDomains.add('jobClassifications');
                 partialErrors.push(err?.message || 'بخش طبقه‌بندی مشاغل به صورت ناقص بارگذاری شد');
               }
             },
@@ -2257,15 +2428,16 @@ export const api = {
               try {
                 const full = await fetchPaginatedCloudflareList<PersonnelCommitment>(
                   '/commitments',
-                  260,
+                  220,
                   'خطا در دریافت ادامه لیست تعهدات',
                   cmtList.length,
                   cmtList,
                   cmtTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 32000,
-                    retries: 2,
+                    timeoutMs: 16000,
+                    retries: 1,
+                    minPageSize: 30,
                     initialCursor: cursors ? cursors.commitments : undefined,
                     onProgress: (itemsSoFar) => {
                       cmtList = itemsSoFar;
@@ -2280,6 +2452,7 @@ export const api = {
                   cmtList = err.partialItems;
                   options?.onDomainProgress?.('commitments', cmtList, false);
                 }
+                failedDomains.add('commitments');
                 partialErrors.push(err?.message || 'بخش تعهدات به صورت ناقص بارگذاری شد');
               }
             },
@@ -2295,15 +2468,16 @@ export const api = {
               try {
                 const full = await fetchPaginatedCloudflareList<UnitOperationalReport>(
                   '/unit-reports',
-                  260,
+                  220,
                   'خطا در دریافت ادامه گزارش واحدها',
                   urList.length,
                   urList,
                   urTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 32000,
-                    retries: 2,
+                    timeoutMs: 16000,
+                    retries: 1,
+                    minPageSize: 30,
                     initialCursor: cursors ? cursors.unitReports : undefined,
                     onProgress: (itemsSoFar) => {
                       urList = itemsSoFar;
@@ -2318,13 +2492,39 @@ export const api = {
                   urList = err.partialItems;
                   options?.onDomainProgress?.('unitReports', urList, false);
                 }
+                failedDomains.add('unitReports');
                 partialErrors.push(err?.message || 'بخش گزارش واحدها به صورت ناقص بارگذاری شد');
               }
             },
           });
         }
 
-        // Hydrate priority-0 active view first, then run remaining background domain slices in batches of 3 for fast multi-device load
+        if (deferSecondaryFallback && fallbackScope) {
+          const scope = fallbackScope;
+          tasks.push({
+            domain: 'meta',
+            priority: 3,
+            run: async () => {
+              const bgOpts = { timeoutMs: 14000, retries: 0 };
+              const [jgRes, uRes, mvRes, mmRes] = await Promise.allSettled([
+                scope.can('jobGroups') ? callBackend('/job-groups', bgOpts) : Promise.resolve({ success: true, data: [] }),
+                scope.can('users') ? callBackend('/users', bgOpts) : Promise.resolve({ success: true, data: [] }),
+                scope.canMiningAny ? callBackend('/mining-volumes', bgOpts) : Promise.resolve({ success: true, data: [] }),
+                scope.canMiningAny ? callBackend('/mining-machinery', bgOpts) : Promise.resolve({ success: true, data: [] }),
+              ]);
+              if (jgRes.status === 'fulfilled' && Array.isArray(jgRes.value?.data)) jobGroupsList = jgRes.value.data;
+              else if (scope.can('jobGroups')) failedDomains.add('jobGroups');
+              if (uRes.status === 'fulfilled' && Array.isArray(uRes.value?.data)) usersList = uRes.value.data;
+              else if (scope.can('users')) failedDomains.add('users');
+              if (mvRes.status === 'fulfilled' && Array.isArray(mvRes.value?.data)) mvList = mvRes.value.data;
+              else if (scope.canMiningAny) failedDomains.add('miningVolumes');
+              if (mmRes.status === 'fulfilled' && Array.isArray(mmRes.value?.data)) mmList = mmRes.value.data;
+              else if (scope.canMiningAny) failedDomains.add('miningMachinery');
+            },
+          });
+        }
+
+        // Hydrate priority-0 active view first, then run remaining background domain slices in batches of 3
         tasks.sort((a, b) => a.priority - b.priority);
         const primaryTasks = tasks.filter((t) => t.priority === 0);
         const secondaryTasks = tasks.filter((t) => t.priority > 0);
@@ -2336,16 +2536,23 @@ export const api = {
           await Promise.allSettled(trio.map((t) => t.run()));
         }
 
+        const uniqueErrors = Array.from(new Set(partialErrors.filter(Boolean)));
         return {
           ...d,
           personnel: personnelList,
           karaneh: karanehList,
+          karanehPersonnel: karanehPersonnelList,
           payroll: payrollList,
+          jobGroups: jobGroupsList,
           jobClassifications: jcList,
           commitments: cmtList,
+          miningVolumes: mvList,
+          miningMachinery: mmList,
           unitReports: urList,
+          users: usersList,
           isLite: Boolean(d.lite),
-          partialErrors: partialErrors.length > 0 ? partialErrors : undefined,
+          partialErrors: uniqueErrors.length > 0 ? uniqueErrors : undefined,
+          failedDomains: failedDomains.size > 0 ? Array.from(failedDomains) : undefined,
         };
       }
     }
