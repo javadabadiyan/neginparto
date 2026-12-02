@@ -20,6 +20,10 @@ export interface Env {
   ALLOWED_ORIGIN?: string;
 }
 
+interface WorkerExecutionContext {
+  waitUntil(promise: Promise<any>): void;
+}
+
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 2; // 2 hours (strict security session expiration)
 
 // ================= CORS & RESPONSE HELPERS =================
@@ -2275,7 +2279,7 @@ function forbidden(request: Request, env: Env, message = 'شما مجوز لاز
 // ================= MAIN WORKER FETCH HANDLER =================
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: WorkerExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: getCorsHeaders(request, env) });
     }
@@ -2321,22 +2325,37 @@ export default {
           return jsonRes(request, env, { success: false, message: 'حساب کاربری شما غیرفعال شده است. لطفاً با مدیر ارشد تماس بگیرید.' }, 403);
         }
         user.lastLogin = faDateTime();
-        if (check.needsMigration) {
-          user.password = await hashPassword(password);
-          await upsertUser(env.DB, user);
-        } else {
-          await env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?').bind(user.lastLogin, user.id).run();
-          isolateUsersCache.set(user.id, { ts: Date.now(), user });
+        isolateUsersCache.set(user.id, { ts: Date.now(), user });
+
+        const postLoginWork = async () => {
+          try {
+            if (check.needsMigration) {
+              user.password = await hashPassword(password);
+              await upsertUser(env.DB, user);
+            } else {
+              await env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?').bind(user.lastLogin, user.id).run();
+            }
+            await recordAuditLog(env.DB, user, {
+              module: 'auth',
+              action: 'login',
+              targetId: user.id,
+              targetLabel: user.fullName || user.username,
+              summary: `ورود موفق کاربر «${user.fullName || user.username}» به سامانه`,
+            });
+          } catch {
+            // Non-critical background login bookkeeping
+          }
+        };
+
+        const [token, ceoProfile] = await Promise.all([
+          createAuthToken(user, env),
+          getCeoProfileFromDb(env.DB),
+          ctx?.waitUntil ? Promise.resolve() : postLoginWork(),
+        ]);
+        if (ctx?.waitUntil) {
+          ctx.waitUntil(postLoginWork());
         }
-        await recordAuditLog(env.DB, user, {
-          module: 'auth',
-          action: 'login',
-          targetId: user.id,
-          targetLabel: user.fullName || user.username,
-          summary: `ورود موفق کاربر «${user.fullName || user.username}» به سامانه`,
-        });
-        const token = await createAuthToken(user, env);
-        const ceoProfile = await getCeoProfileFromDb(env.DB);
+
         return jsonRes(request, env, {
           success: true,
           data: { user: sanitizeUser(user), token, expiresAt: Date.now() + TOKEN_TTL_MS, ceoProfile },
@@ -2413,12 +2432,12 @@ export default {
         const canMining = isCeoOrSuper || hasMiningOrUnitPerm(authUser, 'view');
         const canUsers = isCeoOrSuper || checkPermission(authUser, 'users', 'view');
 
-        const persLimit = isLite ? 40 : 250;
-        const karLimit = isLite ? 50 : 400;
+        const persLimit = isLite ? 120 : 250;
+        const karLimit = isLite ? 140 : 400;
         const payLimit = canPay ? 150 : 0;
-        const jcLimit = isLite ? 40 : 300;
-        const cmtLimit = isLite ? 40 : 300;
-        const urLimit = isLite ? 40 : 300;
+        const jcLimit = isLite ? 120 : 300;
+        const cmtLimit = isLite ? 120 : 300;
+        const urLimit = isLite ? 120 : 300;
 
         const karFilter = (() => {
           if (!canAnyKar || canKarFull) return { clause: '', binds: [] as string[] };

@@ -41,16 +41,7 @@ import { buildEditorStamp } from './utils/audit';
 import { toEnglishDigits } from './utils/persian';
 import { parseYearMonthToPeriod } from './utils/payrollColumns';
 import { CheckCircle2, AlertCircle, X, KeyRound, Lock, Eye, EyeOff } from 'lucide-react';
-import { onAuthStateChanged, signOut, signInWithPopup, User as FirebaseUser } from 'firebase/auth';
-import { auth, googleProvider } from './firebase';
-import {
-  ensureAdminRoleDoc,
-  syncSnapshotToFirestore,
-  pullSnapshotFromFirestore,
-  syncSingleRecordToFirestore,
-  deleteSingleFromFirestore,
-  deleteIdsFromFirestore,
-} from './services/firebaseSync';
+import type { User as FirebaseUser } from 'firebase/auth';
 import {
   GitHubSecurityError,
   isGitHubAutoSyncEnabled,
@@ -677,18 +668,43 @@ export default function App() {
     }
   };
 
-  // Listen to Firebase Auth state and bootstrap admin registry when verified
+  // Lazily attach Firebase Auth listener ONLY when database tab is opened or user previously connected Google Firebase
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (fbUser) => {
-      setFirebaseUser(fbUser);
-      if (fbUser && fbUser.emailVerified) {
-        ensureAdminRoleDoc().catch((err) => {
-          console.warn('Admin bootstrap check deferred:', err);
-        });
-      }
-    });
-    return () => unsub();
-  }, []);
+    if (!currentUser?.id) return;
+    let shouldLoadFb = activeTab === 'database';
+    try {
+      if (localStorage.getItem('npn_fb_connected') === '1') shouldLoadFb = true;
+    } catch {
+      // ignore
+    }
+    if (!shouldLoadFb) return;
+
+    let unsub: (() => void) | undefined;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      Promise.all([import('firebase/auth'), import('./firebase')])
+        .then(([{ onAuthStateChanged }, { auth }]) => {
+          if (cancelled) return;
+          unsub = onAuthStateChanged(auth, (fbUser) => {
+            setFirebaseUser(fbUser);
+            if (fbUser && fbUser.emailVerified) {
+              import('./services/firebaseSync')
+                .then(({ ensureAdminRoleDoc }) => ensureAdminRoleDoc())
+                .catch((err) => {
+                  console.warn('Admin bootstrap check deferred:', err);
+                });
+            }
+          });
+        })
+        .catch(() => {});
+    }, activeTab === 'database' ? 0 : 2500);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (unsub) unsub();
+    };
+  }, [currentUser?.id, activeTab]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -957,11 +973,40 @@ export default function App() {
     );
   };
 
+  const syncSingleRecordToFirestore = (
+    col: 'personnel' | 'karaneh' | 'payroll' | 'jobGroups' | 'jobClassifications' | 'commitments' | 'users' | 'miningVolumes' | 'miningMachinery' | 'unitReports',
+    record: any
+  ) =>
+    firebaseUser?.emailVerified
+      ? import('./services/firebaseSync').then((m) => m.syncSingleRecordToFirestore(col, record))
+      : Promise.resolve();
+
+  const deleteSingleFromFirestore = (
+    col: 'personnel' | 'karaneh' | 'payroll' | 'jobGroups' | 'jobClassifications' | 'commitments' | 'users' | 'miningVolumes' | 'miningMachinery' | 'unitReports',
+    id: string
+  ) =>
+    firebaseUser?.emailVerified
+      ? import('./services/firebaseSync').then((m) => m.deleteSingleFromFirestore(col, id))
+      : Promise.resolve();
+
+  const deleteIdsFromFirestore = (
+    col: 'personnel' | 'karaneh' | 'payroll' | 'jobGroups' | 'jobClassifications' | 'commitments' | 'users' | 'miningVolumes' | 'miningMachinery' | 'unitReports',
+    ids: string[]
+  ) =>
+    firebaseUser?.emailVerified
+      ? import('./services/firebaseSync').then((m) => m.deleteIdsFromFirestore(col, ids))
+      : Promise.resolve();
+
   // Helper: non-blocking mirror to Firestore + GitHub file DB
   const mirrorSnapshotInBackground = async () => {
     triggerGitHubAutoSync();
-    if (!auth.currentUser || !auth.currentUser.emailVerified) return;
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
     try {
+      const [{ auth }, { syncSnapshotToFirestore }] = await Promise.all([
+        import('./firebase'),
+        import('./services/firebaseSync'),
+      ]);
+      if (!auth.currentUser || !auth.currentUser.emailVerified) return;
       const snapRes = await api.exportDatabaseSnapshot();
       if (snapRes?.success && snapRes.data) {
         await syncSnapshotToFirestore(snapRes.data);
@@ -1003,8 +1048,18 @@ export default function App() {
   const handleConnectGoogleFirebase = async (): Promise<boolean> => {
     try {
       setFirebaseSyncing(true);
+      const [{ signInWithPopup }, { auth, googleProvider }, { ensureAdminRoleDoc }] = await Promise.all([
+        import('firebase/auth'),
+        import('./firebase'),
+        import('./services/firebaseSync'),
+      ]);
       const cred = await signInWithPopup(auth, googleProvider);
       setFirebaseUser(cred.user);
+      try {
+        localStorage.setItem('npn_fb_connected', '1');
+      } catch {
+        // ignore
+      }
       await ensureAdminRoleDoc();
       showNotification(`حساب گوگل (${cred.user.email}) با موفقیت به Firebase متصل شد.`);
       return true;
@@ -1019,6 +1074,10 @@ export default function App() {
   const handleSyncToFirestore = async (): Promise<boolean> => {
     try {
       setFirebaseSyncing(true);
+      const [{ auth }, { syncSnapshotToFirestore }] = await Promise.all([
+        import('./firebase'),
+        import('./services/firebaseSync'),
+      ]);
       if (!auth.currentUser || !auth.currentUser.emailVerified) {
         const connected = await handleConnectGoogleFirebase();
         if (!connected) return false;
@@ -1049,6 +1108,10 @@ export default function App() {
   const handlePullFromFirestore = async (): Promise<boolean> => {
     try {
       setFirebaseSyncing(true);
+      const [{ auth }, { pullSnapshotFromFirestore }] = await Promise.all([
+        import('./firebase'),
+        import('./services/firebaseSync'),
+      ]);
       if (!auth.currentUser || !auth.currentUser.emailVerified) {
         const connected = await handleConnectGoogleFirebase();
         if (!connected) return false;
@@ -1071,7 +1134,7 @@ export default function App() {
   };
 
   // Auth handlers
-  const handleLoginSuccess = (user: User) => {
+  const handleLoginSuccess = (user: User, loginCeoProfile?: CeoProfileInfo | null) => {
     const isAdmin = user.role === 'super_admin' || user.username === 'javadabadiyan';
     const perms = isAdmin ? getFullAdminPermissions() : normalizePermissions(user.permissions);
     try {
@@ -1082,6 +1145,9 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+    if (loginCeoProfile) {
+      setCeoProfile(loginCeoProfile);
+    }
     setCurrentUser(user);
     setActiveTab(getFirstAccessibleTab(perms, isAdmin));
     showNotification(`خوش آمدید، جناب ${user.fullName}`);
@@ -1091,6 +1157,7 @@ export default function App() {
     localStorage.removeItem('hr_auth_token');
     localStorage.removeItem('hr_current_user');
     localStorage.removeItem('hr_auth_expires_at');
+    localStorage.removeItem('npn_fb_connected');
     try {
       sessionStorage.removeItem('hr_logout_reason');
     } catch {
@@ -1100,8 +1167,13 @@ export default function App() {
     // after server authentication succeeds; retaining it prevents full D1 cold downloads on next-day login.
     lockGitHubSession();
     githubAutoPulledRef.current = false;
+    if (firebaseUser) {
+      Promise.all([import('firebase/auth'), import('./firebase')])
+        .then(([{ signOut }, { auth }]) => signOut(auth))
+        .catch(() => {});
+    }
     resetWorkspaceState();
-    signOut(auth).catch(() => {});
+    setFirebaseUser(null);
     setCurrentUser(null);
     setActiveTab('dashboard');
   };
@@ -1118,7 +1190,7 @@ export default function App() {
 
       if (res.success) {
         showNotification(res.message || 'اطلاعات پرسنلی با موفقیت در دیتابیس ثبت شد.');
-        if (auth.currentUser?.emailVerified && res.data) {
+        if (firebaseUser?.emailVerified && res.data) {
           syncSingleRecordToFirestore('personnel', res.data).catch(() => {});
         }
         const updated = await api.getPersonnel();
@@ -1141,7 +1213,7 @@ export default function App() {
       const res = await api.deletePersonnel(id);
       if (res.success) {
         showNotification(res.message || 'پرونده پرسنلی حذف شد.');
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteSingleFromFirestore('personnel', id).catch(() => {});
         }
         setPersonnelList(prev => prev.filter(p => p.id !== id));
@@ -1253,7 +1325,7 @@ export default function App() {
       const res = await api.saveKaraneh(record);
       if (res.success) {
         showNotification(res.message || 'کارانه پرسنل با موفقیت ثبت شد.');
-        if (auth.currentUser?.emailVerified && res.data) {
+        if (firebaseUser?.emailVerified && res.data) {
           syncSingleRecordToFirestore('karaneh', res.data).catch(() => {});
         }
         const updated = await api.getKaraneh();
@@ -1276,7 +1348,7 @@ export default function App() {
       const res = await api.deleteKaraneh(id);
       if (res.success) {
         showNotification('رکورد کارانه با موفقیت حذف شد.');
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteSingleFromFirestore('karaneh', id).catch(() => {});
         }
         setKaranehList(prev => prev.filter(k => k.id !== id));
@@ -1440,7 +1512,7 @@ export default function App() {
       }
       if (res.success) {
         showNotification(res.message || 'رتبه شغلی ذخیره شد.');
-        if (auth.currentUser?.emailVerified && res.data) {
+        if (firebaseUser?.emailVerified && res.data) {
           syncSingleRecordToFirestore('jobGroups', res.data).catch(() => {});
         }
         const updated = await api.getJobGroups();
@@ -1463,7 +1535,7 @@ export default function App() {
       const res = await api.deleteJobGroup(id);
       if (res.success) {
         showNotification('رتبه شغلی حذف شد.');
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteSingleFromFirestore('jobGroups', id).catch(() => {});
         }
         setJobGroups(prev => prev.filter(g => g.id !== id));
@@ -1488,7 +1560,7 @@ export default function App() {
         : await api.createJobClassification(record);
       if (res.success) {
         showNotification(res.message || 'اطلاعات طبقه‌بندی شغلی پرسنل ذخیره شد.');
-        if (auth.currentUser?.emailVerified && res.data) {
+        if (firebaseUser?.emailVerified && res.data) {
           syncSingleRecordToFirestore('jobClassifications', res.data).catch(() => {});
         }
         const updated = await api.getJobClassifications();
@@ -1511,7 +1583,7 @@ export default function App() {
       const res = await api.deleteJobClassification(id);
       if (res.success) {
         showNotification('ردیف طبقه‌بندی شغلی حذف شد.');
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteSingleFromFirestore('jobClassifications', id).catch(() => {});
         }
         setJobClassifications(prev => prev.filter(item => item.id !== id));
@@ -1612,7 +1684,7 @@ export default function App() {
       }
       if (res.success) {
         showNotification(res.message || 'سند تعهد با موفقیت ثبت شد.');
-        if (auth.currentUser?.emailVerified && res.data) {
+        if (firebaseUser?.emailVerified && res.data) {
           syncSingleRecordToFirestore('commitments', res.data).catch(() => {});
         }
         const updated = await api.getCommitments();
@@ -1635,7 +1707,7 @@ export default function App() {
       const res = await api.deleteCommitment(id);
       if (res.success) {
         showNotification('سند تعهد حذف شد.');
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteSingleFromFirestore('commitments', id).catch(() => {});
         }
         setCommitments(prev => prev.filter(c => c.id !== id));
@@ -1724,7 +1796,7 @@ export default function App() {
           setCurrentUser(res.data);
           localStorage.setItem('hr_current_user', JSON.stringify(res.data));
         }
-        if (auth.currentUser?.emailVerified && res.data) {
+        if (firebaseUser?.emailVerified && res.data) {
           syncSingleRecordToFirestore('users', res.data).catch(() => {});
         }
         const updated = await api.getUsers();
@@ -1747,7 +1819,7 @@ export default function App() {
       const res = await api.deleteUser(id);
       if (res.success) {
         showNotification('کاربر با موفقیت حذف گردید.');
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteSingleFromFirestore('users', id).catch(() => {});
         }
         setUsers(prev => prev.filter(u => u.id !== id));
@@ -1897,7 +1969,7 @@ export default function App() {
       const res = await api.deletePayrollRecord(id);
       if (res.success) {
         showNotification(res.message || 'رکورد حقوقی حذف شد.');
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteSingleFromFirestore('payroll', id).catch(() => {});
         }
         setPayrollList(prev => prev.filter(p => p.id !== id));
@@ -1920,7 +1992,7 @@ export default function App() {
       const res = await api.deletePayrollPeriod(period);
       if (res.success) {
         showNotification(res.message || `اطلاعات حقوق دوره ${period} حذف شد.`);
-        if (auth.currentUser?.emailVerified && matchingIds.length > 0) {
+        if (firebaseUser?.emailVerified && matchingIds.length > 0) {
           deleteIdsFromFirestore('payroll', matchingIds).catch(() => {});
         }
         setPayrollList(prev => prev.filter(p => p.period !== period));
@@ -1944,7 +2016,7 @@ export default function App() {
       if (res.success) {
         const idSet = new Set(ids);
         setPersonnelList(prev => prev.filter(p => !idSet.has(p.id)));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteIdsFromFirestore('personnel', ids).catch(() => {});
         }
         showNotification(res.message || 'پرونده‌های انتخاب‌شده حذف شدند.');
@@ -1966,7 +2038,7 @@ export default function App() {
       if (res.success) {
         const idSet = new Set(ids);
         setKaranehList(prev => prev.filter(k => !idSet.has(k.id)));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteIdsFromFirestore('karaneh', ids).catch(() => {});
         }
         showNotification(res.message || 'رکوردهای کارانه انتخاب‌شده حذف شدند.');
@@ -1988,7 +2060,7 @@ export default function App() {
       if (res.success) {
         const idSet = new Set(ids);
         setPayrollList(prev => prev.filter(r => !idSet.has(r.id)));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteIdsFromFirestore('payroll', ids).catch(() => {});
         }
         showNotification(res.message || 'رکوردهای حقوق انتخاب‌شده حذف شدند.');
@@ -2010,7 +2082,7 @@ export default function App() {
       if (res.success) {
         const idSet = new Set(ids);
         setJobGroups(prev => prev.filter(g => !idSet.has(g.id)));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteIdsFromFirestore('jobGroups', ids).catch(() => {});
         }
         showNotification(res.message || 'گروه‌های شغلی انتخاب‌شده حذف شدند.');
@@ -2032,7 +2104,7 @@ export default function App() {
       if (res.success) {
         const idSet = new Set(ids);
         setJobClassifications(prev => prev.filter(c => !idSet.has(c.id)));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteIdsFromFirestore('jobClassifications', ids).catch(() => {});
         }
         showNotification(res.message || 'ردیف‌های طبقه‌بندی انتخاب‌شده حذف شدند.');
@@ -2054,7 +2126,7 @@ export default function App() {
       if (res.success) {
         const idSet = new Set(ids);
         setCommitments(prev => prev.filter(c => !idSet.has(c.id)));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteIdsFromFirestore('commitments', ids).catch(() => {});
         }
         showNotification(res.message || 'اسناد تعهد انتخاب‌شده حذف شدند.');
@@ -2076,7 +2148,7 @@ export default function App() {
       if (res.success) {
         const updated = await api.getUsers();
         setUsers(updated);
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteIdsFromFirestore('users', ids).catch(() => {});
         }
         showNotification(res.message || 'کاربران انتخاب‌شده حذف شدند.');
@@ -2203,7 +2275,7 @@ export default function App() {
       const res = await api.deleteAllPersonnel();
       if (res.success) {
         setPersonnelList([]);
-        if (auth.currentUser?.emailVerified && existingIds.length > 0) {
+        if (firebaseUser?.emailVerified && existingIds.length > 0) {
           deleteIdsFromFirestore('personnel', existingIds).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2230,7 +2302,7 @@ export default function App() {
       const res = await api.deleteAllKaraneh(period, scope);
       if (res.success) {
         setKaranehList(prev => prev.filter(k => !matchesTarget(k)));
-        if (auth.currentUser?.emailVerified && matchingIds.length > 0) {
+        if (firebaseUser?.emailVerified && matchingIds.length > 0) {
           deleteIdsFromFirestore('karaneh', matchingIds).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2252,7 +2324,7 @@ export default function App() {
       const res = await api.deleteAllPayroll();
       if (res.success) {
         setPayrollList([]);
-        if (auth.currentUser?.emailVerified && existingIds.length > 0) {
+        if (firebaseUser?.emailVerified && existingIds.length > 0) {
           deleteIdsFromFirestore('payroll', existingIds).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2274,7 +2346,7 @@ export default function App() {
       const res = await api.deleteAllJobGroups();
       if (res.success) {
         setJobGroups([]);
-        if (auth.currentUser?.emailVerified && existingIds.length > 0) {
+        if (firebaseUser?.emailVerified && existingIds.length > 0) {
           deleteIdsFromFirestore('jobGroups', existingIds).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2296,7 +2368,7 @@ export default function App() {
       const res = await api.deleteAllJobClassifications();
       if (res.success) {
         setJobClassifications([]);
-        if (auth.currentUser?.emailVerified && existingIds.length > 0) {
+        if (firebaseUser?.emailVerified && existingIds.length > 0) {
           deleteIdsFromFirestore('jobClassifications', existingIds).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2318,7 +2390,7 @@ export default function App() {
       const res = await api.deleteAllCommitments();
       if (res.success) {
         setCommitments([]);
-        if (auth.currentUser?.emailVerified && existingIds.length > 0) {
+        if (firebaseUser?.emailVerified && existingIds.length > 0) {
           deleteIdsFromFirestore('commitments', existingIds).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2344,7 +2416,7 @@ export default function App() {
       if (res.success) {
         const updated = await api.getUsers();
         setUsers(updated);
-        if (auth.currentUser?.emailVerified && deletedIds.length > 0) {
+        if (firebaseUser?.emailVerified && deletedIds.length > 0) {
           deleteIdsFromFirestore('users', deletedIds).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2365,7 +2437,7 @@ export default function App() {
     try {
       const res = await api.saveMiningVolume(record);
       if (res.success) {
-        if (auth.currentUser?.emailVerified && res.data) {
+        if (firebaseUser?.emailVerified && res.data) {
           syncSingleRecordToFirestore('miningVolumes', res.data).catch(() => {});
         }
         setMiningVolumes(await api.getMiningVolumes());
@@ -2447,7 +2519,7 @@ export default function App() {
       const res = await api.deleteMiningVolume(id);
       if (res.success) {
         setMiningVolumes(prev => prev.filter(v => v.id !== id));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteSingleFromFirestore('miningVolumes', id).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2465,7 +2537,7 @@ export default function App() {
       if (res.success) {
         const idSet = new Set(ids);
         setMiningVolumes(prev => prev.filter(v => !idSet.has(v.id)));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteIdsFromFirestore('miningVolumes', ids).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2483,7 +2555,7 @@ export default function App() {
       const res = await api.deleteAllMiningVolumes();
       if (res.success) {
         setMiningVolumes([]);
-        if (auth.currentUser?.emailVerified && existingIds.length > 0) {
+        if (firebaseUser?.emailVerified && existingIds.length > 0) {
           deleteIdsFromFirestore('miningVolumes', existingIds).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2499,7 +2571,7 @@ export default function App() {
     try {
       const res = await api.saveMiningMachinery(record);
       if (res.success) {
-        if (auth.currentUser?.emailVerified && res.data) {
+        if (firebaseUser?.emailVerified && res.data) {
           syncSingleRecordToFirestore('miningMachinery', res.data).catch(() => {});
         }
         setMiningMachinery(await api.getMiningMachinery());
@@ -2586,7 +2658,7 @@ export default function App() {
       const res = await api.deleteMiningMachinery(id);
       if (res.success) {
         setMiningMachinery(prev => prev.filter(m => m.id !== id));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteSingleFromFirestore('miningMachinery', id).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2604,7 +2676,7 @@ export default function App() {
       if (res.success) {
         const idSet = new Set(ids);
         setMiningMachinery(prev => prev.filter(m => !idSet.has(m.id)));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteIdsFromFirestore('miningMachinery', ids).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2622,7 +2694,7 @@ export default function App() {
       const res = await api.deleteAllMiningMachinery();
       if (res.success) {
         setMiningMachinery([]);
-        if (auth.currentUser?.emailVerified && existingIds.length > 0) {
+        if (firebaseUser?.emailVerified && existingIds.length > 0) {
           deleteIdsFromFirestore('miningMachinery', existingIds).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2639,7 +2711,7 @@ export default function App() {
     try {
       const res = await api.saveUnitReport(record);
       if (res.success) {
-        if (auth.currentUser?.emailVerified && res.data) {
+        if (firebaseUser?.emailVerified && res.data) {
           syncSingleRecordToFirestore('unitReports', res.data).catch(() => {});
         }
         setUnitReports(await api.getUnitReports());
@@ -2722,7 +2794,7 @@ export default function App() {
       const res = await api.deleteUnitReport(id);
       if (res.success) {
         setUnitReports(prev => prev.filter(r => r.id !== id));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteSingleFromFirestore('unitReports', id).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2740,7 +2812,7 @@ export default function App() {
       if (res.success) {
         const idSet = new Set(ids);
         setUnitReports(prev => prev.filter(r => !idSet.has(r.id)));
-        if (auth.currentUser?.emailVerified) {
+        if (firebaseUser?.emailVerified) {
           deleteIdsFromFirestore('unitReports', ids).catch(() => {});
         }
         refreshDbStatusAsync();
@@ -2758,7 +2830,7 @@ export default function App() {
       const res = await api.deleteAllUnitReports();
       if (res.success) {
         setUnitReports([]);
-        if (auth.currentUser?.emailVerified && existingIds.length > 0) {
+        if (firebaseUser?.emailVerified && existingIds.length > 0) {
           deleteIdsFromFirestore('unitReports', existingIds).catch(() => {});
         }
         refreshDbStatusAsync();

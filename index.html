@@ -12,14 +12,21 @@
     <meta property="og:description" content="سامانه جامع راهبردی شرکت نگین پرتو نصر — مدیریت کارگزینی، عملیات معدنی، ناوگان و تعمیرگاه، حقوق و دستمزد، کارانه و داشبورد مدیر عامل" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <!-- Preconnect to Cloudflare Workers API for zero-delay D1 sync -->
+    <!-- Preconnect to Cloudflare Workers API & jsDelivr CDN -->
     <link rel="dns-prefetch" href="https://neginparto-api.ci-runner-223bd6.workers.dev">
     <link rel="preconnect" href="https://neginparto-api.ci-runner-223bd6.workers.dev" crossorigin>
-    <!-- Vazirmatn Persian Font from Google Fonts & jsDelivr (Iran-accessible) -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
+    <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <!-- Non-blocking Vazirmatn Persian Font (Iran-accessible jsDelivr, zero render delay) -->
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"
+      media="print"
+      onload="this.media='all'"
+    >
+    <noscript>
+      <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
+    </noscript>
   </head>
   <body class="bg-slate-50 text-slate-800 antialiased selection:bg-indigo-500 selection:text-white min-h-screen">
     <div id="root"></div>

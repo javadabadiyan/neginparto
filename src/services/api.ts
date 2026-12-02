@@ -1134,6 +1134,8 @@ export const api = {
       method: 'POST',
       body: { username, password },
       skipAuthRedirect: true,
+      timeoutMs: 16000,
+      retries: 1,
     });
   },
 
@@ -2099,14 +2101,14 @@ export const api = {
               try {
                 const full = await fetchPaginatedCloudflareList<Personnel>(
                   wantLite ? '/personnel?lite=1' : '/personnel',
-                  180,
+                  240,
                   'خطا در دریافت ادامه لیست پرسنل',
                   personnelList.length,
                   personnelList,
                   personnelTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 42000,
+                    timeoutMs: 32000,
                     retries: 2,
                     initialCursor: cursors ? cursors.personnel : undefined,
                     onProgress: (itemsSoFar) => {
@@ -2137,14 +2139,14 @@ export const api = {
               try {
                 const full = await fetchPaginatedCloudflareList<KaranehRecord>(
                   '/karaneh',
-                  220,
+                  280,
                   'خطا در دریافت ادامه لیست کارانه',
                   karanehList.length,
                   karanehList,
                   karanehTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 42000,
+                    timeoutMs: 32000,
                     retries: 2,
                     initialCursor: cursors ? cursors.karaneh : undefined,
                     onProgress: (itemsSoFar) => {
@@ -2175,14 +2177,14 @@ export const api = {
               try {
                 const full = await fetchPaginatedCloudflareList<PayrollRecord>(
                   '/payroll',
-                  140,
+                  180,
                   'خطا در دریافت ادامه لیست حقوق',
                   payrollList.length,
                   payrollList,
                   payrollTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 42000,
+                    timeoutMs: 32000,
                     retries: 2,
                     initialCursor: cursors ? cursors.payroll : undefined,
                     onProgress: (itemsSoFar) => {
@@ -2213,14 +2215,14 @@ export const api = {
               try {
                 const full = await fetchPaginatedCloudflareList<JobClassificationRecord>(
                   '/job-classifications',
-                  200,
+                  260,
                   'خطا در دریافت ادامه لیست طبقه‌بندی مشاغل',
                   jcList.length,
                   jcList,
                   jcTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 42000,
+                    timeoutMs: 32000,
                     retries: 2,
                     initialCursor: cursors ? cursors.jobClassifications : undefined,
                     onProgress: (itemsSoFar) => {
@@ -2251,14 +2253,14 @@ export const api = {
               try {
                 const full = await fetchPaginatedCloudflareList<PersonnelCommitment>(
                   '/commitments',
-                  200,
+                  260,
                   'خطا در دریافت ادامه لیست تعهدات',
                   cmtList.length,
                   cmtList,
                   cmtTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 42000,
+                    timeoutMs: 32000,
                     retries: 2,
                     initialCursor: cursors ? cursors.commitments : undefined,
                     onProgress: (itemsSoFar) => {
@@ -2289,14 +2291,14 @@ export const api = {
               try {
                 const full = await fetchPaginatedCloudflareList<UnitOperationalReport>(
                   '/unit-reports',
-                  200,
+                  260,
                   'خطا در دریافت ادامه گزارش واحدها',
                   urList.length,
                   urList,
                   urTotal,
                   {
                     concurrency: 1,
-                    timeoutMs: 42000,
+                    timeoutMs: 32000,
                     retries: 2,
                     initialCursor: cursors ? cursors.unitReports : undefined,
                     onProgress: (itemsSoFar) => {
@@ -2318,16 +2320,16 @@ export const api = {
           });
         }
 
-        // Hydrate priority-0 active view first, then run remaining background domain slices in pairs of 2 for fast multi-device load
+        // Hydrate priority-0 active view first, then run remaining background domain slices in batches of 3 for fast multi-device load
         tasks.sort((a, b) => a.priority - b.priority);
         const primaryTasks = tasks.filter((t) => t.priority === 0);
         const secondaryTasks = tasks.filter((t) => t.priority > 0);
         if (primaryTasks.length > 0) {
           await Promise.allSettled(primaryTasks.map((t) => t.run()));
         }
-        for (let i = 0; i < secondaryTasks.length; i += 2) {
-          const pair = secondaryTasks.slice(i, i + 2);
-          await Promise.allSettled(pair.map((t) => t.run()));
+        for (let i = 0; i < secondaryTasks.length; i += 3) {
+          const trio = secondaryTasks.slice(i, i + 3);
+          await Promise.allSettled(trio.map((t) => t.run()));
         }
 
         return {

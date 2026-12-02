@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Shield, Lock, User as UserIcon, AlertCircle, ArrowLeft, Eye, EyeOff } from 'lucide-react';
-import { api } from '../services/api';
-import { User } from '../types';
+import { api, getCloudflareApiUrl } from '../services/api';
+import { User, CeoProfileInfo } from '../types';
 
 interface LoginScreenProps {
-  onLoginSuccess: (user: User) => void;
+  onLoginSuccess: (user: User, ceoProfile?: CeoProfileInfo | null) => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
@@ -12,6 +12,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [slowHint, setSlowHint] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [noticeMessage, setNoticeMessage] = useState<string>(() => {
     try {
@@ -23,6 +24,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     }
   });
 
+  // Pre-warm Cloudflare Worker & TLS handshake as soon as login screen opens
+  useEffect(() => {
+    const cfUrl = getCloudflareApiUrl();
+    if (!cfUrl || typeof fetch === 'undefined') return;
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+    fetch(`${cfUrl}/api/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      ...(ctrl ? { signal: ctrl.signal } : {}),
+    })
+      .catch(() => {})
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    return () => {
+      if (timer) clearTimeout(timer);
+      ctrl?.abort();
+    };
+  }, []);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!username || !password) {
@@ -30,10 +52,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       return;
     }
 
+    let slowTimer: ReturnType<typeof setTimeout> | null = null;
     try {
       setLoading(true);
+      setSlowHint(false);
       setErrorMessage('');
       setNoticeMessage('');
+      slowTimer = setTimeout(() => setSlowHint(true), 3500);
       const res = await api.login(username, password);
 
       if (res.success && res.data?.user) {
@@ -46,13 +71,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         } catch {
           // ignore
         }
-        onLoginSuccess(res.data.user);
+        onLoginSuccess(res.data.user, res.data.ceoProfile || null);
       } else {
         setErrorMessage(res.message || 'نام کاربری یا رمز عبور اشتباه است.');
       }
     } catch {
       setErrorMessage('خطا در برقراری ارتباط با پایگاه داده. لطفاً مجدداً تلاش کنید.');
     } finally {
+      if (slowTimer) clearTimeout(slowTimer);
+      setSlowHint(false);
       setLoading(false);
     }
   };
@@ -140,7 +167,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               className="w-full min-h-[46px] py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2 mt-4 cursor-pointer"
             >
               {loading ? (
-                <span>در حال تأیید هویت...</span>
+                <span>{slowHint ? 'در حال برقراری ارتباط با سرور ابری...' : 'در حال تأیید هویت...'}</span>
               ) : (
                 <>
                   <span>ورود به سامانه</span>
