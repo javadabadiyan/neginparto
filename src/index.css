@@ -74,6 +74,22 @@
   min-width: 0 !important;
 }
 
+/* Tactile interactive card/row affordance across mobile, tablet, laptop, desktop */
+.interactive-drilldown {
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+.interactive-drilldown:hover {
+  border-color: #6366f1;
+  box-shadow: 0 2px 8px -2px rgb(15 23 42 / 0.08);
+}
+
+@media (max-width: 639px) {
+  .touch-target-sm {
+    min-height: 40px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
     scroll-behavior: auto !important;

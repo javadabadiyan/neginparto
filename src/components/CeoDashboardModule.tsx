@@ -37,6 +37,8 @@ import {
   Layers,
   Wrench,
   Mountain,
+  Eye,
+  ChevronLeft,
 } from 'lucide-react';
 import {
   User,
@@ -63,6 +65,7 @@ import {
   buildMiningUnitsBreakdown,
 } from '../utils/miningUnitsAnalytics';
 import { CeoPrintModal, CeoPrintSectionPayload, SectionActionButtons } from './CeoPrintModal';
+import { DetailDrilldownModal, DrilldownPayload } from './PageShell';
 
 const CeoMiningUnitsPanel = React.lazy(() =>
   import('./CeoMiningUnitsPanel').then((m) => ({ default: m.CeoMiningUnitsPanel }))
@@ -190,6 +193,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
   const canPrint = isSuperAdmin || isCeoExec || (granularPermissions?.print ?? false);
   const [showPrintPreview, setShowPrintPreview] = useState(false);
   const [sectionPrintPayload, setSectionPrintPayload] = useState<CeoPrintSectionPayload | null>(null);
+  const [drilldownPayload, setDrilldownPayload] = useState<DrilldownPayload | null>(null);
   const [activeSectionTab, setActiveSectionTab] = useState<'overview' | 'finance' | 'volumes' | 'machinery' | 'units' | 'risks'>('overview');
 
   const { ceoDisplayName, ceoRoleTitle, ceoBadgeLabel } = useMemo(() => {
@@ -1021,6 +1025,365 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
       ? `محل خدمت: ${siteOrDeptFilter.slice(4)}`
       : `واحد: ${siteOrDeptFilter.slice(5)}`;
 
+  // --- Universal Interactive Drill-Down Builders ---
+  const openPersonnelDrilldown = (title: string, subtitle: string, list: Personnel[]) => {
+    setDrilldownPayload({
+      title,
+      subtitle,
+      summaryStats: [
+        { label: 'تعداد کل', value: `${toPersianDigits(list.length)} نفر`, tone: 'indigo' },
+        { label: 'شاغل فعال', value: `${toPersianDigits(list.filter((p) => p.status === 'فعال').length)} نفر`, tone: 'emerald' },
+        { label: 'جمع حقوق پایه حکم', value: formatRial(list.reduce((s, p) => s + Number(p.baseSalary || 0), 0)) },
+      ],
+      columns: [
+        { key: 'code', label: 'کد پرسنلی', isNumeric: true },
+        { key: 'fullName', label: 'نام و نام خانوادگی', highlight: true },
+        { key: 'dept', label: 'واحد / محل خدمت' },
+        { key: 'position', label: 'پست سازمانی' },
+        { key: 'employment', label: 'نوع استخدام' },
+        { key: 'status', label: 'وضعیت' },
+        { key: 'baseSalary', label: 'حقوق پایه حکم', isNumeric: true },
+      ],
+      rows: list.map((p) => {
+        const jc = classificationByCode.get(String(p.personnelCode || '').trim());
+        return {
+          code: toPersianDigits(p.personnelCode || '—'),
+          __raw_code: p.personnelCode || '',
+          fullName: p.fullName,
+          dept: jc?.workLocation ? `${p.department || '—'} (${jc.workLocation})` : (p.department || '—'),
+          position: p.position || jc?.position || '—',
+          employment: p.employmentType || '—',
+          status: p.status || '—',
+          baseSalary: formatRial(p.baseSalary || 0),
+          __raw_baseSalary: Number(p.baseSalary || 0),
+        };
+      }),
+      excelSheetName: 'جزئیات_پرسنل',
+      excelFileName: 'جزئیات_پرسنل_مدیرعامل.xlsx',
+    });
+  };
+
+  const openPayrollDrilldown = (
+    title: string,
+    subtitle: string,
+    currList: PayrollRecord[],
+    prevList: PayrollRecord[] = []
+  ) => {
+    const prevByCode = new Map<string, PayrollRecord>();
+    prevList.forEach((r) => {
+      if (r.personnelCode) prevByCode.set(String(r.personnelCode).trim(), r);
+    });
+    const totalNet = currList.reduce((s, r) => s + Number(r.netPayable || 0), 0);
+    const totalOvertime = currList.reduce((s, r) => s + Number(r.overtimeAmount || 0), 0);
+    const totalBenefits = currList.reduce((s, r) => s + Number(r.totalBenefits || 0), 0);
+    setDrilldownPayload({
+      title,
+      subtitle,
+      summaryStats: [
+        { label: 'تعداد فیش', value: `${toPersianDigits(currList.length)} نفر`, tone: 'indigo' },
+        { label: 'جمع خالص پرداختی', value: formatRial(totalNet), tone: 'emerald' },
+        { label: 'جمع مزایا', value: formatRial(totalBenefits) },
+        { label: 'جمع اضافه‌کاری', value: formatRial(totalOvertime), tone: 'amber' },
+      ],
+      columns: [
+        { key: 'code', label: 'کد پرسنلی', isNumeric: true },
+        { key: 'fullName', label: 'نام و نام خانوادگی', highlight: true },
+        { key: 'location', label: 'مرکز / واحد' },
+        { key: 'position', label: 'پست / عنوان شغل' },
+        { key: 'benefits', label: 'جمع مزایا', isNumeric: true },
+        { key: 'overtime', label: 'اضافه‌کاری', isNumeric: true },
+        { key: 'net', label: 'خالص پرداختی', isNumeric: true, highlight: true },
+        { key: 'prevNet', label: 'خالص ماه قبل', isNumeric: true },
+        { key: 'changePct', label: 'تغییر', align: 'center', isNumeric: true },
+      ],
+      rows: [...currList]
+        .sort((a, b) => Number(b.netPayable || 0) - Number(a.netPayable || 0))
+        .map((r) => {
+          const prev = prevByCode.get(String(r.personnelCode || '').trim());
+          const pNet = prev ? Number(prev.netPayable || 0) : 0;
+          const cNet = Number(r.netPayable || 0);
+          const gPct = pNet > 0 ? ((cNet - pNet) / pNet) * 100 : 0;
+          return {
+            code: toPersianDigits(r.personnelCode || '—'),
+            __raw_code: r.personnelCode || '',
+            fullName: r.fullName,
+            location: `${r.workLocation || '—'} · ${r.department || '—'}`,
+            position: r.position || r.jobTitle || '—',
+            benefits: formatRial(r.totalBenefits || 0),
+            __raw_benefits: Number(r.totalBenefits || 0),
+            overtime: formatRial(r.overtimeAmount || 0),
+            __raw_overtime: Number(r.overtimeAmount || 0),
+            net: formatRial(cNet),
+            __raw_net: cNet,
+            prevNet: pNet > 0 ? formatRial(pNet) : '—',
+            __raw_prevNet: pNet,
+            changePct: pNet > 0 ? formatGrowthBadge(gPct) : '—',
+          };
+        }),
+      excelSheetName: 'جزئیات_حقوق',
+      excelFileName: 'جزئیات_حقوق_مدیرعامل.xlsx',
+    });
+  };
+
+  const openKaranehDrilldown = (
+    title: string,
+    subtitle: string,
+    currList: KaranehRecord[],
+    prevList: KaranehRecord[] = []
+  ) => {
+    const prevByCode = new Map<string, KaranehRecord>();
+    prevList.forEach((k) => {
+      if (k.personnelCode) prevByCode.set(String(k.personnelCode).trim(), k);
+    });
+    const total = currList.reduce((s, k) => s + Number(k.finalKaraneh || 0), 0);
+    const avg = currList.length > 0 ? Math.round(total / currList.length) : 0;
+    setDrilldownPayload({
+      title,
+      subtitle,
+      summaryStats: [
+        { label: 'مشمولین', value: `${toPersianDigits(currList.length)} نفر`, tone: 'indigo' },
+        { label: 'جمع کارانه', value: formatRial(total), tone: 'emerald' },
+        { label: 'میانگین سرانه', value: formatRial(avg) },
+      ],
+      columns: [
+        { key: 'code', label: 'کد پرسنلی', isNumeric: true },
+        { key: 'fullName', label: 'نام و نام خانوادگی', highlight: true },
+        { key: 'dept', label: 'واحد' },
+        { key: 'position', label: 'پست سازمانی' },
+        { key: 'base', label: 'پایه / امتیاز', isNumeric: true },
+        { key: 'final', label: 'کارانه نهایی', isNumeric: true, highlight: true },
+        { key: 'prev', label: 'کارانه ماه قبل', isNumeric: true },
+        { key: 'changePct', label: 'تغییر', align: 'center', isNumeric: true },
+      ],
+      rows: [...currList]
+        .sort((a, b) => Number(b.finalKaraneh || 0) - Number(a.finalKaraneh || 0))
+        .map((k) => {
+          const prev = prevByCode.get(String(k.personnelCode || '').trim());
+          const pVal = prev ? Number(prev.finalKaraneh || 0) : 0;
+          const cVal = Number(k.finalKaraneh || 0);
+          const gPct = pVal > 0 ? ((cVal - pVal) / pVal) * 100 : 0;
+          return {
+            code: toPersianDigits(k.personnelCode || '—'),
+            __raw_code: k.personnelCode || '',
+            fullName: k.fullName,
+            dept: k.department || '—',
+            position: k.position || '—',
+            base: toPersianDigits(k.performanceCoeff ?? k.score ?? 0),
+            final: formatRial(cVal),
+            __raw_final: cVal,
+            prev: pVal > 0 ? formatRial(pVal) : '—',
+            __raw_prev: pVal,
+            changePct: pVal > 0 ? formatGrowthBadge(gPct) : '—',
+          };
+        }),
+      excelSheetName: 'جزئیات_کارانه',
+      excelFileName: 'جزئیات_کارانه_مدیرعامل.xlsx',
+    });
+  };
+
+  const openUnitDetailDrilldown = (unitName: string) => {
+    const unitNorm = unitName.trim();
+    const matchName = (v?: string) => (v || '').trim() === unitNorm;
+    const unitPayroll = currPayrollRecords.filter((r) => matchName(r.workLocation) || matchName(r.department));
+    const unitPrevPayroll = prevPayrollRecords.filter((r) => matchName(r.workLocation) || matchName(r.department));
+    const unitKaraneh = currKaranehRecords.filter((k) => {
+      const jc = classificationByCode.get(String(k.personnelCode || '').trim());
+      return matchName(k.department) || matchName(jc?.workLocation);
+    });
+    const unitPersonnel = filteredPersonnel.filter((p) => {
+      const jc = classificationByCode.get(String(p.personnelCode || '').trim());
+      return matchName(p.department) || matchName(jc?.workLocation);
+    });
+    const unitRepList = unitReports.filter((r) => matchName(r.unitName));
+
+    if (unitPayroll.length > 0) {
+      openPayrollDrilldown(
+        `جزئیات پرسنل و حقوق: ${unitName}`,
+        `پرسنل: ${toPersianDigits(unitPersonnel.length)} نفر · فیش حقوقی: ${toPersianDigits(unitPayroll.length)} · کارانه: ${toPersianDigits(unitKaraneh.length)} · گزارش واحد: ${toPersianDigits(unitRepList.length)}`,
+        unitPayroll,
+        unitPrevPayroll
+      );
+      return;
+    }
+    if (unitKaraneh.length > 0) {
+      openKaranehDrilldown(
+        `جزئیات کارانه: ${unitName}`,
+        `محدوده: ${selectedFilterLabel} | دوره: ${getPeriodLabel(activeKaranehPeriod || '-')}`,
+        unitKaraneh
+      );
+      return;
+    }
+    if (unitRepList.length > 0) {
+      setDrilldownPayload({
+        title: `گزارش‌های ارسالی واحد: ${unitName}`,
+        subtitle: `تعداد ${toPersianDigits(unitRepList.length)} شاخص گزارش‌شده`,
+        summaryStats: [
+          { label: 'تعداد گزارش', value: `${toPersianDigits(unitRepList.length)} مورد`, tone: 'indigo' },
+          { label: 'جمع عملکرد', value: toPersianDigits(Math.round(unitRepList.reduce((s, r) => s + Number(r.actualValue || 0), 0)).toLocaleString('en-US')), tone: 'emerald' },
+          { label: 'جمع هدف مصوب', value: toPersianDigits(Math.round(unitRepList.reduce((s, r) => s + Number(r.targetValue || 0), 0)).toLocaleString('en-US')) },
+        ],
+        columns: [
+          { key: 'period', label: 'دوره', isNumeric: true },
+          { key: 'category', label: 'حوزه گزارش' },
+          { key: 'metric', label: 'عنوان شاخص', highlight: true },
+          { key: 'prev', label: 'ماه قبل', isNumeric: true },
+          { key: 'actual', label: 'عملکرد جاری', isNumeric: true, highlight: true },
+          { key: 'target', label: 'هدف مصوب', isNumeric: true },
+          { key: 'status', label: 'وضعیت' },
+          { key: 'submittedBy', label: 'ثبت‌کننده' },
+        ],
+        rows: unitRepList.map((r) => ({
+          period: getPeriodLabel(r.period),
+          category: r.reportCategory || '—',
+          metric: r.metricName,
+          prev: `${toPersianDigits(Number(r.previousValue || 0).toLocaleString('en-US'))} ${r.unitLabel || ''}`,
+          actual: `${toPersianDigits(Number(r.actualValue || 0).toLocaleString('en-US'))} ${r.unitLabel || ''}`,
+          target: `${toPersianDigits(Number(r.targetValue || 0).toLocaleString('en-US'))} ${r.unitLabel || ''}`,
+          status: r.status || '—',
+          submittedBy: r.submittedBy || '—',
+        })),
+        excelSheetName: 'گزارش_واحد',
+        excelFileName: `گزارش_${unitName}.xlsx`,
+      });
+      return;
+    }
+    openPersonnelDrilldown(
+      `فهرست پرسنل: ${unitName}`,
+      `محدوده: ${selectedFilterLabel}`,
+      unitPersonnel
+    );
+  };
+
+  const openPeriodDrilldown = (rawPeriod: string) => {
+    const periodPayroll = payrollList.filter(
+      (r) => r.period === rawPeriod && matchesSiteFilter(r.workLocation, r.department)
+    );
+    const periodKaraneh = karanehList.filter((k) => {
+      if (k.period !== rawPeriod) return false;
+      const jc = classificationByCode.get(String(k.personnelCode || '').trim());
+      return matchesSiteFilter(jc?.workLocation, k.department);
+    });
+    if (periodPayroll.length > 0) {
+      const idx = payrollPeriods.indexOf(rawPeriod);
+      const prevP = idx >= 0 && idx + 1 < payrollPeriods.length ? payrollPeriods[idx + 1] : '';
+      const prevList = prevP
+        ? payrollList.filter((r) => r.period === prevP && matchesSiteFilter(r.workLocation, r.department))
+        : [];
+      openPayrollDrilldown(
+        `جزئیات حقوق دوره ${getPeriodLabel(rawPeriod)}`,
+        `محدوده: ${selectedFilterLabel} | فیش حقوقی: ${toPersianDigits(periodPayroll.length)} | کارانه ثبت‌شده: ${toPersianDigits(periodKaraneh.length)}`,
+        periodPayroll,
+        prevList
+      );
+    } else {
+      openKaranehDrilldown(
+        `جزئیات کارانه دوره ${getPeriodLabel(rawPeriod)}`,
+        `محدوده: ${selectedFilterLabel}`,
+        periodKaraneh
+      );
+    }
+  };
+
+  const openVolumesAndFleetDrilldown = (unitFilter?: string) => {
+    const volRows = unitFilter
+      ? miningVolumes.filter((v) => (v.unitName || '').trim() === unitFilter.trim())
+      : miningVolumes;
+    const fleetRows = unitFilter
+      ? miningMachinery.filter((m) => (m.unitName || '').trim() === unitFilter.trim())
+      : miningMachinery;
+    if (volRows.length > 0) {
+      setDrilldownPayload({
+        title: unitFilter ? `جزئیات عملیات تولید و استخراج: ${unitFilter}` : 'جزئیات حجم عملیات تولید معدن و ناوگان',
+        subtitle: `رکوردهای تولید: ${toPersianDigits(volRows.length)} مورد · ناوگان ثبت‌شده: ${toPersianDigits(fleetRows.length)} دستگاه (${toPersianDigits(fleetRows.filter((m) => m.status === 'آماده به کار').length)} آماده به کار)`,
+        summaryStats: [
+          { label: 'رکوردهای حجم عملیات', value: `${toPersianDigits(volRows.length)} مورد`, tone: 'indigo' },
+          { label: 'حجم دوره جاری', value: toPersianDigits(miningOpsSummary.currVolSum.toLocaleString('en-US')), tone: 'emerald' },
+          { label: 'ناوگان آماده به کار', value: `${toPersianDigits(miningOpsSummary.readyFleet)} از ${toPersianDigits(miningOpsSummary.totalFleet)}`, tone: 'amber' },
+        ],
+        columns: [
+          { key: 'period', label: 'دوره', isNumeric: true },
+          { key: 'unit', label: 'واحد', highlight: true },
+          { key: 'activity', label: 'نوع فعالیت' },
+          { key: 'metric', label: 'عنوان شاخص' },
+          { key: 'actual', label: 'حجم محقق‌شده', isNumeric: true, highlight: true },
+          { key: 'target', label: 'هدف مصوب', isNumeric: true },
+          { key: 'status', label: 'وضعیت' },
+        ],
+        rows: volRows.map((v) => ({
+          period: getPeriodLabel(v.period),
+          unit: v.unitName || '—',
+          activity: v.activityType || '—',
+          metric: v.metricTitle || '—',
+          actual: `${toPersianDigits(Number(v.volumeValue || 0).toLocaleString('en-US'))} ${v.unitLabel || ''}`,
+          __raw_actual: Number(v.volumeValue || 0),
+          target: `${toPersianDigits(Number(v.targetVolume || 0).toLocaleString('en-US'))} ${v.unitLabel || ''}`,
+          __raw_target: Number(v.targetVolume || 0),
+          status: v.status || '—',
+        })),
+        excelSheetName: 'حجم_تولید_معدن',
+        excelFileName: 'جزئیات_تولید_معدن.xlsx',
+      });
+    } else {
+      setDrilldownPayload({
+        title: unitFilter ? `وضعیت ماشین‌آلات و ناوگان: ${unitFilter}` : 'وضعیت کامل ناوگان و ماشین‌آلات سنگین',
+        subtitle: `تعداد کل ناوگان: ${toPersianDigits(fleetRows.length)} دستگاه`,
+        columns: [
+          { key: 'code', label: 'کد دستگاه', isNumeric: true },
+          { key: 'name', label: 'نام ماشین / تجهیز', highlight: true },
+          { key: 'unit', label: 'واحد مستقر' },
+          { key: 'status', label: 'وضعیت' },
+          { key: 'operator', label: 'اپراتور' },
+          { key: 'issue', label: 'شرح وضعیت / خرابی' },
+        ],
+        rows: fleetRows.map((m) => ({
+          code: toPersianDigits(m.machineCode || '—'),
+          name: m.machineName || '—',
+          unit: m.unitName || '—',
+          status: m.status || '—',
+          operator: m.operatorName || '—',
+          issue: m.issueDescription || m.notes || 'بدون مشکل گزارش‌شده',
+        })),
+        excelSheetName: 'وضعیت_ناوگان',
+        excelFileName: 'جزئیات_ناوگان_معدن.xlsx',
+      });
+    }
+  };
+
+  const openCommitmentsDrilldown = (title: string, rowsList = commitmentAnalysis.riskRows) => {
+    setDrilldownPayload({
+      title,
+      subtitle: `محدوده: ${selectedFilterLabel} | نرخ مصرف سقف: ${formatPercent(commitmentAnalysis.utilizationPct)}`,
+      summaryStats: [
+        { label: 'تعداد اسناد', value: `${toPersianDigits(rowsList.length)} فقره`, tone: 'indigo' },
+        { label: 'جمع تعهدات جاری', value: formatRial(rowsList.reduce((s, c) => s + c.amount, 0)), tone: 'emerald' },
+        { label: 'موارد پرریسک', value: `${toPersianDigits(rowsList.filter((r) => r.isHighRisk).length)} مورد`, tone: 'rose' },
+      ],
+      columns: [
+        { key: 'code', label: 'کد پرسنلی', isNumeric: true },
+        { key: 'name', label: 'نام و نام خانوادگی', highlight: true },
+        { key: 'type', label: 'نوع تعهد' },
+        { key: 'amount', label: 'مبلغ جاری', isNumeric: true, highlight: true },
+        { key: 'ceiling', label: 'سقف مجاز', isNumeric: true },
+        { key: 'util', label: 'درصد مصرف', align: 'center', isNumeric: true },
+        { key: 'risk', label: 'وضعیت ریسک' },
+      ],
+      rows: rowsList.map((c) => ({
+        code: toPersianDigits(c.personnelCode || '—'),
+        __raw_code: c.personnelCode || '',
+        name: c.personnelName,
+        type: c.commitmentType,
+        amount: formatRial(c.amount),
+        __raw_amount: c.amount,
+        ceiling: formatRial(c.maxAllowed),
+        __raw_ceiling: c.maxAllowed,
+        util: `${toPersianDigits(c.utilizationPercent.toFixed(1))}٪`,
+        risk: c.riskNote,
+      })),
+      excelSheetName: 'جزئیات_تعهدات',
+      excelFileName: 'جزئیات_ریسک_تعهدات.xlsx',
+    });
+  };
+
   const handleExportExcel = () => {
     void import('../utils/excel').then(({ exportCeoExecutiveReportToExcel }) => {
       exportCeoExecutiveReportToExcel({
@@ -1605,10 +1968,10 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
               <Pickaxe className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
+              <h2 className="text-base sm:text-xl font-extrabold tracking-tight text-white">
                 داشبورد راهبردی مدیر عامل شرکت نگین پرتو نصر
               </h2>
-              <div className="inline-flex items-center gap-1.5 mt-2 px-3.5 py-1.5 rounded-xl bg-amber-400/15 border border-amber-400/30 text-amber-300 text-xs font-extrabold">
+              <div className="flex items-center gap-1.5 mt-1.5 text-amber-300 text-xs font-bold">
                 <Crown className="w-4 h-4 shrink-0" />
                 <span>{ceoBadgeLabel}</span>
               </div>
@@ -1619,9 +1982,9 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
             {canExport && (
               <button
                 onClick={handleExportExcel}
-                className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-3.5 py-2.5 min-h-[40px] bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
               >
-                <FileSpreadsheet className="w-4 h-4" />
+                <FileSpreadsheet className="w-4 h-4 shrink-0" />
                 <span>خروجی اکسل جامع مدیرعامل</span>
               </button>
             )}
@@ -1632,24 +1995,24 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                     setShowPrintPreview(true);
                     setTimeout(() => handleTriggerBrowserPrint(), 180);
                   }}
-                  className="flex items-center gap-1.5 px-3.5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 min-h-[40px] bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <FileText className="w-4 h-4" />
+                  <FileText className="w-4 h-4 shrink-0" />
                   <span>خروجی PDF جامع</span>
                 </button>
                 <button
                   onClick={handlePrintExecutiveReport}
-                  className="flex items-center gap-1.5 px-4 py-2.5 bg-white text-slate-900 hover:bg-slate-100 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 min-h-[40px] bg-white text-slate-900 hover:bg-slate-100 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Printer className="w-4 h-4 text-slate-800" />
+                  <Printer className="w-4 h-4 text-slate-800 shrink-0" />
                   <span>چاپ رسمی گزارش (A4)</span>
                 </button>
                 <button
                   onClick={handleDownloadExecutiveHtml}
                   title="دانلود نسخه آماده چاپ مستقل A4"
-                  className="flex items-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-2.5 min-h-[40px] bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Download className="w-4 h-4" />
+                  <Download className="w-4 h-4 shrink-0" />
                   <span>فایل چاپی</span>
                 </button>
               </>
@@ -1664,7 +2027,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
             <select
               value={siteOrDeptFilter}
               onChange={(e) => setSiteOrDeptFilter(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-hidden focus:border-amber-400"
+              className="w-full min-h-[40px] px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-hidden focus:border-amber-400"
             >
               <option value="all">کل شرکت (ستاد + کلیه مجتمع‌های معدنی)</option>
               {siteAndDeptOptions.locations.length > 0 && (
@@ -1693,7 +2056,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
             <select
               value={activePayrollPeriod}
               onChange={(e) => setSelectedPayrollPeriod(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-hidden focus:border-amber-400 persian-num"
+              className="w-full min-h-[40px] px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-hidden focus:border-amber-400 persian-num"
             >
               {payrollPeriods.length === 0 ? (
                 <option value="">دوره حقوقی بارگذاری نشده</option>
@@ -1712,7 +2075,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
             <select
               value={activeKaranehPeriod}
               onChange={(e) => setSelectedKaranehPeriod(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-hidden focus:border-amber-400 persian-num"
+              className="w-full min-h-[40px] px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-hidden focus:border-amber-400 persian-num"
             >
               {karanehPeriods.length === 0 ? (
                 <option value="">دوره کارانه ثبت نشده</option>
@@ -1728,10 +2091,20 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
         </div>
       </div>
 
-      {/* 4-Card Executive Pulse Strip (Clean, Zero-Clutter Top Summary) */}
+      {/* 4-Card Executive Pulse Strip (Click any KPI card to inspect records) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         {/* 1. Workforce */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-1.5">
+        <button
+          type="button"
+          onClick={() =>
+            openPersonnelDrilldown(
+              'جزئیات نیروی انسانی شرکت',
+              `محدوده: ${selectedFilterLabel} | شاغل فعال: ${toPersianDigits(activeWorkforce)} از ${toPersianDigits(filteredPersonnel.length)} نفر`,
+              filteredPersonnel
+            )
+          }
+          className="bg-white p-4 rounded-2xl border border-slate-200 space-y-1.5 text-right interactive-drilldown w-full"
+        >
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span className="font-semibold">نیروی انسانی شرکت</span>
             <Users className="w-4 h-4 text-indigo-600" />
@@ -1751,13 +2124,36 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
               </span>
             )}
           </div>
-          <div className="text-[11px] text-slate-500 tabular-nums persian-num truncate">
-            {toPersianDigits(activeWorkforce)} شاغل فعال · تکمیل مدارک: {toPersianDigits(docsCompletedCount)}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums persian-num">
+            <span className="truncate">
+              {toPersianDigits(activeWorkforce)} شاغل فعال · مدارک: {toPersianDigits(docsCompletedCount)}
+            </span>
+            <span className="text-[10px] font-bold text-indigo-600 shrink-0 flex items-center gap-0.5">
+              <span>جزئیات</span>
+              <ChevronLeft className="w-3 h-3" />
+            </span>
           </div>
-        </div>
+        </button>
 
         {/* 2. Payroll & Karaneh */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-1.5">
+        <button
+          type="button"
+          onClick={() =>
+            currPayrollRecords.length > 0
+              ? openPayrollDrilldown(
+                  `جزئیات فیش‌های حقوقی دوره ${getPeriodLabel(activePayrollPeriod || 'مبنا')}`,
+                  `محدوده: ${selectedFilterLabel} | جمع خالص: ${formatRial(payrollTotals.net)}`,
+                  currPayrollRecords,
+                  prevPayrollRecords
+                )
+              : openPersonnelDrilldown(
+                  'جزئیات احکام حقوق پایه پرسنل',
+                  `محدوده: ${selectedFilterLabel}`,
+                  filteredPersonnel
+                )
+          }
+          className="bg-white p-4 rounded-2xl border border-slate-200 space-y-1.5 text-right interactive-drilldown w-full"
+        >
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span className="font-semibold truncate">
               خالص حقوق ({toPersianDigits(activePayrollPeriod || 'مبنا')})
@@ -1778,13 +2174,23 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
               </span>
             )}
           </div>
-          <div className="text-[11px] text-slate-500 tabular-nums persian-num truncate">
-            کارانه ({toPersianDigits(activeKaranehPeriod || 'دوره')}): {formatRial(karanehTotals.total)}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums persian-num">
+            <span className="truncate">
+              کارانه ({toPersianDigits(activeKaranehPeriod || 'دوره')}): {formatRial(karanehTotals.total)}
+            </span>
+            <span className="text-[10px] font-bold text-emerald-700 shrink-0 flex items-center gap-0.5">
+              <span>جزئیات</span>
+              <ChevronLeft className="w-3 h-3" />
+            </span>
           </div>
-        </div>
+        </button>
 
         {/* 3. Mining Production & Fleet */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-1.5">
+        <button
+          type="button"
+          onClick={() => openVolumesAndFleetDrilldown()}
+          className="bg-white p-4 rounded-2xl border border-slate-200 space-y-1.5 text-right interactive-drilldown w-full"
+        >
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span className="font-semibold">تولید معدن و ناوگان</span>
             <Mountain className="w-4 h-4 text-teal-600" />
@@ -1802,14 +2208,24 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
               {formatGrowthBadge(miningOpsSummary.volGrowthPct)}
             </span>
           </div>
-          <div className="text-[11px] text-slate-500 tabular-nums persian-num truncate">
-            تحقق هدف: {toPersianDigits(miningOpsSummary.volAchievementPct.toFixed(1))}٪ · ناوگان آماده:{' '}
-            {toPersianDigits(miningOpsSummary.readyFleet)}/{toPersianDigits(miningOpsSummary.totalFleet)}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums persian-num">
+            <span className="truncate">
+              تحقق هدف: {toPersianDigits(miningOpsSummary.volAchievementPct.toFixed(1))}٪ · ناوگان:{' '}
+              {toPersianDigits(miningOpsSummary.readyFleet)}/{toPersianDigits(miningOpsSummary.totalFleet)}
+            </span>
+            <span className="text-[10px] font-bold text-teal-700 shrink-0 flex items-center gap-0.5">
+              <span>جزئیات</span>
+              <ChevronLeft className="w-3 h-3" />
+            </span>
           </div>
-        </div>
+        </button>
 
         {/* 4. Commitments & Executive Alerts */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-1.5">
+        <button
+          type="button"
+          onClick={() => openCommitmentsDrilldown('جزئیات کامل تعهدات و تضامین جاری')}
+          className="bg-white p-4 rounded-2xl border border-slate-200 space-y-1.5 text-right interactive-drilldown w-full"
+        >
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span className="font-semibold">تعهدات جاری و هشدارها</span>
             <ShieldAlert
@@ -1830,11 +2246,17 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
               {toPersianDigits(executiveAlerts.length)} هشدار
             </span>
           </div>
-          <div className="text-[11px] text-slate-500 tabular-nums persian-num truncate">
-            مصرف سقف مجاز: {formatPercent(commitmentAnalysis.utilizationPct)} · پرریسک:{' '}
-            {toPersianDigits(commitmentAnalysis.highRiskCount)} مورد
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums persian-num">
+            <span className="truncate">
+              مصرف سقف: {formatPercent(commitmentAnalysis.utilizationPct)} · پرریسک:{' '}
+              {toPersianDigits(commitmentAnalysis.highRiskCount)}
+            </span>
+            <span className="text-[10px] font-bold text-rose-700 shrink-0 flex items-center gap-0.5">
+              <span>جزئیات</span>
+              <ChevronLeft className="w-3 h-3" />
+            </span>
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Categorized 6-Tab Executive Navigation */}
@@ -2034,6 +2456,13 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   val: formatRial(payrollTotals.net),
                   sub: `ماه قبل: ${formatRial(payrollTotals.prevNet)}`,
                   invertColor: true,
+                  onClick: () =>
+                    openPayrollDrilldown(
+                      `تحلیل خالص حقوق دوره ${getPeriodLabel(activePayrollPeriod || 'مبنا')}`,
+                      `مقایسه با دوره قبل: ${getPeriodLabel(prevPayrollPeriod || 'ثبت نشده')}`,
+                      currPayrollRecords,
+                      prevPayrollRecords
+                    ),
                 },
                 {
                   title: 'بودجه کارانه مصوب',
@@ -2041,6 +2470,13 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   val: formatRial(karanehTotals.total),
                   sub: `میانگین کارانه: ${formatRial(karanehTotals.avg)}`,
                   invertColor: false,
+                  onClick: () =>
+                    openKaranehDrilldown(
+                      `جزئیات بودجه کارانه دوره ${getPeriodLabel(activeKaranehPeriod || 'مبنا')}`,
+                      `مقایسه با دوره قبل: ${getPeriodLabel(prevKaranehPeriod || 'ثبت نشده')}`,
+                      currKaranehRecords,
+                      prevKaranehRecords
+                    ),
                 },
                 {
                   title: 'هزینه اضافه‌کاری',
@@ -2048,6 +2484,13 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   val: formatRial(payrollTotals.overtime),
                   sub: `ماه قبل: ${formatRial(payrollTotals.prevOvertime)}`,
                   invertColor: true,
+                  onClick: () =>
+                    openPayrollDrilldown(
+                      `جزئیات هزینه اضافه‌کاری دوره ${getPeriodLabel(activePayrollPeriod || 'مبنا')}`,
+                      `جمع اضافه‌کار دوره: ${formatRial(payrollTotals.overtime)}`,
+                      [...currPayrollRecords].sort((a, b) => Number(b.overtimeAmount || 0) - Number(a.overtimeAmount || 0)),
+                      prevPayrollRecords
+                    ),
                 },
                 {
                   title: 'تولید و حجم استخراج',
@@ -2055,6 +2498,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   val: `${toPersianDigits(miningOpsSummary.currVolSum.toLocaleString('en-US'))}`,
                   sub: `تحقق هدف: ${toPersianDigits(miningOpsSummary.volAchievementPct.toFixed(1))}٪`,
                   invertColor: false,
+                  onClick: () => openVolumesAndFleetDrilldown(),
                 },
               ].map((item, idx) => {
                 const isUp = item.pct >= 0;
@@ -2066,14 +2510,22 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   ? 'text-emerald-700'
                   : 'text-rose-700';
                 return (
-                  <div key={idx} className="p-4 space-y-1">
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={item.onClick}
+                    className="p-4 space-y-1 text-right hover:bg-indigo-50/50 transition-colors cursor-pointer w-full"
+                  >
                     <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-500">
                       <span>{item.title}</span>
                       <span className={`font-extrabold ${pctColor}`}>{formatGrowthBadge(item.pct)}</span>
                     </div>
                     <div className="text-sm font-black text-slate-900 truncate">{item.val}</div>
-                    <div className="text-[11px] text-slate-500 truncate">{item.sub}</div>
-                  </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span className="truncate">{item.sub}</span>
+                      <Eye className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                    </div>
+                  </button>
                 );
               })}
             </div>
@@ -2081,7 +2533,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
 
           {/* 2. Monthly Payroll vs Karaneh Trend + Quick Executive Navigation */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+            <div className="lg:col-span-7 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -2089,7 +2541,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                     روند ماهانه هزینه حقوق و کارانه
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    مقایسه دوره‌ای خالص حقوق در برابر کارانه پرداختی (میلیون ریال)
+                    مقایسه دوره‌ای خالص حقوق در برابر کارانه پرداختی (میلیون ریال · برای مشاهده جزئیات روی هر دوره کلیک کنید)
                   </p>
                 </div>
                 <SectionActionButtons
@@ -2148,12 +2600,12 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                         'رشد ماهانه حقوق (%)': `${m.growthPct.toFixed(1)}%`,
                         'بودجه کارانه': m.karanehTotal,
                       })),
-                      'روند_دوره_ای_حقوق_و_کارانه.xlsx'
+                      'روند_دوره_ای_حقوق_کارانه.xlsx'
                     )
                   }
                 />
               </div>
-              <div className="h-72 w-full min-w-0" dir="ltr">
+              <div className="h-56 sm:h-64 lg:h-72 w-full min-w-0" dir="ltr">
                 {monthlyTrendData.length > 0 ? (
                   <ResponsiveContainer width="100%" height="100%">
                     <ComposedChart data={monthlyTrendData} margin={{ top: 10, right: 16, left: 4, bottom: 20 }}>
@@ -2172,7 +2624,18 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                       />
                       <Tooltip content={<ExecutiveTooltip unit="million" />} />
                       <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                      <Bar dataKey="payrollMillion" name="خالص حقوق (م.ر)" fill="#4338ca" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                      <Bar
+                        dataKey="payrollMillion"
+                        name="خالص حقوق (م.ر)"
+                        fill="#4338ca"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={36}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          const p = barData?.payload?.rawPeriod || barData?.rawPeriod;
+                          if (p) openPeriodDrilldown(p);
+                        }}
+                      />
                       <Line type="monotone" dataKey="karanehMillion" name="کارانه دوره (م.ر)" stroke="#0f766e" strokeWidth={2.5} dot={{ r: 4 }} />
                     </ComposedChart>
                   </ResponsiveContainer>
@@ -2182,6 +2645,21 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   </div>
                 )}
               </div>
+              {monthlyTrendData.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+                  <span className="text-[11px] text-slate-500 font-semibold">مشاهده جزئیات دوره:</span>
+                  {monthlyTrendData.map((m) => (
+                    <button
+                      key={m.rawPeriod}
+                      type="button"
+                      onClick={() => openPeriodDrilldown(m.rawPeriod)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-800 hover:text-indigo-800 text-[11px] font-bold transition-colors cursor-pointer persian-num"
+                    >
+                      {m.period}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* 3. Unit Performance Snapshot */}
@@ -2195,7 +2673,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
               const weakUnits = sortedActive.filter((u) => u.performanceIndex < 65).slice(0, 4);
 
               return (
-                <div className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 flex flex-col justify-between gap-4">
+                <div className="lg:col-span-5 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 flex flex-col justify-between gap-4">
                   <div className="space-y-4">
                     <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
                       <div>
@@ -2283,14 +2761,22 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
 
                     <div className="space-y-3 text-xs tabular-nums persian-num">
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-bold text-emerald-800">واحدهای برتر در شاخص عملکرد</div>
+                        <div className="text-[11px] font-bold text-emerald-800">واحدهای برتر در شاخص عملکرد (کلیک برای جزئیات)</div>
                         {topUnits.length > 0 ? (
-                          <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
+                          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
                             {topUnits.map((u) => (
-                              <div key={u.id} className="flex items-center justify-between px-3 py-2 bg-slate-50/60">
-                                <span className="font-semibold text-slate-800">{u.unitName}</span>
-                                <span className="font-extrabold text-emerald-700">{toPersianDigits(u.performanceIndex)}/۱۰۰</span>
-                              </div>
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => openUnitDetailDrilldown(u.unitName)}
+                                className="w-full flex items-center justify-between px-3 py-2.5 bg-slate-50/60 hover:bg-indigo-50/70 transition-colors cursor-pointer text-right"
+                              >
+                                <span className="font-semibold text-slate-800 truncate">{u.unitName}</span>
+                                <span className="font-extrabold text-emerald-700 shrink-0 flex items-center gap-1.5">
+                                  <span>{toPersianDigits(u.performanceIndex)}/۱۰۰</span>
+                                  <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+                                </span>
+                              </button>
                             ))}
                           </div>
                         ) : (
@@ -2303,12 +2789,18 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                         {weakUnits.length > 0 ? (
                           <div className="divide-y divide-slate-100 border border-amber-200/70 rounded-xl overflow-hidden">
                             {weakUnits.map((u) => (
-                              <div key={u.id} className="flex items-center justify-between px-3 py-2 bg-amber-50/40">
-                                <span className="font-semibold text-slate-800">{u.unitName}</span>
-                                <span className="font-extrabold text-rose-700">
-                                  {toPersianDigits(u.performanceIndex)}/۱۰۰
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => openUnitDetailDrilldown(u.unitName)}
+                                className="w-full flex items-center justify-between px-3 py-2.5 bg-amber-50/40 hover:bg-amber-100/60 transition-colors cursor-pointer text-right"
+                              >
+                                <span className="font-semibold text-slate-800 truncate">{u.unitName}</span>
+                                <span className="font-extrabold text-rose-700 shrink-0 flex items-center gap-1.5">
+                                  <span>{toPersianDigits(u.performanceIndex)}/۱۰۰</span>
+                                  <ChevronLeft className="w-3.5 h-3.5 text-amber-600" />
                                 </span>
-                              </div>
+                              </button>
                             ))}
                           </div>
                         ) : (
@@ -2324,14 +2816,14 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                     <button
                       type="button"
                       onClick={() => setActiveSectionTab('units')}
-                      className="flex-1 py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors cursor-pointer text-center"
+                      className="flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors cursor-pointer text-center"
                     >
                       تحلیل و جزئیات تمام واحدها ←
                     </button>
                     <button
                       type="button"
                       onClick={() => setActiveSectionTab('finance')}
-                      className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors cursor-pointer"
+                      className="min-h-[40px] py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors cursor-pointer"
                     >
                       نمودارهای مالی ←
                     </button>
@@ -2426,7 +2918,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   }
                 />
               </div>
-              <div className="h-72 w-full min-w-0" dir="ltr">
+              <div className="h-56 sm:h-64 lg:h-72 w-full min-w-0" dir="ltr">
                 {siteAndDeptCosts.length > 0 ? (
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
@@ -2448,9 +2940,42 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                       />
                       <Tooltip content={<ExecutiveTooltip unit="million" />} />
                       <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                      <Bar dataKey="netMillion" name="خالص حقوق (م.ر)" fill="#1e293b" radius={[6, 6, 0, 0]} maxBarSize={30} />
-                      <Bar dataKey="karanehMillion" name="کارانه مصوب (م.ر)" fill="#0f766e" radius={[6, 6, 0, 0]} maxBarSize={30} />
-                      <Bar dataKey="overtimeMillion" name="اضافه‌کار (م.ر)" fill="#b45309" radius={[6, 6, 0, 0]} maxBarSize={30} />
+                      <Bar
+                        dataKey="netMillion"
+                        name="خالص حقوق (م.ر)"
+                        fill="#1e293b"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={30}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          const name = barData?.payload?.name || barData?.name;
+                          if (name) openUnitDetailDrilldown(name);
+                        }}
+                      />
+                      <Bar
+                        dataKey="karanehMillion"
+                        name="کارانه مصوب (م.ر)"
+                        fill="#0f766e"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={30}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          const name = barData?.payload?.name || barData?.name;
+                          if (name) openUnitDetailDrilldown(name);
+                        }}
+                      />
+                      <Bar
+                        dataKey="overtimeMillion"
+                        name="اضافه‌کار (م.ر)"
+                        fill="#b45309"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={30}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          const name = barData?.payload?.name || barData?.name;
+                          if (name) openUnitDetailDrilldown(name);
+                        }}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 ) : (
@@ -2540,7 +3065,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   }
                 />
               </div>
-              <div className="h-72 w-full min-w-0" dir="ltr">
+              <div className="h-56 sm:h-64 lg:h-72 w-full min-w-0" dir="ltr">
                 {unitKaranehBreakdown.length > 0 ? (
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={unitKaranehBreakdown.slice(0, 8)} margin={{ top: 10, right: 16, left: 4, bottom: 20 }}>
@@ -2559,9 +3084,60 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                       />
                       <Tooltip content={<ExecutiveTooltip unit="million" />} />
                       <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                      <Bar dataKey="maxMillion" name="بیشترین کارانه (م.ر)" fill="#0f766e" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      <Bar dataKey="avgMillion" name="میانگین کارانه (م.ر)" fill="#4338ca" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                      <Bar dataKey="minMillion" name="کمترین کارانه (م.ر)" fill="#f59e0b" radius={[5, 5, 0, 0]} maxBarSize={24} />
+                      <Bar
+                        dataKey="maxMillion"
+                        name="بیشترین کارانه (م.ر)"
+                        fill="#0f766e"
+                        radius={[5, 5, 0, 0]}
+                        maxBarSize={24}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          const uName = barData?.payload?.unitName || barData?.unitName;
+                          if (!uName) return;
+                          openKaranehDrilldown(
+                            `جزئیات کارانه واحد: ${uName}`,
+                            `دوره: ${getPeriodLabel(activeKaranehPeriod || 'مبنا')}`,
+                            currKaranehRecords.filter((k) => (k.department || 'نامشخص').trim() === uName),
+                            prevKaranehRecords.filter((k) => (k.department || 'نامشخص').trim() === uName)
+                          );
+                        }}
+                      />
+                      <Bar
+                        dataKey="avgMillion"
+                        name="میانگین کارانه (م.ر)"
+                        fill="#4338ca"
+                        radius={[5, 5, 0, 0]}
+                        maxBarSize={24}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          const uName = barData?.payload?.unitName || barData?.unitName;
+                          if (!uName) return;
+                          openKaranehDrilldown(
+                            `جزئیات کارانه واحد: ${uName}`,
+                            `دوره: ${getPeriodLabel(activeKaranehPeriod || 'مبنا')}`,
+                            currKaranehRecords.filter((k) => (k.department || 'نامشخص').trim() === uName),
+                            prevKaranehRecords.filter((k) => (k.department || 'نامشخص').trim() === uName)
+                          );
+                        }}
+                      />
+                      <Bar
+                        dataKey="minMillion"
+                        name="کمترین کارانه (م.ر)"
+                        fill="#f59e0b"
+                        radius={[5, 5, 0, 0]}
+                        maxBarSize={24}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          const uName = barData?.payload?.unitName || barData?.unitName;
+                          if (!uName) return;
+                          openKaranehDrilldown(
+                            `جزئیات کارانه واحد: ${uName}`,
+                            `دوره: ${getPeriodLabel(activeKaranehPeriod || 'مبنا')}`,
+                            currKaranehRecords.filter((k) => (k.department || 'نامشخص').trim() === uName),
+                            prevKaranehRecords.filter((k) => (k.department || 'نامشخص').trim() === uName)
+                          );
+                        }}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 ) : (
@@ -2654,7 +3230,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   }
                 />
               </div>
-              <div className="h-72 w-full min-w-0" dir="ltr">
+              <div className="h-56 sm:h-64 lg:h-72 w-full min-w-0" dir="ltr">
                 {roleTierStats.length > 0 ? (
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={roleTierStats} margin={{ top: 10, right: 16, left: 4, bottom: 16 }}>
@@ -2673,8 +3249,58 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                       />
                       <Tooltip content={<ExecutiveTooltip unit="million" />} />
                       <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                      <Bar dataKey="totalMillion" name="مجموع پرداختی رده (م.ر)" fill="#4338ca" radius={[6, 6, 0, 0]} maxBarSize={38} />
-                      <Bar dataKey="avgMillion" name="میانگین سرانه رده (م.ر)" fill="#b45309" radius={[6, 6, 0, 0]} maxBarSize={38} />
+                      <Bar
+                        dataKey="totalMillion"
+                        name="مجموع پرداختی رده (م.ر)"
+                        fill="#4338ca"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={38}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          const tier = barData?.payload?.tier || barData?.tier;
+                          if (!tier) return;
+                          if (currPayrollRecords.length > 0) {
+                            openPayrollDrilldown(
+                              `جزئیات پرسنل رده سازمانی: ${tier}`,
+                              `دوره: ${getPeriodLabel(activePayrollPeriod || 'مبنا')}`,
+                              currPayrollRecords.filter((r) => classifyPayrollRoleTier(r.position, r.jobTitle) === tier),
+                              prevPayrollRecords.filter((r) => classifyPayrollRoleTier(r.position, r.jobTitle) === tier)
+                            );
+                          } else {
+                            openPersonnelDrilldown(
+                              `پرسنل رده سازمانی: ${tier}`,
+                              `محدوده: ${selectedFilterLabel}`,
+                              filteredPersonnel.filter((p) => classifyPayrollRoleTier(p.position, '') === tier)
+                            );
+                          }
+                        }}
+                      />
+                      <Bar
+                        dataKey="avgMillion"
+                        name="میانگین سرانه رده (م.ر)"
+                        fill="#b45309"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={38}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          const tier = barData?.payload?.tier || barData?.tier;
+                          if (!tier) return;
+                          if (currPayrollRecords.length > 0) {
+                            openPayrollDrilldown(
+                              `جزئیات پرسنل رده سازمانی: ${tier}`,
+                              `دوره: ${getPeriodLabel(activePayrollPeriod || 'مبنا')}`,
+                              currPayrollRecords.filter((r) => classifyPayrollRoleTier(r.position, r.jobTitle) === tier),
+                              prevPayrollRecords.filter((r) => classifyPayrollRoleTier(r.position, r.jobTitle) === tier)
+                            );
+                          } else {
+                            openPersonnelDrilldown(
+                              `پرسنل رده سازمانی: ${tier}`,
+                              `محدوده: ${selectedFilterLabel}`,
+                              filteredPersonnel.filter((p) => classifyPayrollRoleTier(p.position, '') === tier)
+                            );
+                          }
+                        }}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 ) : (
@@ -2693,7 +3319,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                     هرم نیروی انسانی بر اساس گروه شغلی
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    پراکندگی ترکیب پرسنل در گروه‌های شغلی ثبت‌شده
+                    پراکندگی ترکیب پرسنل در گروه‌های شغلی ثبت‌شده (برای مشاهده افراد روی هر گروه کلیک کنید)
                   </p>
                 </div>
                 <SectionActionButtons
@@ -2767,6 +3393,22 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                         innerRadius={45}
                         outerRadius={78}
                         paddingAngle={3}
+                        className="cursor-pointer"
+                        onClick={(pieData: any) => {
+                          const label = pieData?.label || pieData?.name || pieData?.payload?.label;
+                          if (!label) return;
+                          const matchedPersonnel = filteredPersonnel.filter((p) => {
+                            const matched = jobGroups.find((g) => g.id === p.jobGroupId);
+                            const jc = classificationByCode.get(String(p.personnelCode || '').trim());
+                            const l = matched ? matched.code : jc?.jobGroup || p.jobGroupName || 'سایر';
+                            return l === label;
+                          });
+                          openPersonnelDrilldown(
+                            `پرسنل گروه شغلی: ${label}`,
+                            `تعداد ${toPersianDigits(matchedPersonnel.length)} نفر`,
+                            matchedPersonnel
+                          );
+                        }}
                       >
                         {ceoJobGroupStats.map((entry, idx) => (
                           <Cell key={idx} fill={entry.color} stroke="#ffffff" strokeWidth={2} />
@@ -2781,15 +3423,32 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   </div>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
                 {ceoJobGroupStats.slice(0, 6).map((g, idx) => (
-                  <div key={idx} className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-50 rounded-lg border border-slate-100">
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      const matchedPersonnel = filteredPersonnel.filter((p) => {
+                        const matched = jobGroups.find((jg) => jg.id === p.jobGroupId);
+                        const jc = classificationByCode.get(String(p.personnelCode || '').trim());
+                        const l = matched ? matched.code : jc?.jobGroup || p.jobGroupName || 'سایر';
+                        return l === g.label;
+                      });
+                      openPersonnelDrilldown(
+                        `پرسنل گروه شغلی: ${g.label}`,
+                        `تعداد ${toPersianDigits(matchedPersonnel.length)} نفر · میانگین پایه: ${formatRial(g.avgSalary)}`,
+                        matchedPersonnel
+                      );
+                    }}
+                    className="flex items-center justify-between gap-2 px-2.5 py-2 bg-slate-50 hover:bg-indigo-50 rounded-lg border border-slate-200/80 transition-colors cursor-pointer text-right"
+                  >
                     <span className="flex items-center gap-1.5 text-slate-700 truncate">
                       <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: g.color }} />
-                      <span className="truncate">{g.label}</span>
+                      <span className="truncate font-semibold">{g.label}</span>
                     </span>
-                    <span className="font-bold text-slate-900 tabular-nums persian-num">{toPersianDigits(g.count)} نفر</span>
-                  </div>
+                    <span className="font-bold text-slate-900 tabular-nums persian-num shrink-0">{toPersianDigits(g.count)} نفر</span>
+                  </button>
                 ))}
               </div>
             </div>
@@ -2875,7 +3534,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                 }
               />
             </div>
-            <div className="h-72 w-full min-w-0" dir="ltr">
+            <div className="h-56 sm:h-64 lg:h-72 w-full min-w-0" dir="ltr">
               {miningOpsSummary.perUnitVolumeRows.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={miningOpsSummary.perUnitVolumeRows.slice(0, 8)} margin={{ top: 10, right: 16, left: 4, bottom: 20 }}>
@@ -2894,9 +3553,42 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                     />
                     <Tooltip content={<ExecutiveTooltip unit="raw" />} />
                     <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                    <Bar dataKey="prevVol" name="عملکرد ماه قبل" fill="#94a3b8" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                    <Bar dataKey="currVol" name="عملکرد ماه جاری" fill="#0f766e" radius={[5, 5, 0, 0]} maxBarSize={24} />
-                    <Bar dataKey="targetVol" name="برنامه هدف" fill="#4338ca" radius={[5, 5, 0, 0]} maxBarSize={24} />
+                    <Bar
+                      dataKey="prevVol"
+                      name="عملکرد ماه قبل"
+                      fill="#94a3b8"
+                      radius={[5, 5, 0, 0]}
+                      maxBarSize={24}
+                      className="cursor-pointer"
+                      onClick={(barData: any) => {
+                        const uName = barData?.payload?.unitName || barData?.unitName;
+                        if (uName) openVolumesAndFleetDrilldown(uName);
+                      }}
+                    />
+                    <Bar
+                      dataKey="currVol"
+                      name="عملکرد ماه جاری"
+                      fill="#0f766e"
+                      radius={[5, 5, 0, 0]}
+                      maxBarSize={24}
+                      className="cursor-pointer"
+                      onClick={(barData: any) => {
+                        const uName = barData?.payload?.unitName || barData?.unitName;
+                        if (uName) openVolumesAndFleetDrilldown(uName);
+                      }}
+                    />
+                    <Bar
+                      dataKey="targetVol"
+                      name="برنامه هدف"
+                      fill="#4338ca"
+                      radius={[5, 5, 0, 0]}
+                      maxBarSize={24}
+                      className="cursor-pointer"
+                      onClick={(barData: any) => {
+                        const uName = barData?.payload?.unitName || barData?.unitName;
+                        if (uName) openVolumesAndFleetDrilldown(uName);
+                      }}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
@@ -3088,8 +3780,15 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                       {unitReportsSummaryByUnit.map((row) => {
                         const pct = row.targetSum > 0 ? Math.round((row.actualSum / row.targetSum) * 100) : 0;
                         return (
-                          <tr key={row.unitName} className="hover:bg-slate-50">
-                            <td className="p-2.5 font-bold text-slate-900">{row.unitName}</td>
+                          <tr
+                            key={row.unitName}
+                            onClick={() => openUnitDetailDrilldown(row.unitName)}
+                            className="hover:bg-indigo-50/70 transition-colors cursor-pointer"
+                          >
+                            <td className="p-2.5 font-bold text-slate-900 flex items-center justify-between gap-1.5">
+                              <span>{row.unitName}</span>
+                              <Eye className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                            </td>
                             <td className="p-2.5 text-center">{toPersianDigits(row.reportsCount)}</td>
                             <td className="p-2.5 text-slate-600">{toPersianDigits(Math.round(row.prevSum))}</td>
                             <td className="p-2.5 font-bold text-indigo-700">{toPersianDigits(Math.round(row.actualSum))}</td>
@@ -3413,9 +4112,79 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {executiveAlerts.map((al, i) => (
-                    <div
+                    <button
                       key={i}
-                      className={`p-4 rounded-xl border space-y-1 text-xs ${
+                      type="button"
+                      onClick={() => {
+                        if (al.category === 'ریسک مالی تعهدات') {
+                          openCommitmentsDrilldown(
+                            'تعهدات در آستانه یا بالاتر از سقف مجاز',
+                            commitmentAnalysis.riskRows.filter((r) => r.utilizationPercent >= 85)
+                          );
+                        } else if (al.category === 'انطباق پرونده پرسنلی') {
+                          openPersonnelDrilldown(
+                            'پرونده‌های پرسنلی نیازمند تکمیل مدارک هویتی',
+                            'فاقد تصویر کارت ملی یا شناسنامه اسکن‌شده',
+                            filteredPersonnel.filter(
+                              (p) =>
+                                !p.documents?.nationalCardImage &&
+                                !(p.documents?.shenasnamehPages && p.documents.shenasnamehPages.length > 0)
+                            )
+                          );
+                        } else if (al.category === 'طبقه‌بندی مشاغل معدنی') {
+                          const nearList = filteredClassifications.filter((jc) => {
+                            const gap = (jc.nextGroupGap || '').trim();
+                            if (!gap) return false;
+                            const num = parseFirstNumber(gap);
+                            return gap.includes('آماده') || gap.includes('ماه') || (num > 0 && num <= 1);
+                          });
+                          setDrilldownPayload({
+                            title: 'پرسنل در آستانه ارتقای گروه شغلی',
+                            subtitle: `تعداد ${toPersianDigits(nearList.length)} نفر`,
+                            columns: [
+                              { key: 'code', label: 'کد پرسنلی', isNumeric: true },
+                              { key: 'name', label: 'نام و نام خانوادگی', highlight: true },
+                              { key: 'dept', label: 'محل خدمت / واحد' },
+                              { key: 'jobGroup', label: 'گروه فعلی' },
+                              { key: 'exp', label: 'سابقه معدنی' },
+                              { key: 'gap', label: 'فاصله گروه بعدی', highlight: true },
+                            ],
+                            rows: nearList.map((jc) => ({
+                              code: toPersianDigits(jc.personnelCode),
+                              name: `${jc.firstName} ${jc.lastName}`.trim(),
+                              dept: `${jc.workLocation || '—'} · ${jc.department || '—'}`,
+                              jobGroup: jc.jobGroup || '—',
+                              exp: jc.miningExperience || jc.miningExperienceDays || '—',
+                              gap: jc.nextGroupGap || '—',
+                            })),
+                            excelSheetName: 'ارتقای_گروه',
+                            excelFileName: 'افراد_در_آستانه_ارتقا.xlsx',
+                          });
+                        } else if (al.category === 'هزینه اضافه‌کاری') {
+                          openPayrollDrilldown(
+                            'فیش‌های با بیشترین هزینه اضافه‌کاری',
+                            `دوره ${getPeriodLabel(activePayrollPeriod || 'مبنا')}`,
+                            [...currPayrollRecords]
+                              .filter((r) => Number(r.overtimeAmount || 0) > 0)
+                              .sort((a, b) => Number(b.overtimeAmount || 0) - Number(a.overtimeAmount || 0)),
+                            prevPayrollRecords
+                          );
+                        } else if (al.category === 'نوسان حقوق بالای ۲۵٪') {
+                          const prevMap = new Map(prevPayrollRecords.map((r) => [String(r.personnelCode).trim(), r]));
+                          const jumps = currPayrollRecords.filter((r) => {
+                            const prev = prevMap.get(String(r.personnelCode).trim());
+                            if (!prev || prev.netPayable <= 0) return false;
+                            return Math.abs((r.netPayable - prev.netPayable) / prev.netPayable) >= 0.25;
+                          });
+                          openPayrollDrilldown(
+                            'فیش‌های دارای نوسان حقوق بیش از ۲۵٪',
+                            `مقایسه ${getPeriodLabel(activePayrollPeriod || '-')} با ${getPeriodLabel(prevPayrollPeriod || '-')}`,
+                            jumps,
+                            prevPayrollRecords
+                          );
+                        }
+                      }}
+                      className={`p-4 rounded-xl border space-y-1 text-xs text-right cursor-pointer transition-colors hover:border-indigo-400 w-full ${
                         al.severity === 'high'
                           ? 'bg-rose-50/70 border-rose-200'
                           : al.severity === 'medium'
@@ -3436,13 +4205,14 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                           <span>{al.category}</span>
                         </span>
-                        <span className="text-[10px] font-bold text-slate-500">
-                          {al.severity === 'high' ? 'اولویت فوری' : al.severity === 'medium' ? 'نیازمند پیگیری' : 'اطلاعات راهبردی'}
+                        <span className="text-[10px] font-bold text-slate-500 flex items-center gap-1">
+                          <span>{al.severity === 'high' ? 'اولویت فوری' : al.severity === 'medium' ? 'نیازمند پیگیری' : 'اطلاعات راهبردی'}</span>
+                          <Eye className="w-3 h-3 text-indigo-600" />
                         </span>
                       </div>
                       <div className="font-bold text-slate-900">{al.title}</div>
                       <div className="text-[11px] text-slate-600">{al.detail}</div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -3456,7 +4226,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   در محدوده انتخاب‌شده سند تعهد یا تضمین جاری ثبت نشده است.
                 </div>
               ) : (
-                <table className="w-full text-right text-xs">
+                <table className="w-full text-right text-xs min-w-[680px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
                       <th className="py-2.5 px-3">کد پرسنلی</th>
@@ -3470,7 +4240,11 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   </thead>
                   <tbody className="divide-y divide-slate-100 tabular-nums persian-num">
                     {commitmentAnalysis.riskRows.slice(0, 35).map((c, i) => (
-                      <tr key={i} className="hover:bg-slate-50">
+                      <tr
+                        key={i}
+                        onClick={() => openCommitmentsDrilldown(`سوابق تعهدات: ${c.personnelName}`, commitmentAnalysis.riskRows.filter((x) => x.personnelCode === c.personnelCode))}
+                        className="hover:bg-indigo-50/70 transition-colors cursor-pointer"
+                      >
                         <td className="py-2.5 px-3 font-bold">{toPersianDigits(c.personnelCode)}</td>
                         <td className="py-2.5 px-3 font-bold text-slate-900">{c.personnelName}</td>
                         <td className="py-2.5 px-3 text-slate-600">{c.commitmentType}</td>
@@ -3496,7 +4270,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
 
           {activeRegisterTab === 'sites' && (
             <div className="overflow-x-auto">
-              <table className="w-full text-right text-xs">
+              <table className="w-full text-right text-xs min-w-[740px]">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
                     <th className="py-2.5 px-3">مرکز / محل خدمت / واحد</th>
@@ -3511,8 +4285,15 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                 </thead>
                 <tbody className="divide-y divide-slate-100 tabular-nums persian-num">
                   {siteAndDeptCosts.map((s, i) => (
-                    <tr key={i} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 font-bold text-slate-900">{s.name}</td>
+                    <tr
+                      key={i}
+                      onClick={() => openUnitDetailDrilldown(s.name)}
+                      className="hover:bg-indigo-50/70 transition-colors cursor-pointer"
+                    >
+                      <td className="py-2.5 px-3 font-bold text-slate-900 flex items-center gap-1.5">
+                        <span>{s.name}</span>
+                        <Eye className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      </td>
                       <td className="py-2.5 px-3 text-center">{toPersianDigits(s.personnelCount)}</td>
                       <td className="py-2.5 px-3 text-center">{toPersianDigits(s.payrollRecordsCount)}</td>
                       <td className="py-2.5 px-3 font-bold text-slate-900">{formatRial(s.totalNetPayroll)}</td>
@@ -3542,7 +4323,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   هنوز اطلاعات ۱۸ ستونی طبقه‌بندی مشاغل معدنی ثبت یا آپلود نشده است.
                 </div>
               ) : (
-                <table className="w-full text-right text-xs">
+                <table className="w-full text-right text-xs min-w-[740px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
                       <th className="py-2.5 px-3">کد</th>
@@ -3557,7 +4338,35 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
                   </thead>
                   <tbody className="divide-y divide-slate-100 tabular-nums persian-num">
                     {filteredClassifications.slice(0, 25).map((jc, i) => (
-                      <tr key={jc.id || i} className="hover:bg-slate-50">
+                      <tr
+                        key={jc.id || i}
+                        onClick={() =>
+                          setDrilldownPayload({
+                            title: `پرونده طبقه‌بندی شغلی: ${jc.firstName} ${jc.lastName}`.trim(),
+                            subtitle: `کد پرسنلی: ${toPersianDigits(jc.personnelCode)} | گروه شغلی: ${jc.jobGroup || '—'}`,
+                            columns: [
+                              { key: 'field', label: 'مشخصه', highlight: true },
+                              { key: 'val', label: 'مقدار ثبت‌شده' },
+                            ],
+                            rows: [
+                              { field: 'نام و نام خانوادگی', val: `${jc.firstName} ${jc.lastName}`.trim() },
+                              { field: 'کد ملی', val: toPersianDigits(jc.nationalId || '—') },
+                              { field: 'محل خدمت', val: jc.workLocation || '—' },
+                              { field: 'واحد اداری / عملیاتی', val: jc.department || '—' },
+                              { field: 'عنوان شغل و پست', val: `${jc.jobTitle || '—'} / ${jc.position || '—'}` },
+                              { field: 'گروه شغلی فعلی', val: jc.jobGroup || '—' },
+                              { field: 'سابقه بیمه‌ای معدن', val: jc.miningExperience || jc.miningExperienceDays || '—' },
+                              { field: 'سابقه غیرمعدنی', val: jc.nonMiningExperience || '—' },
+                              { field: 'فاصله گروه تا سال ۱۴۰۵', val: jc.groupGapFrom1405 || '—' },
+                              { field: 'فاصله تا ارتقای گروه بعدی', val: jc.nextGroupGap || '—' },
+                            ],
+                            searchable: false,
+                            excelSheetName: 'طبقه_بندی_فرد',
+                            excelFileName: `طبقه_بندی_${jc.personnelCode}.xlsx`,
+                          })
+                        }
+                        className="hover:bg-indigo-50/70 transition-colors cursor-pointer"
+                      >
                         <td className="py-2.5 px-3 font-bold">{toPersianDigits(jc.personnelCode)}</td>
                         <td className="py-2.5 px-3 font-bold text-slate-900">
                           {`${jc.firstName} ${jc.lastName}`.trim()}
@@ -3586,6 +4395,13 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(
         </div>
       )}
       </div>
+
+      {/* Interactive Drill-Down Details Modal */}
+      <DetailDrilldownModal
+        payload={drilldownPayload}
+        onClose={() => setDrilldownPayload(null)}
+        canExportExcel={canExport}
+      />
 
       {/* Section-Specific Print & PDF Modal */}
       <CeoPrintModal

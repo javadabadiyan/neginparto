@@ -33,7 +33,12 @@ import {
   Building2,
   UserCog,
   Calendar,
+  Eye,
+  ChevronLeft,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
+import { DetailDrilldownModal, DrilldownPayload } from './PageShell';
 import {
   Personnel,
   JobGroup,
@@ -87,6 +92,17 @@ interface SingleMetricTrendRow {
   avgM: number;
 }
 
+interface NormalizedMetricRecord {
+  personnelCode: string;
+  fullName: string;
+  department: string;
+  position: string;
+  roleTier: string;
+  submitter: string;
+  period: string;
+  amount: number;
+}
+
 interface SingleMetricDataset {
   domain: MetricDomainKey;
   title: string;
@@ -113,6 +129,9 @@ interface SingleMetricDataset {
   operatorTitleRows: SingleMetricGroupRow[];
   roleTierRows: SingleMetricGroupRow[];
   submitterRows: SingleMetricGroupRow[];
+  currItems: NormalizedMetricRecord[];
+  prevItems: NormalizedMetricRecord[];
+  allFilteredItems: NormalizedMetricRecord[];
 }
 
 const CHART_PALETTE = [
@@ -321,9 +340,11 @@ const CustomPersianTooltip: React.FC<any> = ({ active, payload, label, mode }) =
 
 interface SingleMetricAnalysisViewProps {
   dataset: SingleMetricDataset;
+  onInspectPayload: (payload: DrilldownPayload) => void;
 }
 
-const SingleMetricAnalysisView: React.FC<SingleMetricAnalysisViewProps> = ({ dataset }) => {
+const SingleMetricAnalysisView: React.FC<SingleMetricAnalysisViewProps> = ({ dataset, onInspectPayload }) => {
+  const [subView, setSubView] = useState<'trend' | 'units' | 'operators'>('trend');
   const [trendMode, setTrendMode] = useState<'total' | 'avg' | 'growth'>('total');
   const [unitMode, setUnitMode] = useState<'total' | 'avg' | 'growth'>('total');
   const [operatorLens, setOperatorLens] = useState<'titles' | 'roles' | 'submitters'>('titles');
@@ -337,16 +358,137 @@ const SingleMetricAnalysisView: React.FC<SingleMetricAnalysisViewProps> = ({ dat
 
   const trendChartData = useMemo(() => dataset.monthlyTrend, [dataset.monthlyTrend]);
 
+  const buildRecordsModal = (
+    title: string,
+    subtitle: string,
+    currList: NormalizedMetricRecord[],
+    prevList: NormalizedMetricRecord[],
+    sheetName: string
+  ) => {
+    const prevByCode = new Map<string, number>();
+    prevList.forEach((p) => {
+      const code = p.personnelCode || p.fullName;
+      prevByCode.set(code, (prevByCode.get(code) || 0) + p.amount);
+    });
+    const sumCurr = currList.reduce((s, r) => s + r.amount, 0);
+    const sumPrev = prevList.reduce((s, r) => s + r.amount, 0);
+    const avgCurr = currList.length > 0 ? Math.round(sumCurr / currList.length) : 0;
+
+    onInspectPayload({
+      title,
+      subtitle,
+      excelSheetName: sheetName,
+      excelFileName: `${sheetName}.xlsx`,
+      summaryStats: [
+        { label: `مجموع ${dataset.title}`, value: formatRial(sumCurr), tone: 'indigo' },
+        { label: `تعداد ${dataset.recordUnitLabel}`, value: `${toPersianDigits(currList.length)} نفر`, tone: 'neutral' },
+        { label: 'میانگین سرانه', value: formatRial(avgCurr), tone: 'emerald' },
+        {
+          label: 'دوره قبل / اختلاف',
+          value: dataset.hasPrev ? formatRial(sumCurr - sumPrev) : 'دوره پایه',
+          tone: sumCurr - sumPrev >= 0 ? 'emerald' : 'rose',
+        },
+      ],
+      columns: [
+        { key: 'code', label: 'کد پرسنلی', isNumeric: true },
+        { key: 'name', label: 'نام و نام خانوادگی', highlight: true },
+        { key: 'dept', label: 'واحد سازمانی' },
+        { key: 'pos', label: 'پست / رده' },
+        { key: 'curr', label: `${dataset.title} دوره جاری`, isNumeric: true, highlight: true },
+        { key: 'prev', label: `${dataset.title} دوره قبل`, isNumeric: true },
+        { key: 'diff', label: 'تغییر ریالی', isNumeric: true },
+      ],
+      rows: [...currList]
+        .sort((a, b) => b.amount - a.amount)
+        .map((r) => {
+          const prevAmt = prevByCode.get(r.personnelCode || r.fullName) || 0;
+          const d = r.amount - prevAmt;
+          return {
+            code: r.personnelCode || '—',
+            name: r.fullName || '—',
+            dept: r.department,
+            pos: `${r.position} (${r.roleTier})`,
+            curr: formatRial(r.amount),
+            prev: dataset.hasPrev ? formatRial(prevAmt) : '—',
+            diff: dataset.hasPrev ? `${d > 0 ? '+' : ''}${formatRial(d)}` : '—',
+          };
+        }),
+    });
+  };
+
+  const inspectTrendPeriod = (period: string) => {
+    const periodItems = dataset.allFilteredItems.filter((item) => item.period === period);
+    const label = getPeriodLabel(period);
+    const idx = dataset.monthlyTrend.findIndex((t) => t.period === period);
+    const prevPeriodKey = idx > 0 ? dataset.monthlyTrend[idx - 1].period : '';
+    const prevPeriodItems = prevPeriodKey
+      ? dataset.allFilteredItems.filter((item) => item.period === prevPeriodKey)
+      : [];
+    buildRecordsModal(
+      `جزئیات ${dataset.title} — دوره ${label}`,
+      `${toPersianDigits(periodItems.length)} رکورد ثبت‌شده در ماه انتخابی`,
+      periodItems,
+      prevPeriodItems,
+      `${dataset.title}_${period}`
+    );
+  };
+
+  const inspectUnit = (unitKey: string) => {
+    const currU = dataset.currItems.filter((i) => i.department === unitKey);
+    const prevU = dataset.prevItems.filter((i) => i.department === unitKey);
+    buildRecordsModal(
+      `جزئیات ${dataset.title} — واحد «${unitKey}»`,
+      `دوره مبنا: ${dataset.activePeriod ? getPeriodLabel(dataset.activePeriod) : '—'}`,
+      currU,
+      prevU,
+      `${dataset.title}_واحد`
+    );
+  };
+
+  const inspectOperatorGroup = (groupKey: string) => {
+    const matcher = (i: NormalizedMetricRecord) =>
+      operatorLens === 'titles'
+        ? i.roleTier === 'اپراتور' && i.position === groupKey
+        : operatorLens === 'roles'
+        ? i.roleTier === groupKey
+        : i.submitter === groupKey;
+
+    const currO = dataset.currItems.filter(matcher);
+    const prevO = dataset.prevItems.filter(matcher);
+    buildRecordsModal(
+      `جزئیات ${dataset.title} — ${groupKey}`,
+      `مقایسه پرسنل این رده/اپراتور با دوره قبل`,
+      currO,
+      prevO,
+      `${dataset.title}_اپراتور`
+    );
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Section Hero Banner Notice / 4 Dedicated Single-Metric KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+    <div className="space-y-4 sm:space-y-5">
+      {/* 4 Dedicated Single-Metric Clickable KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <button
+          type="button"
+          onClick={() =>
+            buildRecordsModal(
+              `تمام رکوردهای ${dataset.title}`,
+              `دوره ${dataset.activePeriod ? getPeriodLabel(dataset.activePeriod) : '—'}`,
+              dataset.currItems,
+              dataset.prevItems,
+              `کل_${dataset.title}`
+            )
+          }
+          className="text-right bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-2 interactive-drilldown cursor-pointer"
+        >
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>مجموع {dataset.title}</span>
-            <Wallet className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600">
+              <Eye className="w-3.5 h-3.5" />
+              جزئیات
+            </span>
           </div>
-          <div className="text-xl font-extrabold text-slate-900 tabular-nums persian-num">
+          <div className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums persian-num">
             {formatRial(dataset.currTotal)}
           </div>
           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 persian-num">
@@ -360,14 +502,26 @@ const SingleMetricAnalysisView: React.FC<SingleMetricAnalysisViewProps> = ({ dat
               ? `دوره قبل: ${formatRial(dataset.prevTotal)}`
               : dataset.extraNote || 'نخستین دوره ثبت‌شده'}
           </div>
-        </div>
+        </button>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+        <button
+          type="button"
+          onClick={() =>
+            buildRecordsModal(
+              `تحلیل سرانه نفرات — ${dataset.title}`,
+              `مرتب‌شده از بیشترین مبلغ فردی در دوره ${dataset.activePeriod ? getPeriodLabel(dataset.activePeriod) : '—'}`,
+              dataset.currItems,
+              dataset.prevItems,
+              `سرانه_${dataset.title}`
+            )
+          }
+          className="text-right bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-2 interactive-drilldown cursor-pointer"
+        >
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>میانگین سرانه {dataset.title}</span>
             <BarChart3 className="w-4 h-4 shrink-0" style={{ color: dataset.secondaryHex }} />
           </div>
-          <div className="text-xl font-extrabold text-slate-900 tabular-nums persian-num">
+          <div className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums persian-num">
             {formatRial(dataset.currAvg)}
           </div>
           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 persian-num">
@@ -379,9 +533,21 @@ const SingleMetricAnalysisView: React.FC<SingleMetricAnalysisViewProps> = ({ dat
               ? `میانگین دوره قبل: ${formatRial(dataset.prevAvg)}`
               : 'مبنای محاسبه سرانه هر فرد'}
           </div>
-        </div>
+        </button>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+        <button
+          type="button"
+          onClick={() =>
+            buildRecordsModal(
+              `مقایسه افزایش و کاهش فردی ${dataset.title}`,
+              `دوره جاری در برابر ${dataset.prevPeriod ? getPeriodLabel(dataset.prevPeriod) : 'دوره پایه'}`,
+              dataset.currItems,
+              dataset.prevItems,
+              `تغییرات_${dataset.title}`
+            )
+          }
+          className="text-right bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-2 interactive-drilldown cursor-pointer"
+        >
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>میزان افزایش / کاهش ماهانه</span>
             {dataset.diff >= 0 ? (
@@ -391,7 +557,7 @@ const SingleMetricAnalysisView: React.FC<SingleMetricAnalysisViewProps> = ({ dat
             )}
           </div>
           <div
-            className={`text-xl font-extrabold tabular-nums persian-num ${
+            className={`text-lg sm:text-xl font-extrabold tabular-nums persian-num ${
               !dataset.hasPrev
                 ? 'text-slate-800'
                 : dataset.diff >= 0
@@ -413,9 +579,14 @@ const SingleMetricAnalysisView: React.FC<SingleMetricAnalysisViewProps> = ({ dat
             {dataset.activePeriod ? `دوره جاری: ${getPeriodLabel(dataset.activePeriod)}` : 'بدون دوره انتخابی'}
             {dataset.prevPeriod ? ` · قبل: ${getPeriodLabel(dataset.prevPeriod)}` : ''}
           </div>
-        </div>
+        </button>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+        <button
+          type="button"
+          disabled={!dataset.topUnit}
+          onClick={() => dataset.topUnit && inspectUnit(dataset.topUnit.key)}
+          className="text-right bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-2 interactive-drilldown cursor-pointer disabled:opacity-60 disabled:cursor-default"
+        >
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span>بیشترین واحد در {dataset.title}</span>
             <Building2 className="w-4 h-4 text-slate-600 shrink-0" />
@@ -441,528 +612,623 @@ const SingleMetricAnalysisView: React.FC<SingleMetricAnalysisViewProps> = ({ dat
               ? `میانگین واحد: ${formatRial(dataset.topUnit.currAvg)}`
               : 'داده‌ای ثبت نشده است'}
           </div>
-        </div>
+        </button>
       </div>
 
-      {/* 1. Dedicated Monthly Trend (Single Metric Only) */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
-              نمودار روند ماهانه {dataset.title} (بررسی کاهش، افزایش و میانگین)
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">{dataset.subtitle}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print shrink-0">
-            <button
-              type="button"
-              onClick={() => setTrendMode('total')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                trendMode === 'total' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              مجموع ماهانه (م.ر)
-            </button>
-            <button
-              type="button"
-              onClick={() => setTrendMode('avg')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                trendMode === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              میانگین سرانه (م.ر)
-            </button>
-            <button
-              type="button"
-              onClick={() => setTrendMode('growth')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                trendMode === 'growth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              درصد افزایش / کاهش (٪)
-            </button>
-          </div>
-        </div>
+      {/* Focused Sub-Navigation: eliminates multi-screen clutter by showing one crisp lens at a time */}
+      <div className="bg-white px-3 py-2 rounded-2xl border border-slate-200 flex items-center gap-1.5 overflow-x-auto no-scrollbar no-print">
+        <button
+          type="button"
+          onClick={() => setSubView('trend')}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
+            subView === 'trend'
+              ? 'bg-slate-900 text-white'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          <span>روند ماهانه و تغییرات ({toPersianDigits(dataset.monthlyTrend.length)})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubView('units')}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
+            subView === 'units'
+              ? 'bg-slate-900 text-white'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Building2 className="w-3.5 h-3.5" />
+          <span>تفکیک واحدهای سازمانی ({toPersianDigits(dataset.unitRows.length)})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubView('operators')}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
+            subView === 'operators'
+              ? 'bg-slate-900 text-white'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <UserCog className="w-3.5 h-3.5" />
+          <span>اپراتورها و رده‌های سازمانی</span>
+        </button>
+      </div>
 
-        <div className="h-72 w-full min-w-0" dir="ltr">
-          {trendChartData.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={trendChartData} margin={{ top: 10, right: 16, left: 4, bottom: 16 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis
-                  dataKey="periodLabel"
-                  tick={{ fill: '#334155', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v) => toPersianDigits(v)}
-                />
-                <Tooltip
-                  content={
-                    <CustomPersianTooltip mode={trendMode === 'growth' ? 'percent' : 'million'} />
-                  }
-                />
-                <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                {trendMode === 'total' && (
-                  <>
+      {/* SUB-VIEW 1: Dedicated Monthly Trend */}
+      {subView === 'trend' && (
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
+                نمودار روند ماهانه {dataset.title} (برای جزئیات روی هر دوره کلیک کنید)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">{dataset.subtitle}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print shrink-0">
+              <button
+                type="button"
+                onClick={() => setTrendMode('total')}
+                className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  trendMode === 'total' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                مجموع ماهانه (م.ر)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTrendMode('avg')}
+                className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  trendMode === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                میانگین سرانه (م.ر)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTrendMode('growth')}
+                className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  trendMode === 'growth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                درصد تغییر (٪)
+              </button>
+            </div>
+          </div>
+
+          <div className="h-56 sm:h-64 lg:h-72 w-full min-w-0" dir="ltr">
+            {trendChartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={trendChartData} margin={{ top: 10, right: 16, left: 4, bottom: 16 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis
+                    dataKey="periodLabel"
+                    tick={{ fill: '#334155', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                    axisLine={{ stroke: '#cbd5e1' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => toPersianDigits(v)}
+                  />
+                  <Tooltip
+                    content={
+                      <CustomPersianTooltip mode={trendMode === 'growth' ? 'percent' : 'million'} />
+                    }
+                  />
+                  <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
+                  {trendMode === 'total' && (
+                    <>
+                      <Bar
+                        dataKey="totalM"
+                        name={`مجموع ${dataset.title} (م.ر)`}
+                        fill={dataset.accentHex}
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={42}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          const p = barData?.payload?.period ?? barData?.period;
+                          if (p) inspectTrendPeriod(p);
+                        }}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="avgM"
+                        name={`میانگین سرانه ${dataset.title} (م.ر)`}
+                        stroke="#d97706"
+                        strokeWidth={2.5}
+                        dot={{ r: 3.5 }}
+                      />
+                    </>
+                  )}
+                  {trendMode === 'avg' && (
                     <Bar
-                      dataKey="totalM"
-                      name={`مجموع ${dataset.title} (م.ر)`}
-                      fill={dataset.accentHex}
-                      radius={[6, 6, 0, 0]}
-                      maxBarSize={42}
-                    />
-                    <Line
-                      type="monotone"
                       dataKey="avgM"
                       name={`میانگین سرانه ${dataset.title} (م.ر)`}
-                      stroke="#d97706"
-                      strokeWidth={2.5}
-                      dot={{ r: 3.5 }}
+                      fill={dataset.secondaryHex}
+                      radius={[6, 6, 0, 0]}
+                      maxBarSize={44}
+                      className="cursor-pointer"
+                      onClick={(barData: any) => {
+                        const p = barData?.payload?.period ?? barData?.period;
+                        if (p) inspectTrendPeriod(p);
+                      }}
                     />
-                  </>
-                )}
-                {trendMode === 'avg' && (
-                  <Bar
-                    dataKey="avgM"
-                    name={`میانگین سرانه ${dataset.title} (م.ر)`}
-                    fill={dataset.secondaryHex}
-                    radius={[6, 6, 0, 0]}
-                    maxBarSize={44}
+                  )}
+                  {trendMode === 'growth' && (
+                    <Bar
+                      dataKey="growthPct"
+                      name={`درصد تغییر ماهانه ${dataset.title} (٪)`}
+                      radius={[6, 6, 0, 0]}
+                      maxBarSize={42}
+                      className="cursor-pointer"
+                      onClick={(barData: any) => {
+                        const p = barData?.payload?.period ?? barData?.period;
+                        if (p) inspectTrendPeriod(p);
+                      }}
+                    >
+                      {trendChartData.map((entry, idx) => (
+                        <Cell key={idx} fill={entry.growthPct >= 0 ? '#059669' : '#be123c'} />
+                      ))}
+                    </Bar>
+                  )}
+                </ComposedChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                هنوز داده‌ای در بخش «{dataset.title}» برای رسم نمودار روند ماهانه ثبت نشده است.
+              </div>
+            )}
+          </div>
+
+          {dataset.monthlyTrend.length > 0 && (
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-right text-xs min-w-[740px]">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
+                    <th className="py-2.5 px-3 text-center w-12">ردیف</th>
+                    <th className="py-2.5 px-3">دوره ماهانه</th>
+                    <th className="py-2.5 px-3 text-center">تعداد {dataset.recordUnitLabel}</th>
+                    <th className="py-2.5 px-3">مجموع {dataset.title} (ریال)</th>
+                    <th className="py-2.5 px-3">میانگین سرانه هر نفر (ریال)</th>
+                    <th className="py-2.5 px-3">تغییر ریالی نسبت به ماه قبل</th>
+                    <th className="py-2.5 px-3 text-center">درصد افزایش / کاهش</th>
+                    <th className="py-2.5 px-3 text-center w-16">جزئیات</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {dataset.monthlyTrend.map((row, idx) => (
+                    <tr
+                      key={row.period}
+                      onClick={() => inspectTrendPeriod(row.period)}
+                      className="hover:bg-indigo-50/40 cursor-pointer transition-colors"
+                    >
+                      <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">
+                        {toPersianDigits(idx + 1)}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap persian-num">
+                        {row.periodLabel}
+                      </td>
+                      <td className="py-2.5 px-3 text-center tabular-nums persian-num">
+                        {toPersianDigits(row.count)}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-slate-900 tabular-nums persian-num">
+                        {formatRial(row.total)}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">
+                        {formatRial(row.avg)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 font-semibold tabular-nums persian-num ${
+                          idx === 0 ? 'text-slate-400' : row.diff >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                        }`}
+                      >
+                        {idx === 0 ? '—' : `${row.diff > 0 ? '+' : ''}${formatRial(row.diff)}`}
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <GrowthBadgeText pct={row.growthPct} hasPrev={idx > 0} />
+                      </td>
+                      <td className="py-2.5 px-3 text-center text-indigo-600">
+                        <ChevronLeft className="w-4 h-4 inline" />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUB-VIEW 2: Unit-by-Unit Dedicated Breakdown */}
+      {subView === 'units' && (
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Building2 className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
+                آنالیز «{dataset.title}» بر اساس واحد سازمانی (کلیک برای مشاهده افراد)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5 persian-num">
+                مقایسه مجموع، میانگین سرانه و درصد کاهش/افزایش {dataset.title} در {toPersianDigits(dataset.unitRows.length)} واحد
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print shrink-0">
+              <button
+                type="button"
+                onClick={() => setUnitMode('total')}
+                className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  unitMode === 'total' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                مجموع واحد (م.ر)
+              </button>
+              <button
+                type="button"
+                onClick={() => setUnitMode('avg')}
+                className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  unitMode === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                میانگین سرانه واحد (م.ر)
+              </button>
+              <button
+                type="button"
+                onClick={() => setUnitMode('growth')}
+                className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  unitMode === 'growth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                }`}
+              >
+                درصد تغییر (٪)
+              </button>
+            </div>
+          </div>
+
+          <div className="h-56 sm:h-64 lg:h-72 w-full min-w-0" dir="ltr">
+            {dataset.unitRows.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={dataset.unitRows.slice(0, 12)} margin={{ top: 10, right: 16, left: 4, bottom: 24 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis
+                    dataKey="key"
+                    tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
+                    axisLine={{ stroke: '#cbd5e1' }}
+                    tickLine={false}
                   />
-                )}
-                {trendMode === 'growth' && (
+                  <YAxis
+                    tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => toPersianDigits(v)}
+                  />
+                  <Tooltip
+                    content={
+                      <CustomPersianTooltip mode={unitMode === 'growth' ? 'percent' : 'million'} />
+                    }
+                  />
                   <Bar
-                    dataKey="growthPct"
-                    name={`درصد تغییر ماهانه ${dataset.title} (٪)`}
+                    dataKey={unitMode === 'total' ? 'currTotalM' : unitMode === 'avg' ? 'currAvgM' : 'growthPct'}
+                    name={
+                      unitMode === 'total'
+                        ? `مجموع ${dataset.title} (م.ر)`
+                        : unitMode === 'avg'
+                        ? `میانگین سرانه ${dataset.title} (م.ر)`
+                        : `درصد تغییر ${dataset.title} (٪)`
+                    }
                     radius={[6, 6, 0, 0]}
                     maxBarSize={42}
+                    className="cursor-pointer"
+                    onClick={(barData: any) => {
+                      const k = barData?.payload?.key ?? barData?.key;
+                      if (k) inspectUnit(k);
+                    }}
                   >
-                    {trendChartData.map((entry, idx) => (
-                      <Cell key={idx} fill={entry.growthPct >= 0 ? '#059669' : '#be123c'} />
+                    {dataset.unitRows.slice(0, 12).map((entry, idx) => (
+                      <Cell
+                        key={idx}
+                        fill={
+                          unitMode === 'growth'
+                            ? entry.growthPct >= 0
+                              ? '#059669'
+                              : '#be123c'
+                            : unitMode === 'avg'
+                            ? dataset.secondaryHex
+                            : dataset.accentHex
+                        }
+                      />
                     ))}
                   </Bar>
-                )}
-              </ComposedChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-full flex items-center justify-center text-xs text-slate-400">
-              هنوز داده‌ای در بخش «{dataset.title}» برای رسم نمودار روند ماهانه ثبت نشده است.
-            </div>
-          )}
-        </div>
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                داده‌ای برای تفکیک واحدهای سازمانی در بخش «{dataset.title}» ثبت نشده است.
+              </div>
+            )}
+          </div>
 
-        {dataset.monthlyTrend.length > 0 && (
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-right text-xs min-w-[740px]">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                  <th className="py-2.5 px-3 text-center w-12">ردیف</th>
-                  <th className="py-2.5 px-3">دوره ماهانه</th>
-                  <th className="py-2.5 px-3 text-center">تعداد {dataset.recordUnitLabel}</th>
-                  <th className="py-2.5 px-3">مجموع {dataset.title} (ریال)</th>
-                  <th className="py-2.5 px-3">میانگین سرانه هر نفر (ریال)</th>
-                  <th className="py-2.5 px-3">تغییر ریالی نسبت به ماه قبل</th>
-                  <th className="py-2.5 px-3 text-center">درصد افزایش / کاهش</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {dataset.monthlyTrend.map((row, idx) => (
-                  <tr key={row.period} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">
-                      {toPersianDigits(idx + 1)}
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap persian-num">
-                      {row.periodLabel}
-                    </td>
-                    <td className="py-2.5 px-3 text-center tabular-nums persian-num">
-                      {toPersianDigits(row.count)}
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900 tabular-nums persian-num">
-                      {formatRial(row.total)}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">
-                      {formatRial(row.avg)}
-                    </td>
-                    <td
-                      className={`py-2.5 px-3 font-semibold tabular-nums persian-num ${
-                        idx === 0 ? 'text-slate-400' : row.diff >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                      }`}
-                    >
-                      {idx === 0 ? '—' : `${row.diff > 0 ? '+' : ''}${formatRial(row.diff)}`}
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <GrowthBadgeText pct={row.growthPct} hasPrev={idx > 0} />
-                    </td>
+          {dataset.unitRows.length > 0 && (
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-right text-xs min-w-[780px]">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
+                    <th className="py-2.5 px-3 text-center w-12">ردیف</th>
+                    <th className="py-2.5 px-3">واحد سازمانی</th>
+                    <th className="py-2.5 px-3 text-center">تعداد {dataset.recordUnitLabel}</th>
+                    <th className="py-2.5 px-3">جمع {dataset.title} (دوره جاری)</th>
+                    <th className="py-2.5 px-3">میانگین سرانه واحد</th>
+                    <th className="py-2.5 px-3">جمع دوره قبل</th>
+                    <th className="py-2.5 px-3">اختلاف ریالی</th>
+                    <th className="py-2.5 px-3 text-center">افزایش / کاهش</th>
+                    <th className="py-2.5 px-3 text-center w-16">جزئیات</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* 2. Unit-by-Unit Dedicated Breakdown (Single Metric Only) */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Building2 className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
-              آنالیز «{dataset.title}» بر اساس واحد سازمانی
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5 persian-num">
-              مقایسه مجموع، میانگین سرانه و درصد کاهش/افزایش {dataset.title} در {toPersianDigits(dataset.unitRows.length)} واحد
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print shrink-0">
-            <button
-              type="button"
-              onClick={() => setUnitMode('total')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                unitMode === 'total' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              مجموع واحد (م.ر)
-            </button>
-            <button
-              type="button"
-              onClick={() => setUnitMode('avg')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                unitMode === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              میانگین سرانه واحد (م.ر)
-            </button>
-            <button
-              type="button"
-              onClick={() => setUnitMode('growth')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                unitMode === 'growth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              درصد افزایش / کاهش (٪)
-            </button>
-          </div>
-        </div>
-
-        <div className="h-72 w-full min-w-0" dir="ltr">
-          {dataset.unitRows.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={dataset.unitRows.slice(0, 12)} margin={{ top: 10, right: 16, left: 4, bottom: 24 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis
-                  dataKey="key"
-                  tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v) => toPersianDigits(v)}
-                />
-                <Tooltip
-                  content={
-                    <CustomPersianTooltip mode={unitMode === 'growth' ? 'percent' : 'million'} />
-                  }
-                />
-                <Bar
-                  dataKey={unitMode === 'total' ? 'currTotalM' : unitMode === 'avg' ? 'currAvgM' : 'growthPct'}
-                  name={
-                    unitMode === 'total'
-                      ? `مجموع ${dataset.title} (م.ر)`
-                      : unitMode === 'avg'
-                      ? `میانگین سرانه ${dataset.title} (م.ر)`
-                      : `درصد تغییر ${dataset.title} (٪)`
-                  }
-                  radius={[6, 6, 0, 0]}
-                  maxBarSize={42}
-                >
-                  {dataset.unitRows.slice(0, 12).map((entry, idx) => (
-                    <Cell
-                      key={idx}
-                      fill={
-                        unitMode === 'growth'
-                          ? entry.growthPct >= 0
-                            ? '#059669'
-                            : '#be123c'
-                          : unitMode === 'avg'
-                          ? dataset.secondaryHex
-                          : dataset.accentHex
-                      }
-                    />
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {dataset.unitRows.map((u, idx) => (
+                    <tr
+                      key={u.key}
+                      onClick={() => inspectUnit(u.key)}
+                      className="hover:bg-indigo-50/40 cursor-pointer transition-colors"
+                    >
+                      <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">
+                        {toPersianDigits(idx + 1)}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">{u.key}</td>
+                      <td className="py-2.5 px-3 text-center tabular-nums persian-num">
+                        {toPersianDigits(u.count)}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-slate-900 tabular-nums persian-num">
+                        {formatRial(u.currTotal)}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">
+                        {formatRial(u.currAvg)}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600 tabular-nums persian-num">
+                        {dataset.hasPrev ? formatRial(u.prevTotal) : '—'}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 font-semibold tabular-nums persian-num ${
+                          !dataset.hasPrev
+                            ? 'text-slate-400'
+                            : u.diff >= 0
+                            ? 'text-emerald-700'
+                            : 'text-rose-700'
+                        }`}
+                      >
+                        {dataset.hasPrev ? `${u.diff > 0 ? '+' : ''}${formatRial(u.diff)}` : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <GrowthBadgeText pct={u.growthPct} hasPrev={dataset.hasPrev} />
+                      </td>
+                      <td className="py-2.5 px-3 text-center text-indigo-600">
+                        <ChevronLeft className="w-4 h-4 inline" />
+                      </td>
+                    </tr>
                   ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-full flex items-center justify-center text-xs text-slate-400">
-              داده‌ای برای تفکیک واحدهای سازمانی در بخش «{dataset.title}» ثبت نشده است.
+                </tbody>
+              </table>
             </div>
           )}
         </div>
+      )}
 
-        {dataset.unitRows.length > 0 && (
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-right text-xs min-w-[780px]">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                  <th className="py-2.5 px-3 text-center w-12">ردیف</th>
-                  <th className="py-2.5 px-3">واحد سازمانی</th>
-                  <th className="py-2.5 px-3 text-center">تعداد {dataset.recordUnitLabel}</th>
-                  <th className="py-2.5 px-3">جمع {dataset.title} (دوره جاری)</th>
-                  <th className="py-2.5 px-3">میانگین سرانه واحد</th>
-                  <th className="py-2.5 px-3">جمع دوره قبل</th>
-                  <th className="py-2.5 px-3">اختلاف ریالی</th>
-                  <th className="py-2.5 px-3 text-center">افزایش / کاهش</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {dataset.unitRows.map((u, idx) => (
-                  <tr key={u.key} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">
-                      {toPersianDigits(idx + 1)}
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">{u.key}</td>
-                    <td className="py-2.5 px-3 text-center tabular-nums persian-num">
-                      {toPersianDigits(u.count)}
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900 tabular-nums persian-num">
-                      {formatRial(u.currTotal)}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">
-                      {formatRial(u.currAvg)}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-600 tabular-nums persian-num">
-                      {dataset.hasPrev ? formatRial(u.prevTotal) : '—'}
-                    </td>
-                    <td
-                      className={`py-2.5 px-3 font-semibold tabular-nums persian-num ${
-                        !dataset.hasPrev
-                          ? 'text-slate-400'
-                          : u.diff >= 0
-                          ? 'text-emerald-700'
-                          : 'text-rose-700'
-                      }`}
-                    >
-                      {dataset.hasPrev ? `${u.diff > 0 ? '+' : ''}${formatRial(u.diff)}` : '—'}
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <GrowthBadgeText pct={u.growthPct} hasPrev={dataset.hasPrev} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* 3. Operator-Level Dedicated Breakdown (Single Metric Only) */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <UserCog className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
-              آنالیز «{dataset.title}» بر اساس اپراتور
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              بررسی تخصصی عناوین اپراتوری، رده‌های شغلی و اپراتورهای ثبت/تأییدکننده سامانه فقط برای شاخص {dataset.title}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 no-print">
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px]">
-              <button
-                type="button"
-                onClick={() => setOperatorLens('titles')}
-                className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  operatorLens === 'titles' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                }`}
-              >
-                عناوین اپراتوری ({toPersianDigits(dataset.operatorTitleRows.length)})
-              </button>
-              <button
-                type="button"
-                onClick={() => setOperatorLens('roles')}
-                className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  operatorLens === 'roles' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                }`}
-              >
-                رده‌های سازمانی
-              </button>
-              <button
-                type="button"
-                onClick={() => setOperatorLens('submitters')}
-                className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  operatorLens === 'submitters' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                }`}
-              >
-                اپراتور ثبت‌کننده ({toPersianDigits(dataset.submitterRows.length)})
-              </button>
+      {/* SUB-VIEW 3: Operator-Level Dedicated Breakdown */}
+      {subView === 'operators' && (
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <UserCog className="w-4 h-4 shrink-0" style={{ color: dataset.accentHex }} />
+                آنالیز «{dataset.title}» بر اساس اپراتور (کلیک برای جزئیات نفرات)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                بررسی تخصصی عناوین اپراتوری، رده‌های شغلی و اپراتورهای ثبت/تأییدکننده سامانه فقط برای شاخص {dataset.title}
+              </p>
             </div>
 
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px]">
-              <button
-                type="button"
-                onClick={() => setOperatorMode('total')}
-                className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  operatorMode === 'total' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                }`}
-              >
-                جمع
-              </button>
-              <button
-                type="button"
-                onClick={() => setOperatorMode('avg')}
-                className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  operatorMode === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                }`}
-              >
-                میانگین
-              </button>
-              <button
-                type="button"
-                onClick={() => setOperatorMode('growth')}
-                className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  operatorMode === 'growth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                }`}
-              >
-                رشد/کاهش ٪
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="h-72 w-full min-w-0" dir="ltr">
-          {activeOperatorRows.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={activeOperatorRows.slice(0, 12)} margin={{ top: 10, right: 16, left: 4, bottom: 24 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis
-                  dataKey="key"
-                  tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
-                  axisLine={{ stroke: '#cbd5e1' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v) => toPersianDigits(v)}
-                />
-                <Tooltip
-                  content={
-                    <CustomPersianTooltip mode={operatorMode === 'growth' ? 'percent' : 'million'} />
-                  }
-                />
-                <Bar
-                  dataKey={
-                    operatorMode === 'total' ? 'currTotalM' : operatorMode === 'avg' ? 'currAvgM' : 'growthPct'
-                  }
-                  name={
-                    operatorMode === 'total'
-                      ? `مجموع ${dataset.title} (م.ر)`
-                      : operatorMode === 'avg'
-                      ? `میانگین سرانه ${dataset.title} (م.ر)`
-                      : `درصد تغییر ${dataset.title} (٪)`
-                  }
-                  radius={[6, 6, 0, 0]}
-                  maxBarSize={42}
+            <div className="flex flex-wrap items-center gap-2 no-print">
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] overflow-x-auto max-w-full">
+                <button
+                  type="button"
+                  onClick={() => setOperatorLens('titles')}
+                  className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    operatorLens === 'titles' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                  }`}
                 >
-                  {activeOperatorRows.slice(0, 12).map((entry, idx) => (
-                    <Cell
-                      key={idx}
-                      fill={
-                        operatorMode === 'growth'
-                          ? entry.growthPct >= 0
-                            ? '#059669'
-                            : '#be123c'
-                          : operatorMode === 'avg'
-                          ? dataset.secondaryHex
-                          : dataset.accentHex
-                      }
-                    />
+                  عناوین اپراتوری ({toPersianDigits(dataset.operatorTitleRows.length)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOperatorLens('roles')}
+                  className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    operatorLens === 'roles' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                  }`}
+                >
+                  رده‌های سازمانی
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOperatorLens('submitters')}
+                  className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    operatorLens === 'submitters' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                  }`}
+                >
+                  اپراتور ثبت‌کننده ({toPersianDigits(dataset.submitterRows.length)})
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setOperatorMode('total')}
+                  className={`px-2 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    operatorMode === 'total' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                  }`}
+                >
+                  جمع
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOperatorMode('avg')}
+                  className={`px-2 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    operatorMode === 'avg' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                  }`}
+                >
+                  میانگین
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOperatorMode('growth')}
+                  className={`px-2 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    operatorMode === 'growth' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                  }`}
+                >
+                  رشد/کاهش ٪
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="h-56 sm:h-64 lg:h-72 w-full min-w-0" dir="ltr">
+            {activeOperatorRows.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={activeOperatorRows.slice(0, 12)} margin={{ top: 10, right: 16, left: 4, bottom: 24 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis
+                    dataKey="key"
+                    tick={{ fill: '#334155', fontSize: 10, fontFamily: 'Vazirmatn' }}
+                    axisLine={{ stroke: '#cbd5e1' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => toPersianDigits(v)}
+                  />
+                  <Tooltip
+                    content={
+                      <CustomPersianTooltip mode={operatorMode === 'growth' ? 'percent' : 'million'} />
+                    }
+                  />
+                  <Bar
+                    dataKey={
+                      operatorMode === 'total' ? 'currTotalM' : operatorMode === 'avg' ? 'currAvgM' : 'growthPct'
+                    }
+                    name={
+                      operatorMode === 'total'
+                        ? `مجموع ${dataset.title} (م.ر)`
+                        : operatorMode === 'avg'
+                        ? `میانگین سرانه ${dataset.title} (م.ر)`
+                        : `درصد تغییر ${dataset.title} (٪)`
+                    }
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={42}
+                    className="cursor-pointer"
+                    onClick={(barData: any) => {
+                      const k = barData?.payload?.key ?? barData?.key;
+                      if (k) inspectOperatorGroup(k);
+                    }}
+                  >
+                    {activeOperatorRows.slice(0, 12).map((entry, idx) => (
+                      <Cell
+                        key={idx}
+                        fill={
+                          operatorMode === 'growth'
+                            ? entry.growthPct >= 0
+                              ? '#059669'
+                              : '#be123c'
+                            : operatorMode === 'avg'
+                            ? dataset.secondaryHex
+                            : dataset.accentHex
+                        }
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                {operatorLens === 'titles'
+                  ? 'در دوره فعلی پستی با عنوان شغلی «اپراتور» یافت نشد؛ تب «رده‌های سازمانی» یا «اپراتور ثبت‌کننده» را بررسی کنید.'
+                  : 'داده‌ای در این دسته‌بندی یافت نشد.'}
+              </div>
+            )}
+          </div>
+
+          {activeOperatorRows.length > 0 && (
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-right text-xs min-w-[780px]">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
+                    <th className="py-2.5 px-3 text-center w-12">ردیف</th>
+                    <th className="py-2.5 px-3">
+                      {operatorLens === 'titles'
+                        ? 'عنوان شغل / پست اپراتوری'
+                        : operatorLens === 'roles'
+                        ? 'رده سازمانی'
+                        : 'اپراتور ثبت / تأییدکننده'}
+                    </th>
+                    <th className="py-2.5 px-3 text-center">تعداد {dataset.recordUnitLabel}</th>
+                    <th className="py-2.5 px-3">جمع {dataset.title} (جاری)</th>
+                    <th className="py-2.5 px-3">میانگین سرانه</th>
+                    <th className="py-2.5 px-3">جمع دوره قبل</th>
+                    <th className="py-2.5 px-3">اختلاف ریالی</th>
+                    <th className="py-2.5 px-3 text-center">افزایش / کاهش</th>
+                    <th className="py-2.5 px-3 text-center w-16">جزئیات</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {activeOperatorRows.map((row, idx) => (
+                    <tr
+                      key={row.key}
+                      onClick={() => inspectOperatorGroup(row.key)}
+                      className="hover:bg-indigo-50/40 cursor-pointer transition-colors"
+                    >
+                      <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">
+                        {toPersianDigits(idx + 1)}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">{row.key}</td>
+                      <td className="py-2.5 px-3 text-center tabular-nums persian-num">
+                        {toPersianDigits(row.count)}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-slate-900 tabular-nums persian-num">
+                        {formatRial(row.currTotal)}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">
+                        {formatRial(row.currAvg)}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600 tabular-nums persian-num">
+                        {dataset.hasPrev ? formatRial(row.prevTotal) : '—'}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 font-semibold tabular-nums persian-num ${
+                          !dataset.hasPrev
+                            ? 'text-slate-400'
+                            : row.diff >= 0
+                            ? 'text-emerald-700'
+                            : 'text-rose-700'
+                        }`}
+                      >
+                        {dataset.hasPrev ? `${row.diff > 0 ? '+' : ''}${formatRial(row.diff)}` : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <GrowthBadgeText pct={row.growthPct} hasPrev={dataset.hasPrev} />
+                      </td>
+                      <td className="py-2.5 px-3 text-center text-indigo-600">
+                        <ChevronLeft className="w-4 h-4 inline" />
+                      </td>
+                    </tr>
                   ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-full flex items-center justify-center text-xs text-slate-400">
-              {operatorLens === 'titles'
-                ? 'در دوره فعلی پستی با عنوان شغلی «اپراتور» یافت نشد؛ تب «رده‌های سازمانی» یا «اپراتور ثبت‌کننده» را بررسی کنید.'
-                : 'داده‌ای در این دسته‌بندی یافت نشد.'}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
-
-        {activeOperatorRows.length > 0 && (
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-right text-xs min-w-[780px]">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                  <th className="py-2.5 px-3 text-center w-12">ردیف</th>
-                  <th className="py-2.5 px-3">
-                    {operatorLens === 'titles'
-                      ? 'عنوان شغل / پست اپراتوری'
-                      : operatorLens === 'roles'
-                      ? 'رده سازمانی'
-                      : 'اپراتور ثبت / تأییدکننده'}
-                  </th>
-                  <th className="py-2.5 px-3 text-center">تعداد {dataset.recordUnitLabel}</th>
-                  <th className="py-2.5 px-3">جمع {dataset.title} (جاری)</th>
-                  <th className="py-2.5 px-3">میانگین سرانه</th>
-                  <th className="py-2.5 px-3">جمع دوره قبل</th>
-                  <th className="py-2.5 px-3">اختلاف ریالی</th>
-                  <th className="py-2.5 px-3 text-center">افزایش / کاهش</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {activeOperatorRows.map((row, idx) => (
-                  <tr key={row.key} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-3 text-center text-slate-500 tabular-nums persian-num">
-                      {toPersianDigits(idx + 1)}
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">{row.key}</td>
-                    <td className="py-2.5 px-3 text-center tabular-nums persian-num">
-                      {toPersianDigits(row.count)}
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900 tabular-nums persian-num">
-                      {formatRial(row.currTotal)}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-700 tabular-nums persian-num">
-                      {formatRial(row.currAvg)}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-600 tabular-nums persian-num">
-                      {dataset.hasPrev ? formatRial(row.prevTotal) : '—'}
-                    </td>
-                    <td
-                      className={`py-2.5 px-3 font-semibold tabular-nums persian-num ${
-                        !dataset.hasPrev
-                          ? 'text-slate-400'
-                          : row.diff >= 0
-                          ? 'text-emerald-700'
-                          : 'text-rose-700'
-                      }`}
-                    >
-                      {dataset.hasPrev ? `${row.diff > 0 ? '+' : ''}${formatRial(row.diff)}` : '—'}
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <GrowthBadgeText pct={row.growthPct} hasPrev={dataset.hasPrev} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 };
@@ -982,6 +1248,9 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
 
   // 4 strictly separated modules — zero mixing between Benefits, Karaneh, and Net Pay
   const [sectionView, setSectionView] = useState<SectionTab>('benefits');
+  const [workforceSubTab, setWorkforceSubTab] = useState<'jobgroups' | 'commitments'>('jobgroups');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [drilldownPayload, setDrilldownPayload] = useState<DrilldownPayload | null>(null);
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [employmentFilter, setEmploymentFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -1193,6 +1462,20 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
       getAmount
     );
 
+    const normalizePayrollRecord = (r: PayrollRecord): NormalizedMetricRecord => {
+      const matchedP = personnelLookup.byCode.get(String(r.personnelCode || '').trim());
+      return {
+        personnelCode: r.personnelCode || '',
+        fullName: r.fullName || matchedP?.fullName || '—',
+        department: (r.department || matchedP?.department || r.workLocation || 'سایر واحدها').trim(),
+        position: (r.position || r.jobTitle || 'سایر').trim(),
+        roleTier: classifyPayrollRoleTier(r.position, r.jobTitle),
+        submitter: (r.updatedByName || r.updatedByUsername || 'ثبت اکسل / سامانه').trim(),
+        period: r.period || '',
+        amount: Number(getAmount(r) || 0),
+      };
+    };
+
     const monthlyTrend = buildSingleMetricTrend(filteredPayrollAll, (r) => r.period, getAmount);
 
     return {
@@ -1224,6 +1507,9 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
       operatorTitleRows,
       roleTierRows,
       submitterRows,
+      currItems: currPayrollRecords.map(normalizePayrollRecord),
+      prevItems: prevPayrollRecords.map(normalizePayrollRecord),
+      allFilteredItems: filteredPayrollAll.map(normalizePayrollRecord),
     };
   };
 
@@ -1297,6 +1583,22 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
       getKarAmount
     );
 
+    const normalizeKaranehRecord = (k: KaranehRecord): NormalizedMetricRecord => {
+      const matchedP =
+        personnelLookup.byId.get(k.personnelId) ||
+        personnelLookup.byCode.get(String(k.personnelCode || '').trim());
+      return {
+        personnelCode: k.personnelCode || matchedP?.personnelCode || '',
+        fullName: k.fullName || matchedP?.fullName || '—',
+        department: getKarDept(k),
+        position: getKarOpTitle(k),
+        roleTier: getKarRoleTier(k),
+        submitter: (k.submittedByName || k.updatedByName || k.createdByName || k.updatedByUsername || 'ثبت کارانه واحد').trim(),
+        period: k.period || '',
+        amount: getKarAmount(k),
+      };
+    };
+
     const monthlyTrend = buildSingleMetricTrend(filteredKaranehAll, (k) => k.period, getKarAmount);
 
     return {
@@ -1325,6 +1627,9 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
       operatorTitleRows,
       roleTierRows,
       submitterRows,
+      currItems: currKaranehRecords.map(normalizeKaranehRecord),
+      prevItems: prevKaranehRecords.map(normalizeKaranehRecord),
+      allFilteredItems: filteredKaranehAll.map(normalizeKaranehRecord),
     };
   }, [currKaranehRecords, prevKaranehRecords, filteredKaranehAll, activeKaranehPeriod, prevKaranehPeriod, personnelLookup]);
 
@@ -1927,28 +2232,115 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const inspectPersonnelList = (title: string, subtitle: string, list: Personnel[], sheetName: string) => {
+    const sumBase = list.reduce((s, p) => s + Number(p.baseSalary || 0), 0);
+    setDrilldownPayload({
+      title,
+      subtitle,
+      excelSheetName: sheetName,
+      excelFileName: `${sheetName}.xlsx`,
+      summaryStats: [
+        { label: 'تعداد نفرات', value: `${toPersianDigits(list.length)} نفر`, tone: 'indigo' },
+        { label: 'شاغل فعال', value: `${toPersianDigits(list.filter((p) => p.status === 'فعال').length)} نفر`, tone: 'emerald' },
+        { label: 'جمع حقوق پایه', value: formatRial(sumBase), tone: 'amber' },
+        { label: 'دارای مدارک هویتی', value: `${toPersianDigits(list.filter((p) => Boolean(p.documents?.nationalCardImage)).length)} نفر`, tone: 'neutral' },
+      ],
+      columns: [
+        { key: 'code', label: 'کد پرسنلی', isNumeric: true },
+        { key: 'name', label: 'نام و نام خانوادگی', highlight: true },
+        { key: 'dept', label: 'واحد سازمانی' },
+        { key: 'pos', label: 'پست / سمت' },
+        { key: 'emp', label: 'نوع استخدام' },
+        { key: 'salary', label: 'حقوق پایه کارگزینی', isNumeric: true },
+        { key: 'status', label: 'وضعیت' },
+      ],
+      rows: list.map((p) => ({
+        code: p.personnelCode || '—',
+        name: p.fullName || '—',
+        dept: p.department || '—',
+        pos: p.position || p.jobTitle || '—',
+        emp: p.employmentType || '—',
+        salary: formatRial(p.baseSalary || 0),
+        status: p.status || '—',
+      })),
+    });
+  };
+
+  const inspectJobGroup = (groupCode: string) => {
+    const classificationByCode = new Map<string, JobClassificationRecord>();
+    jobClassifications.forEach((jc) => {
+      if (jc.personnelCode) classificationByCode.set(String(jc.personnelCode).trim(), jc);
+    });
+    const matched = filteredPersonnel.filter((p) => {
+      const matchedJg = jobGroups.find((g) => g.id === p.jobGroupId);
+      const jc = classificationByCode.get(String(p.personnelCode || '').trim());
+      const resolved = matchedJg ? matchedJg.code : (jc?.jobGroup || p.jobGroupName || 'تعیین نشده').trim();
+      return resolved === groupCode;
+    });
+    inspectPersonnelList(
+      `پرسنل گروه شغلی «${groupCode}»`,
+      `توزیع نیروی انسانی و حقوق پایه در این گروه شغلی`,
+      matched,
+      `گروه_${groupCode}`
+    );
+  };
+
+  const inspectCommitments = (title: string, list: PersonnelCommitment[], sheetName: string) => {
+    const totalAmt = list.reduce((s, c) => s + Number(c.amount || 0), 0);
+    const totalMax = list.reduce((s, c) => s + Number(c.maxAllowedAmount || c.amount || 0), 0);
+    setDrilldownPayload({
+      title,
+      subtitle: `${toPersianDigits(list.length)} فقره سند تعهد و تضمین`,
+      excelSheetName: sheetName,
+      excelFileName: `${sheetName}.xlsx`,
+      summaryStats: [
+        { label: 'تعداد اسناد', value: `${toPersianDigits(list.length)} فقره`, tone: 'indigo' },
+        { label: 'مجموع مبلغ تعهد', value: formatRial(totalAmt), tone: 'amber' },
+        { label: 'سقف مجاز کل', value: formatRial(totalMax), tone: 'emerald' },
+        { label: 'بایگانی‌شده', value: `${toPersianDigits(list.filter((c) => c.isArchived).length)} فقره`, tone: 'neutral' },
+      ],
+      columns: [
+        { key: 'code', label: 'کد پرسنلی', isNumeric: true },
+        { key: 'name', label: 'نام و نام خانوادگی', highlight: true },
+        { key: 'type', label: 'نوع تعهد / تضمین' },
+        { key: 'amount', label: 'مبلغ تعهد (ریال)', isNumeric: true, highlight: true },
+        { key: 'max', label: 'سقف مجاز (ریال)', isNumeric: true },
+        { key: 'status', label: 'وضعیت' },
+      ],
+      rows: list.map((c) => ({
+        code: c.personnelCode || '—',
+        name: c.personnelName || '—',
+        type: c.commitmentType || '—',
+        amount: formatRial(c.amount || 0),
+        max: formatRial(c.maxAllowedAmount || c.amount || 0),
+        status: c.status || '—',
+      })),
+    });
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Header & Separated Module Tabs */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4 no-print">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Unified Header, 4 Separated Domain Tabs & Responsive Filters */}
+      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-3.5 no-print">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <BarChart3 className="w-5 h-5 text-indigo-600 shrink-0" />
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">
                 داشبورد گزارش‌گیری هوشمند پرسنل
               </h2>
             </div>
-            <p className="text-xs text-slate-500 mt-1 persian-num">
-              آنالیز کاملاً تفکیک‌شده جمع مزایا، کارانه، خالص پرداختی و وضعیت سرمایه انسانی بر اساس واحد و اپراتور · {filterSummaryText}
+            <p className="text-[11px] sm:text-xs text-slate-500 mt-1 persian-num">
+              آنالیز کاملاً تفکیک‌شده جمع مزایا، کارانه، خالص پرداختی و سرمایه انسانی · {filterSummaryText}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {canExport && (
               <button
+                type="button"
                 onClick={handleExportExcel}
-                className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4" />
                 <span>خروجی اکسل تفکیک‌شده</span>
@@ -1957,32 +2349,34 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
             {canPrint && (
               <>
                 <button
+                  type="button"
                   onClick={handlePrintReport}
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
                   <span>چاپ بخش فعال (A4)</span>
                 </button>
                 <button
+                  type="button"
                   onClick={handleDownloadHtml}
                   title="دانلود نسخه آماده چاپ مستقل برای زمانی که مرورگر پیش‌نمایش پرینت را محدود می‌کند"
-                  className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors border border-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors border border-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>فایل چاپی</span>
+                  <span className="hidden sm:inline">فایل چاپی</span>
                 </button>
               </>
             )}
           </div>
         </div>
 
-        {/* 4 Completely Separate Analytics Modules */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
-          <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl text-xs">
+        {/* 4 Completely Separate Analytics Domains + Mobile Filter Toggle */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2.5 border-t border-slate-100">
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl text-xs overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setSectionView('benefits')}
-              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
                 sectionView === 'benefits'
                   ? 'bg-emerald-600 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1993,7 +2387,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
             <button
               type="button"
               onClick={() => setSectionView('karaneh')}
-              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
                 sectionView === 'karaneh'
                   ? 'bg-sky-600 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -2004,7 +2398,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
             <button
               type="button"
               onClick={() => setSectionView('net')}
-              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
                 sectionView === 'net'
                   ? 'bg-indigo-600 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -2015,7 +2409,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
             <button
               type="button"
               onClick={() => setSectionView('workforce')}
-              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3.5 py-2 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
                 sectionView === 'workforce'
                   ? 'bg-slate-900 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -2024,10 +2418,26 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
               پرسنل، گروه‌های شغلی و تعهدات
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen((prev) => !prev)}
+            className="sm:hidden flex items-center justify-between gap-2 px-3 py-2 min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-indigo-600" />
+              فیلتر واحد، استخدام و دوره مبنا
+            </span>
+            {mobileFiltersOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
         </div>
 
-        {/* Contextual Interactive Filters */}
-        <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end text-xs">
+        {/* Contextual Interactive Filters (collapsible on phones, always open on sm+) */}
+        <div
+          className={`${
+            mobileFiltersOpen ? 'grid' : 'hidden sm:grid'
+          } pt-3 border-t border-slate-100 grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end text-xs`}
+        >
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">
               <Filter className="w-3 h-3 inline ml-1 text-indigo-600" />
@@ -2036,7 +2446,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
             <select
               value={deptFilter}
               onChange={(e) => setDeptFilter(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500"
+              className="w-full px-3 py-2 min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500"
             >
               <option value="all">همه واحدهای سازمانی</option>
               {departments.map((d) => (
@@ -2052,7 +2462,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
             <select
               value={employmentFilter}
               onChange={(e) => setEmploymentFilter(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500"
+              className="w-full px-3 py-2 min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500"
             >
               <option value="all">همه انواع استخدام</option>
               {employmentTypes.map((t) => (
@@ -2068,7 +2478,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500"
+              className="w-full px-3 py-2 min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500"
             >
               <option value="all">همه وضعیت‌ها</option>
               <option value="فعال">فعال</option>
@@ -2087,7 +2497,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
               <select
                 value={activeKaranehPeriod}
                 onChange={(e) => setSelectedKaranehPeriod(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-sky-500 persian-num"
+                className="w-full px-3 py-2 min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-sky-500 persian-num"
               >
                 {karanehPeriodsDesc.length === 0 ? (
                   <option value="">بدون داده کارانه</option>
@@ -2109,7 +2519,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
               <select
                 value={activePayrollPeriod}
                 onChange={(e) => setSelectedPayrollPeriod(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500 persian-num"
+                className="w-full px-3 py-2 min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:border-indigo-500 persian-num"
               >
                 {payrollPeriodsDesc.length === 0 ? (
                   <option value="">بدون داده حقوق</option>
@@ -2123,7 +2533,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
               </select>
             </div>
           ) : (
-            <div className="flex items-center h-[38px] px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600">
+            <div className="flex items-center min-h-[40px] px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600">
               <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -2137,8 +2547,9 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
           )}
 
           <button
+            type="button"
             onClick={handleResetFilters}
-            className="flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>بازنشانی فیلترها</span>
@@ -2149,25 +2560,42 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
       {/* ===================================================================== */}
       {/* 1. SEPARATE BENEFITS ANALYSIS                                         */}
       {/* ===================================================================== */}
-      {sectionView === 'benefits' && <SingleMetricAnalysisView key="benefits" dataset={benefitsDataset} />}
+      {sectionView === 'benefits' && (
+        <SingleMetricAnalysisView key="benefits" dataset={benefitsDataset} onInspectPayload={setDrilldownPayload} />
+      )}
 
       {/* ===================================================================== */}
       {/* 2. SEPARATE KARANEH ANALYSIS                                          */}
       {/* ===================================================================== */}
-      {sectionView === 'karaneh' && <SingleMetricAnalysisView key="karaneh" dataset={karanehDataset} />}
+      {sectionView === 'karaneh' && (
+        <SingleMetricAnalysisView key="karaneh" dataset={karanehDataset} onInspectPayload={setDrilldownPayload} />
+      )}
 
       {/* ===================================================================== */}
       {/* 3. SEPARATE NET PAY ANALYSIS                                          */}
       {/* ===================================================================== */}
-      {sectionView === 'net' && <SingleMetricAnalysisView key="net" dataset={netPayDataset} />}
+      {sectionView === 'net' && (
+        <SingleMetricAnalysisView key="net" dataset={netPayDataset} onInspectPayload={setDrilldownPayload} />
+      )}
 
       {/* ===================================================================== */}
       {/* 4. WORKFORCE, JOB GROUPS & COMMITMENTS ANALYTICS                      */}
       {/* ===================================================================== */}
       {sectionView === 'workforce' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+        <div className="space-y-4 sm:space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <button
+              type="button"
+              onClick={() =>
+                inspectPersonnelList(
+                  'لیست پرسنل در محدوده فیلتر',
+                  filterSummaryText,
+                  filteredPersonnel,
+                  'فهرست_پرسنل'
+                )
+              }
+              className="text-right bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-2 interactive-drilldown cursor-pointer"
+            >
               <div className="flex items-center justify-between text-slate-500 text-xs">
                 <span>نیروی انسانی در محدوده</span>
                 <Users className="w-4 h-4 text-indigo-600" />
@@ -2178,9 +2606,13 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
               <div className="text-[11px] text-slate-600 persian-num">
                 {toPersianDigits(activePersonnelCount)} فعال · {toPersianDigits(docsCompletedCount)} پرونده دارای مدارک هویتی
               </div>
-            </div>
+            </button>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+            <button
+              type="button"
+              onClick={() => dominantGroup && inspectJobGroup(dominantGroup.code)}
+              className="text-right bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-2 interactive-drilldown cursor-pointer"
+            >
               <div className="flex items-center justify-between text-slate-500 text-xs">
                 <span>گروه‌های شغلی فعال</span>
                 <Award className="w-4 h-4 text-violet-600" />
@@ -2192,9 +2624,15 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
               <div className="text-[11px] text-slate-600 truncate">
                 گروه غالب: <b className="text-slate-800">{dominantGroup ? `${dominantGroup.code} (${toPersianDigits(dominantGroup.count)} نفر)` : '—'}</b>
               </div>
-            </div>
+            </button>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+            <button
+              type="button"
+              onClick={() =>
+                inspectCommitments('تمام اسناد تعهدات و تضامین در محدوده', filteredCommitments, 'اسناد_تعهدات')
+              }
+              className="text-right bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-2 interactive-drilldown cursor-pointer"
+            >
               <div className="flex items-center justify-between text-slate-500 text-xs">
                 <span>اسناد تعهدات و تضامین</span>
                 <FileCheck className="w-4 h-4 text-amber-600" />
@@ -2206,386 +2644,497 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
               <div className="text-[11px] text-slate-600 persian-num">
                 {toPersianDigits(activeCommitmentsCount)} جاری و معتبر · {toPersianDigits(filteredCommitments.filter((c) => c.isArchived).length)} بایگانی
               </div>
-            </div>
+            </button>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">
+            <button
+              type="button"
+              onClick={() =>
+                inspectCommitments(
+                  'تعهدات جاری و معتبر',
+                  filteredCommitments.filter((c) => c.status === 'جاری و معتبر' && !c.isArchived),
+                  'تعهدات_جاری'
+                )
+              }
+              className="text-right bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-2 interactive-drilldown cursor-pointer"
+            >
               <div className="flex items-center justify-between text-slate-500 text-xs">
                 <span>مجموع تعهدات ریالی</span>
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
               </div>
-              <div className="text-xl font-extrabold text-slate-900 tabular-nums persian-num">
+              <div className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums persian-num">
                 {formatRial(totalCommitmentsAmount)}
               </div>
               <div className="text-[11px] text-slate-600 persian-num">
                 حقوق پایه کل: {formatRial(totalBaseSalary)}
               </div>
-            </div>
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-indigo-600" />
-                    نمودار میله‌ای توزیع گروه‌های شغلی پرسنل
-                  </h3>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    مقایسه فراوانی نیروها و میانگین حقوق پایه در هر گروه شغلی
-                  </p>
+          {/* Sub-tabs to avoid stacking job-group + commitment walls simultaneously */}
+          <div className="bg-white px-3 py-2 rounded-2xl border border-slate-200 flex items-center gap-1.5 overflow-x-auto no-scrollbar no-print">
+            <button
+              type="button"
+              onClick={() => setWorkforceSubTab('jobgroups')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
+                workforceSubTab === 'jobgroups'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>گروه‌های شغلی و واحدهای سازمانی</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkforceSubTab('commitments')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[38px] ${
+                workforceSubTab === 'commitments'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <FileCheck className="w-3.5 h-3.5" />
+              <span>تعهدات، تضامین و ریسک اعتباری ({toPersianDigits(filteredCommitments.length)})</span>
+            </button>
+          </div>
+
+          {workforceSubTab === 'jobgroups' && (
+            <>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+                <div className="lg:col-span-7 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <Layers className="w-4 h-4 text-indigo-600" />
+                        نمودار میله‌ای توزیع گروه‌های شغلی (کلیک برای لیست نفرات)
+                      </h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        مقایسه فراوانی نیروها و میانگین حقوق پایه در هر گروه شغلی
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print self-start">
+                      <button
+                        type="button"
+                        onClick={() => setJobGroupMetric('count')}
+                        className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          jobGroupMetric === 'count' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
+                        }`}
+                      >
+                        تعداد پرسنل
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setJobGroupMetric('salary')}
+                        className={`px-2.5 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          jobGroupMetric === 'salary' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
+                        }`}
+                      >
+                        میانگین پایه (م.ر)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="h-56 sm:h-64 lg:h-72 w-full min-w-0" dir="ltr">
+                    {jobGroupStats.length > 0 ? (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={jobGroupStats} margin={{ top: 10, right: 16, left: 4, bottom: 16 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                          <XAxis
+                            dataKey="shortLabel"
+                            tick={{ fill: '#334155', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                            axisLine={{ stroke: '#cbd5e1' }}
+                            tickLine={false}
+                          />
+                          <YAxis
+                            tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                            axisLine={false}
+                            tickLine={false}
+                            tickFormatter={(v) => toPersianDigits(v)}
+                          />
+                          <Tooltip
+                            content={
+                              <CustomPersianTooltip mode={jobGroupMetric === 'salary' ? 'million' : 'count'} />
+                            }
+                          />
+                          <Bar
+                            dataKey={jobGroupMetric === 'count' ? 'count' : 'avgSalaryMillion'}
+                            name={jobGroupMetric === 'count' ? 'تعداد پرسنل' : 'میانگین حقوق پایه'}
+                            radius={[8, 8, 0, 0]}
+                            maxBarSize={52}
+                            className="cursor-pointer"
+                            onClick={(barData: any) => {
+                              const code = barData?.payload?.code ?? barData?.code;
+                              if (code) inspectJobGroup(code);
+                            }}
+                          >
+                            {jobGroupStats.map((entry, idx) => (
+                              <Cell key={idx} fill={entry.color} />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                        داده‌ای برای رسم نمودار گروه‌های شغلی در این فیلتر یافت نشد.
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print">
-                  <button
-                    onClick={() => setJobGroupMetric('count')}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      jobGroupMetric === 'count' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    تعداد پرسنل
-                  </button>
-                  <button
-                    onClick={() => setJobGroupMetric('salary')}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      jobGroupMetric === 'salary' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    میانگین پایه (میلیون ریال)
-                  </button>
+
+                <div className="lg:col-span-5 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <PieChartIcon className="w-4 h-4 text-violet-600" />
+                      سهم گروه‌های شغلی (کلیک برای جزئیات)
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      نسبت پراکندگی سرمایه انسانی در سطوح و گروه‌های شغلی
+                    </p>
+                  </div>
+
+                  <div className="h-52 sm:h-60 w-full min-w-0" dir="ltr">
+                    {jobGroupStats.some((g) => g.count > 0) ? (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={jobGroupStats.filter((g) => g.count > 0)}
+                            dataKey="count"
+                            nameKey="shortLabel"
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={52}
+                            outerRadius={84}
+                            paddingAngle={3}
+                            className="cursor-pointer"
+                            onClick={(pieData: any) => {
+                              const code = pieData?.payload?.code ?? pieData?.code;
+                              if (code) inspectJobGroup(code);
+                            }}
+                          >
+                            {jobGroupStats
+                              .filter((g) => g.count > 0)
+                              .map((entry, idx) => (
+                                <Cell key={idx} fill={entry.color} stroke="#ffffff" strokeWidth={2} />
+                              ))}
+                          </Pie>
+                          <Tooltip content={<CustomPersianTooltip mode="count" />} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                        پرسنلی با گروه شغلی در این محدوده یافت نشد.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-[11px]">
+                    {jobGroupStats
+                      .filter((g) => g.count > 0)
+                      .map((g, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => inspectJobGroup(g.code)}
+                          className="flex items-center justify-between gap-2 px-2.5 py-2 bg-slate-50 hover:bg-indigo-50/50 rounded-lg border border-slate-100 cursor-pointer text-right transition-colors"
+                        >
+                          <span className="flex items-center gap-1.5 text-slate-700 truncate">
+                            <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: g.color }} />
+                            <span className="truncate">{g.shortLabel}</span>
+                          </span>
+                          <span className="font-bold text-slate-900 tabular-nums persian-num shrink-0">
+                            {toPersianDigits(g.count)} ({formatPercent(g.percent)})
+                          </span>
+                        </button>
+                      ))}
+                  </div>
                 </div>
               </div>
 
-              <div className="h-72 w-full min-w-0" dir="ltr">
-                {jobGroupStats.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={jobGroupStats} margin={{ top: 10, right: 16, left: 4, bottom: 16 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                      <XAxis
-                        dataKey="shortLabel"
-                        tick={{ fill: '#334155', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                        axisLine={{ stroke: '#cbd5e1' }}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                        axisLine={false}
-                        tickLine={false}
-                        tickFormatter={(v) => toPersianDigits(v)}
-                      />
-                      <Tooltip
-                        content={
-                          <CustomPersianTooltip mode={jobGroupMetric === 'salary' ? 'million' : 'count'} />
-                        }
-                      />
-                      <Bar
-                        dataKey={jobGroupMetric === 'count' ? 'count' : 'avgSalaryMillion'}
-                        name={jobGroupMetric === 'count' ? 'تعداد پرسنل' : 'میانگین حقوق پایه'}
-                        radius={[8, 8, 0, 0]}
-                        maxBarSize={52}
-                      >
-                        {jobGroupStats.map((entry, idx) => (
-                          <Cell key={idx} fill={entry.color} />
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+                <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                  <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+                    <h3 className="text-xs font-bold text-slate-900">جدول تحلیلی گروه‌های شغلی</h3>
+                    <span className="text-[11px] text-slate-500 persian-num">
+                      جمع پرسنل: {toPersianDigits(filteredPersonnel.length)} نفر
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right text-xs min-w-[480px]">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
+                          <th className="py-2.5 px-3">گروه</th>
+                          <th className="py-2.5 px-3">عنوان</th>
+                          <th className="py-2.5 px-3 text-center">تعداد</th>
+                          <th className="py-2.5 px-3 text-center">سهم</th>
+                          <th className="py-2.5 px-3">میانگین حقوق پایه</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {jobGroupStats.map((g, i) => (
+                          <tr
+                            key={i}
+                            onClick={() => g.count > 0 && inspectJobGroup(g.code)}
+                            className="hover:bg-indigo-50/40 cursor-pointer transition-colors"
+                          >
+                            <td className="py-2.5 px-3 font-bold text-slate-900">{g.code}</td>
+                            <td className="py-2.5 px-3 text-slate-600">{g.title}</td>
+                            <td className="py-2.5 px-3 text-center font-bold tabular-nums persian-num">{toPersianDigits(g.count)}</td>
+                            <td className="py-2.5 px-3 text-center text-indigo-700 font-semibold tabular-nums persian-num">
+                              {formatPercent(g.percent)}
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-slate-800 tabular-nums persian-num">
+                              {g.count > 0 ? formatRial(g.avgSalary) : '—'}
+                            </td>
+                          </tr>
                         ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                    داده‌ای برای رسم نمودار گروه‌های شغلی در این فیلتر یافت نشد.
+                      </tbody>
+                    </table>
                   </div>
-                )}
-              </div>
-            </div>
+                </div>
 
-            <div className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <PieChartIcon className="w-4 h-4 text-violet-600" />
-                  نمودار دایره‌ای سهم گروه‌های شغلی
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  نسبت پراکندگی سرمایه انسانی در سطوح و گروه‌های شغلی
-                </p>
-              </div>
-
-              <div className="h-60 w-full min-w-0" dir="ltr">
-                {jobGroupStats.some((g) => g.count > 0) ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={jobGroupStats.filter((g) => g.count > 0)}
-                        dataKey="count"
-                        nameKey="shortLabel"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={52}
-                        outerRadius={86}
-                        paddingAngle={3}
-                      >
-                        {jobGroupStats
-                          .filter((g) => g.count > 0)
-                          .map((entry, idx) => (
-                            <Cell key={idx} fill={entry.color} stroke="#ffffff" strokeWidth={2} />
-                          ))}
-                      </Pie>
-                      <Tooltip content={<CustomPersianTooltip mode="count" />} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                    پرسنلی با گروه شغلی در این محدوده یافت نشد.
+                <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                  <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+                    <h3 className="text-xs font-bold text-slate-900">خلاصه واحدهای سازمانی و ریسک تعهدات</h3>
+                    <span className="text-[11px] text-slate-500 persian-num">
+                      {toPersianDigits(departmentBreakdown.length)} واحد فعال
+                    </span>
                   </div>
-                )}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right text-xs min-w-[460px]">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
+                          <th className="py-2.5 px-3">واحد سازمانی</th>
+                          <th className="py-2.5 px-3 text-center">کل / فعال</th>
+                          <th className="py-2.5 px-3 text-center">تعداد تعهدات</th>
+                          <th className="py-2.5 px-3">جمع حقوق پایه</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {departmentBreakdown.map((d, i) => (
+                          <tr
+                            key={i}
+                            onClick={() =>
+                              inspectPersonnelList(
+                                `پرسنل واحد «${d.department}»`,
+                                `${toPersianDigits(d.count)} نفر پرسنل و ${toPersianDigits(d.commitmentsCount)} فقره تعهد`,
+                                filteredPersonnel.filter((p) => (p.department || 'تعیین نشده').trim() === d.department),
+                                `واحد_${d.department}`
+                              )
+                            }
+                            className="hover:bg-indigo-50/40 cursor-pointer transition-colors"
+                          >
+                            <td className="py-2.5 px-3 font-bold text-slate-900">{d.department}</td>
+                            <td className="py-2.5 px-3 text-center tabular-nums persian-num">
+                              {toPersianDigits(d.count)} / {toPersianDigits(d.activeCount)}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-semibold text-amber-700 tabular-nums persian-num">
+                              {toPersianDigits(d.commitmentsCount)} فقره
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-slate-800 tabular-nums persian-num">
+                              {formatRial(d.totalSalary)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
+            </>
+          )}
 
-              <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
-                {jobGroupStats
-                  .filter((g) => g.count > 0)
-                  .map((g, idx) => (
-                    <div
+          {workforceSubTab === 'commitments' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+              <div className="lg:col-span-5 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <FileCheck className="w-4 h-4 text-emerald-600" />
+                      وضعیت تعهدات و تضامین (کلیک برای مشاهده اسناد)
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      ترکیب وضعیت اسناد تعهد حسابداری، سفته، چک و تعهد خدمت
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setCommitmentMetric('count')}
+                      className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        commitmentMetric === 'count' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      تعداد
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCommitmentMetric('amount')}
+                      className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        commitmentMetric === 'amount' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      مبلغ
+                    </button>
+                  </div>
+                </div>
+
+                <div className="h-52 sm:h-60 w-full min-w-0" dir="ltr">
+                  {commitmentStatusStats.some((s) => s.count > 0) ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={commitmentStatusStats.filter((s) =>
+                            commitmentMetric === 'count' ? s.count > 0 : s.amountMillion > 0
+                          )}
+                          dataKey={commitmentMetric === 'count' ? 'count' : 'amountMillion'}
+                          nameKey="status"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={50}
+                          outerRadius={84}
+                          paddingAngle={3}
+                          className="cursor-pointer"
+                          onClick={(pieData: any) => {
+                            const st = pieData?.payload?.status ?? pieData?.status;
+                            if (st) {
+                              inspectCommitments(
+                                `اسناد تعهد — وضعیت «${st}»`,
+                                filteredCommitments.filter((c) => (c.status || 'جاری و معتبر') === st),
+                                `تعهد_${st}`
+                              );
+                            }
+                          }}
+                        >
+                          {commitmentStatusStats
+                            .filter((s) => (commitmentMetric === 'count' ? s.count > 0 : s.amountMillion > 0))
+                            .map((entry, idx) => (
+                              <Cell key={idx} fill={entry.color} stroke="#ffffff" strokeWidth={2} />
+                            ))}
+                        </Pie>
+                        <Tooltip
+                          content={
+                            <CustomPersianTooltip mode={commitmentMetric === 'amount' ? 'million' : 'count'} />
+                          }
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                      سند تعهدی در محدوده فیلتر یافت نشد.
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  {commitmentStatusStats.map((s, idx) => (
+                    <button
                       key={idx}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-50 rounded-lg border border-slate-100"
+                      type="button"
+                      onClick={() =>
+                        inspectCommitments(
+                          `اسناد تعهد — وضعیت «${s.status}»`,
+                          filteredCommitments.filter((c) => (c.status || 'جاری و معتبر') === s.status),
+                          `تعهد_${s.status}`
+                        )
+                      }
+                      className="flex items-center justify-between gap-2 px-2.5 py-2 bg-slate-50 hover:bg-indigo-50/40 rounded-lg border border-slate-100 cursor-pointer transition-colors text-right"
                     >
                       <span className="flex items-center gap-1.5 text-slate-700 truncate">
-                        <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: g.color }} />
-                        <span className="truncate">{g.shortLabel}</span>
+                        <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: s.color }} />
+                        <span className="truncate">{s.status}</span>
                       </span>
                       <span className="font-bold text-slate-900 tabular-nums persian-num shrink-0">
-                        {toPersianDigits(g.count)} ({formatPercent(g.percent)})
+                        {toPersianDigits(s.count)} ({formatPercent(s.percent)})
                       </span>
-                    </div>
+                    </button>
                   ))}
+                </div>
               </div>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="lg:col-span-7 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <FileCheck className="w-4 h-4 text-emerald-600" />
-                    نمودار دایره‌ای وضعیت تعهدات و تضامین
+                    <BarChart3 className="w-4 h-4 text-amber-600" />
+                    نمودار میله‌ای وضعیت مالی تعهدات (کلیک روی وضعیت برای جزئیات)
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    ترکیب وضعیت اسناد تعهد حسابداری، سفته، چک و تعهد خدمت
+                    مقایسه بار مالی تعهدات بر حسب میلیون ریال در تفکیک وضعیت اسناد
                   </p>
                 </div>
-                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] no-print shrink-0">
-                  <button
-                    onClick={() => setCommitmentMetric('count')}
-                    className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      commitmentMetric === 'count' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    تعداد
-                  </button>
-                  <button
-                    onClick={() => setCommitmentMetric('amount')}
-                    className={`px-2 py-1 rounded-lg font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      commitmentMetric === 'amount' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    مبلغ
-                  </button>
+
+                <div className="h-56 sm:h-64 lg:h-72 w-full min-w-0" dir="ltr">
+                  {commitmentStatusStats.some((s) => s.count > 0) ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={commitmentStatusStats}
+                        margin={{ top: 10, right: 16, left: 4, bottom: 16 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                        <XAxis
+                          dataKey="status"
+                          tick={{ fill: '#334155', fontSize: 10.5, fontFamily: 'Vazirmatn' }}
+                          axisLine={{ stroke: '#cbd5e1' }}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
+                          axisLine={false}
+                          tickLine={false}
+                          tickFormatter={(v) => toPersianDigits(v)}
+                        />
+                        <Tooltip content={<CustomPersianTooltip mode="million" />} />
+                        <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
+                        <Bar
+                          dataKey="amountMillion"
+                          name="مبلغ تعهد فعلی (م.ر)"
+                          fill="#4338ca"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={36}
+                          className="cursor-pointer"
+                          onClick={(barData: any) => {
+                            const st = barData?.payload?.status ?? barData?.status;
+                            if (st) {
+                              inspectCommitments(
+                                `اسناد تعهد — وضعیت «${st}»`,
+                                filteredCommitments.filter((c) => (c.status || 'جاری و معتبر') === st),
+                                `تعهد_${st}`
+                              );
+                            }
+                          }}
+                        />
+                        <Bar
+                          dataKey="previouslyTakenMillion"
+                          name="قبلاً دریافت‌شده (م.ر)"
+                          fill="#d97706"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={36}
+                        />
+                        <Bar
+                          dataKey="maxAllowedMillion"
+                          name="سقف مجاز کل (م.ر)"
+                          fill="#0d9488"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={36}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                      داده مالی تعهدات برای نمایش وجود ندارد.
+                    </div>
+                  )}
                 </div>
               </div>
-
-              <div className="h-60 w-full min-w-0" dir="ltr">
-                {commitmentStatusStats.some((s) => s.count > 0) ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={commitmentStatusStats.filter((s) =>
-                          commitmentMetric === 'count' ? s.count > 0 : s.amountMillion > 0
-                        )}
-                        dataKey={commitmentMetric === 'count' ? 'count' : 'amountMillion'}
-                        nameKey="status"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={50}
-                        outerRadius={84}
-                        paddingAngle={3}
-                      >
-                        {commitmentStatusStats
-                          .filter((s) => (commitmentMetric === 'count' ? s.count > 0 : s.amountMillion > 0))
-                          .map((entry, idx) => (
-                            <Cell key={idx} fill={entry.color} stroke="#ffffff" strokeWidth={2} />
-                          ))}
-                      </Pie>
-                      <Tooltip
-                        content={
-                          <CustomPersianTooltip mode={commitmentMetric === 'amount' ? 'million' : 'count'} />
-                        }
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                    سند تعهدی در محدوده فیلتر یافت نشد.
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                {commitmentStatusStats.map((s, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-50 rounded-lg border border-slate-100"
-                  >
-                    <span className="flex items-center gap-1.5 text-slate-700 truncate">
-                      <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: s.color }} />
-                      <span className="truncate">{s.status}</span>
-                    </span>
-                    <span className="font-bold text-slate-900 tabular-nums persian-num shrink-0">
-                      {toPersianDigits(s.count)} ({formatPercent(s.percent)})
-                    </span>
-                  </div>
-                ))}
-              </div>
             </div>
-
-            <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <BarChart3 className="w-4 h-4 text-amber-600" />
-                  نمودار میله‌ای وضعیت مالی تعهدات (تعهد فعلی، دریافتی قبلی و سقف مجاز)
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  مقایسه بار مالی تعهدات بر حسب میلیون ریال در تفکیک وضعیت اسناد
-                </p>
-              </div>
-
-              <div className="h-72 w-full min-w-0" dir="ltr">
-                {commitmentStatusStats.some((s) => s.count > 0) ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={commitmentStatusStats}
-                      margin={{ top: 10, right: 16, left: 4, bottom: 16 }}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                      <XAxis
-                        dataKey="status"
-                        tick={{ fill: '#334155', fontSize: 10.5, fontFamily: 'Vazirmatn' }}
-                        axisLine={{ stroke: '#cbd5e1' }}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        tick={{ fill: '#475569', fontSize: 11, fontFamily: 'Vazirmatn' }}
-                        axisLine={false}
-                        tickLine={false}
-                        tickFormatter={(v) => toPersianDigits(v)}
-                      />
-                      <Tooltip content={<CustomPersianTooltip mode="million" />} />
-                      <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'Vazirmatn' }} />
-                      <Bar
-                        dataKey="amountMillion"
-                        name="مبلغ تعهد فعلی (م.ر)"
-                        fill="#4338ca"
-                        radius={[6, 6, 0, 0]}
-                        maxBarSize={36}
-                      />
-                      <Bar
-                        dataKey="previouslyTakenMillion"
-                        name="قبلاً دریافت‌شده (م.ر)"
-                        fill="#d97706"
-                        radius={[6, 6, 0, 0]}
-                        maxBarSize={36}
-                      />
-                      <Bar
-                        dataKey="maxAllowedMillion"
-                        name="سقف مجاز کل (م.ر)"
-                        fill="#0d9488"
-                        radius={[6, 6, 0, 0]}
-                        maxBarSize={36}
-                      />
-                    </BarChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                    داده مالی تعهدات برای نمایش وجود ندارد.
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-900">جدول تحلیلی گروه‌های شغلی</h3>
-                <span className="text-[11px] text-slate-500 persian-num">
-                  جمع پرسنل: {toPersianDigits(filteredPersonnel.length)} نفر
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-right text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                      <th className="py-2.5 px-3">گروه</th>
-                      <th className="py-2.5 px-3">عنوان</th>
-                      <th className="py-2.5 px-3 text-center">تعداد</th>
-                      <th className="py-2.5 px-3 text-center">سهم</th>
-                      <th className="py-2.5 px-3">میانگین حقوق پایه</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {jobGroupStats.map((g, i) => (
-                      <tr key={i} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 font-bold text-slate-900">{g.code}</td>
-                        <td className="py-2.5 px-3 text-slate-600">{g.title}</td>
-                        <td className="py-2.5 px-3 text-center font-bold tabular-nums persian-num">{toPersianDigits(g.count)}</td>
-                        <td className="py-2.5 px-3 text-center text-indigo-700 font-semibold tabular-nums persian-num">
-                          {formatPercent(g.percent)}
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-800 tabular-nums persian-num">
-                          {g.count > 0 ? formatRial(g.avgSalary) : '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-900">خلاصه واحدهای سازمانی و ریسک تعهدات</h3>
-                <span className="text-[11px] text-slate-500 persian-num">
-                  {toPersianDigits(departmentBreakdown.length)} واحد فعال
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-right text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                      <th className="py-2.5 px-3">واحد سازمانی</th>
-                      <th className="py-2.5 px-3 text-center">کل / فعال</th>
-                      <th className="py-2.5 px-3 text-center">تعداد تعهدات</th>
-                      <th className="py-2.5 px-3">جمع حقوق پایه</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {departmentBreakdown.map((d, i) => (
-                      <tr key={i} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 font-bold text-slate-900">{d.department}</td>
-                        <td className="py-2.5 px-3 text-center tabular-nums persian-num">
-                          {toPersianDigits(d.count)} / {toPersianDigits(d.activeCount)}
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-semibold text-amber-700 tabular-nums persian-num">
-                          {toPersianDigits(d.commitmentsCount)} فقره
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-800 tabular-nums persian-num">
-                          {formatRial(d.totalSalary)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       )}
+
+      <DetailDrilldownModal
+        payload={drilldownPayload}
+        onClose={() => setDrilldownPayload(null)}
+        canExportExcel={canExport}
+      />
     </div>
   );
 };

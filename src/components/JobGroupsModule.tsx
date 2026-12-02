@@ -401,7 +401,7 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
               type="button"
               onClick={() => onRefreshData()}
               disabled={Boolean(isRefreshing)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold border border-indigo-200 transition-colors cursor-pointer disabled:opacity-60"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold border border-indigo-200 transition-colors cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span>بروزرسانی اطلاعات</span>
@@ -412,7 +412,7 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
               {allowExport && (
                 <button
                   onClick={() => exportJobClassificationsToExcel(filteredClassifications)}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold border border-emerald-200"
+                  className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold border border-emerald-200 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span className="persian-num">خروجی اکسل ({toPersianDigits(filteredClassifications.length)})</span>
@@ -421,7 +421,7 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
               {allowImport && (
                 <button
                   onClick={() => setIsImportOpen(true)}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200"
+                  className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold border border-slate-200 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5 text-indigo-600" />
                   <span>آپلود هوشمند اکسل طبقه‌بندی</span>
@@ -429,7 +429,7 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
               )}
               <button
                 onClick={downloadJobClassificationsTemplate}
-                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs"
+                className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>فایل نمونه اکسل</span>
@@ -437,7 +437,7 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
               {allowDeleteAll && onDeleteAllClassifications && classifications.length > 0 && (
                 <button
                   onClick={() => setConfirmDeleteAllClass(true)}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold border border-rose-200"
+                  className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold border border-rose-200 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>حذف کل جدول طبقه‌بندی</span>
@@ -446,7 +446,7 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
               {canCreate && (
                 <button
                   onClick={handleOpenAddClass}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs"
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>ثبت ردیف طبقه‌بندی</span>
@@ -458,7 +458,7 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
               {allowDeleteAll && onDeleteAllJobGroups && jobGroups.length > 0 && (
                 <button
                   onClick={() => setConfirmDeleteAllGroups(true)}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold border border-rose-200"
+                  className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold border border-rose-200 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>حذف کل گروه‌های شغلی</span>
@@ -467,7 +467,7 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
               {canCreate && (
                 <button
                   onClick={handleOpenAddGroup}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs"
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>تعریف رتبه شغلی جدید</span>
@@ -479,10 +479,10 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
       </div>
 
       {/* Sub-Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs">
         <button
           onClick={() => setSubTab('classifications')}
-          className={`flex-1 min-w-[200px] py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all persian-num ${
+          className={`py-2.5 min-h-[40px] px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all persian-num cursor-pointer ${
             subTab === 'classifications'
               ? 'bg-indigo-600 text-white shadow-xs'
               : 'text-slate-700 hover:bg-slate-100'
@@ -493,7 +493,7 @@ export const JobGroupsModule: React.FC<JobGroupsModuleProps> = ({
         </button>
         <button
           onClick={() => setSubTab('groups')}
-          className={`flex-1 min-w-[200px] py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all persian-num ${
+          className={`py-2.5 min-h-[40px] px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all persian-num cursor-pointer ${
             subTab === 'groups'
               ? 'bg-indigo-600 text-white shadow-xs'
               : 'text-slate-700 hover:bg-slate-100'

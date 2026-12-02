@@ -546,11 +546,11 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
   return (
     <div className="space-y-6">
       {(showUsersTab && showSecurityTab) && (
-        <div className="bg-white p-2 rounded-2xl border border-slate-200 inline-flex flex-wrap items-center gap-1.5">
+        <div className="bg-white p-2 rounded-2xl border border-slate-200 flex sm:inline-flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setActiveSubTab('users')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeSubTab === 'users'
                 ? 'bg-indigo-600 text-white'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -562,7 +562,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
           <button
             type="button"
             onClick={() => setActiveSubTab('security')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeSubTab === 'security'
                 ? 'bg-slate-900 text-white'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -579,11 +579,11 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
       ) : (
         <>
       {/* Header Bar */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <Shield className="w-5 h-5 text-indigo-600" />
-            <h2 className="text-lg font-bold text-slate-900">
+            <Shield className="w-5 h-5 text-indigo-600 shrink-0" />
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
               مدیریت پیشرفته کاربران، نقش‌های سازمانی و سطوح دسترسی
             </h2>
           </div>
@@ -598,7 +598,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
               type="button"
               onClick={() => onRefreshData()}
               disabled={Boolean(isRefreshing)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-60"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span>بروزرسانی اطلاعات</span>
@@ -607,7 +607,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
           {canExportUsers && (
             <button
               onClick={() => exportUsersToExcel(users)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-colors border border-emerald-200"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-colors border border-emerald-200 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>خروجی اکسل کاربران ({toPersianDigits(users.length)})</span>
@@ -617,7 +617,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
           {canImportUsers && (
             <button
               onClick={() => setIsImportOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors border border-slate-200"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors border border-slate-200 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5 text-indigo-600" />
               <span>آپلود هوشمند اکسل کاربران</span>
@@ -627,7 +627,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
           {(canImportUsers || canExportUsers) && (
             <button
               onClick={downloadUsersTemplate}
-              className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>نمونه اکسل کاربران</span>
@@ -637,7 +637,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
           {canDeleteAllUsers && onDeleteAllUsers && selectableUserIds.length > 0 && (
             <button
               onClick={() => setConfirmDeleteAllOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-colors"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>حذف کامل کاربران</span>
@@ -647,7 +647,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
           {canCreateUser && (
             <button
               onClick={handleOpenAdd}
-              className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+              className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>تعریف کاربر جدید با دسترسی دلخواه</span>
@@ -657,28 +657,24 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
       </div>
 
       {/* Super Admin Notice Card */}
-      <div className="bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-900 text-white p-4.5 rounded-2xl border border-indigo-800/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-900 text-white p-4 sm:p-5 rounded-2xl border border-indigo-800/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-amber-400/20 text-amber-300 flex items-center justify-center font-bold shrink-0 border border-amber-400/30">
             <KeyRound className="w-5 h-5" />
           </div>
           <div className="text-xs">
-            <div className="font-bold text-white text-sm flex items-center gap-2">
+            <div className="font-bold text-white text-sm flex flex-wrap items-center gap-2">
               <span>حساب مدیر ارشد سامانه (Super Administrator)</span>
-              <span className="text-[10px] bg-amber-400/20 text-amber-300 px-2 py-0.5 rounded-full border border-amber-400/30">
-                مالک و طراح سیستم
-              </span>
+              <span className="text-[11px] font-semibold text-amber-300">· مالک و طراح سیستم</span>
             </div>
             <div className="text-slate-300 text-[11px] mt-0.5">
               نام کاربری: <b className="text-white" dir="ltr">javadabadiyan</b> · وضعیت امنیتی: <span className="text-emerald-400">محافظت‌شده با رمزنگاری Scrypt و توکن HMAC</span>
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="text-[11px] bg-emerald-500/20 text-emerald-300 px-3 py-1 rounded-xl border border-emerald-500/30 font-bold flex items-center gap-1.5 persian-num">
-            <ShieldCheck className="w-4 h-4" />
-            <span>دسترسی کامل به تمامی {toPersianDigits(totalPermissionsCount)} مجوز</span>
-          </span>
+        <div className="flex items-center gap-1.5 shrink-0 text-[11px] text-emerald-300 font-bold persian-num">
+          <ShieldCheck className="w-4 h-4 shrink-0" />
+          <span>دسترسی کامل به تمامی {toPersianDigits(totalPermissionsCount)} مجوز</span>
         </div>
       </div>
 

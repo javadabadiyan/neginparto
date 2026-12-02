@@ -528,11 +528,11 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Sub-tab Switcher */}
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs">
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs overflow-x-auto no-scrollbar max-w-full">
               <button
                 type="button"
                 onClick={() => setActiveSubTab('personnel')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer persian-num ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg font-bold transition-colors cursor-pointer persian-num whitespace-nowrap ${
                   activeSubTab === 'personnel' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'
                 }`}
               >
@@ -542,7 +542,7 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveSubTab('relatives')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer persian-num ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg font-bold transition-colors cursor-pointer persian-num whitespace-nowrap ${
                   activeSubTab === 'relatives' ? 'bg-white text-rose-700 shadow-2xs' : 'text-slate-600'
                 }`}
               >
@@ -559,7 +559,7 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setTableViewMode('full28')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg font-bold transition-colors cursor-pointer ${
                   tableViewMode === 'full28' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
                 }`}
               >
@@ -569,7 +569,7 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setTableViewMode('compact')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 min-h-[36px] rounded-lg font-bold transition-colors cursor-pointer ${
                   tableViewMode === 'compact' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
                 }`}
               >
@@ -583,7 +583,7 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
                   type="button"
                   onClick={() => onRefreshData()}
                   disabled={Boolean(isRefreshing)}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-60"
+                  className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                   <span>بروزرسانی اطلاعات</span>
@@ -593,14 +593,14 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
                 <>
                   <button
                     onClick={downloadPersonnelTemplate}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-bold transition-colors border border-slate-200 cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-bold transition-colors border border-slate-200 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 text-indigo-600" />
                     <span>فایل نمونه ۲۸ ستون</span>
                   </button>
                   <button
                     onClick={() => exportPersonnelToExcel(filteredList)}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-colors border border-emerald-200 cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-colors border border-emerald-200 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span className="persian-num">خروجی اکسل ({toPersianDigits(filteredList.length)})</span>
@@ -611,7 +611,7 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
               {allowImport && (
                 <button
                   onClick={() => setIsImportOpen(true)}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors border border-slate-200 cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors border border-slate-200 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5 text-indigo-600" />
                   <span>ورود هوشمند با اکسل</span>
@@ -621,7 +621,7 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
               {allowDeleteAll && onDeleteAllPersonnel && personnelList.length > 0 && (
                 <button
                   onClick={() => setConfirmDeleteAllPersonnelOpen(true)}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-colors border border-rose-200 cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-colors border border-rose-200 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>پاک کردن کل جدول</span>
@@ -631,7 +631,7 @@ export const PersonnelModule: React.FC<PersonnelModuleProps> = ({
               {canCreate && (
                 <button
                   onClick={handleOpenAdd}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>تعریف پرسنل جدید</span>

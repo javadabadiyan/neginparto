@@ -535,26 +535,24 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
               )}
             </div>
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
-                  {isDispatchingView
-                    ? DISPATCHING_UNIT_NAME
-                    : isWorkshopView
-                    ? WORKSHOP_UNIT_NAME
-                    : selectedUnit !== 'ALL'
-                    ? selectedUnit
-                    : 'تجمیع کل واحدهای عملیاتی مجاز'}
-                </h2>
-                <span className="px-2.5 py-0.5 rounded-lg text-[10.5px] font-bold bg-slate-800 text-slate-200 border border-slate-700">
-                  {isDispatchingView
-                    ? 'صفحه اختصاصی دیسپچینگ'
-                    : isWorkshopView
-                    ? 'صفحه اختصاصی تعمیرگاه'
-                    : selectedUnit !== 'ALL'
-                    ? resolvedTab?.entry?.category || activeUnitCatalogInfo?.category || 'صفحه اختصاصی واحد'
-                    : 'نمای تجمیعی واحدهای مجاز'}
-                </span>
+              <div className="text-[11px] font-bold text-indigo-300 mb-0.5">
+                {isDispatchingView
+                  ? 'صفحه اختصاصی دیسپچینگ'
+                  : isWorkshopView
+                  ? 'صفحه اختصاصی تعمیرگاه'
+                  : selectedUnit !== 'ALL'
+                  ? resolvedTab?.entry?.category || activeUnitCatalogInfo?.category || 'صفحه اختصاصی واحد'
+                  : 'نمای تجمیعی واحدهای مجاز'}
               </div>
+              <h2 className="text-base sm:text-xl font-extrabold tracking-tight text-white">
+                {isDispatchingView
+                  ? DISPATCHING_UNIT_NAME
+                  : isWorkshopView
+                  ? WORKSHOP_UNIT_NAME
+                  : selectedUnit !== 'ALL'
+                  ? selectedUnit
+                  : 'تجمیع کل واحدهای عملیاتی مجاز'}
+              </h2>
               <p className="text-xs text-slate-300 mt-1 max-w-3xl leading-relaxed">
                 {isDispatchingView
                   ? 'ثبت، بارگذاری اکسل و پایش اختصاصی حجم استخراج، باطله‌برداری، حمل و خردایش معدن برای کاربر دیسپچینگ (بدون دسترسی به پنل سایر واحدها).'
@@ -575,7 +573,7 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
                 type="button"
                 onClick={() => onRefreshData()}
                 disabled={Boolean(isRefreshing)}
-                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 px-3.5 py-2.5 min-h-[40px] bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
                 <span>بروزرسانی اطلاعات</span>
@@ -626,7 +624,7 @@ export const UnitOperationsModule: React.FC<UnitOperationsModuleProps> = ({
       {isWorkshopView && (
         <div className="space-y-4">
           {/* Quick Workshop Summary Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 persian-num">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 persian-num">
             <div className="bg-white p-4 rounded-2xl border border-slate-200">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>کل ناوگان ثبت‌شده</span>

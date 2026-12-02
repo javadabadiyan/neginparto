@@ -138,27 +138,27 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     <div className="space-y-6">
       
       {/* Top Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 text-white shadow-md border border-slate-800">
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-4 sm:p-6 text-white shadow-md border border-slate-800">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             {isAdmin ? (
-              <div className="flex items-center gap-2 mb-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-semibold border border-emerald-500/30">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                  پنل مدیریت ارشد سامانه
+              <div className="flex flex-wrap items-center gap-2 mb-1.5 text-xs">
+                <span className="inline-flex items-center gap-1.5 text-emerald-300 font-bold">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>پنل مدیریت ارشد سامانه</span>
                 </span>
-                <span className="text-xs text-slate-300">
-                  پایگاه داده لوکال و کنترل کامل دسترسی‌ها
+                <span className="text-slate-500">·</span>
+                <span className="text-slate-300">
+                  پایگاه داده پایدار و کنترل کامل دسترسی‌ها
                 </span>
               </div>
             ) : (
-              <div className="flex items-center gap-2 mb-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-semibold border border-indigo-500/30">
-                  پورتال اختصاصی کاربر (دسترسی محدودشده)
-                </span>
+              <div className="flex items-center gap-1.5 mb-1.5 text-xs text-indigo-300 font-bold">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>پورتال اختصاصی کاربر (مطابق سطح دسترسی مجاز)</span>
               </div>
             )}
-            <h2 className="text-xl font-bold tracking-tight">
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight">
               سامانه جامع راهبردی شرکت نگین پرتو نصر
             </h2>
             <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
@@ -166,11 +166,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {(isAdmin || canViewSmartDashboard) && (
               <button
                 onClick={() => onNavigate('smart-dashboard')}
-                className="flex items-center gap-2 px-3.5 py-2.5 bg-teal-600/90 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
+                className="flex items-center gap-2 px-3.5 py-2.5 min-h-[40px] bg-teal-600/90 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
               >
                 <BarChart3 className="w-4 h-4" />
                 <span>گزارش هوشمند پرسنل</span>
@@ -179,7 +179,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             {(isAdmin || canViewCeoDashboard) && (
               <button
                 onClick={() => onNavigate('ceo-dashboard')}
-                className="flex items-center gap-2 px-3.5 py-2.5 bg-amber-500/90 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
+                className="flex items-center gap-2 px-3.5 py-2.5 min-h-[40px] bg-amber-500/90 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
               >
                 <Crown className="w-4 h-4" />
                 <span>داشبورد مدیر عامل نگین پرتو نصر</span>
@@ -188,7 +188,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             {(isAdmin || canViewUnitOperations) && (
               <button
                 onClick={() => onNavigate(unitOperationsTargetTab || 'unit-operations')}
-                className="flex items-center gap-2 px-3.5 py-2.5 bg-emerald-600/90 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
+                className="flex items-center gap-2 px-3.5 py-2.5 min-h-[40px] bg-emerald-600/90 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
               >
                 <Layers className="w-4 h-4" />
                 <span>عملیات واحدها</span>
@@ -197,7 +197,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             {(isAdmin || (allowPersonnel && canCreatePersonnel)) && (
               <button
                 onClick={onOpenAddPersonnel}
-                className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
+                className="flex items-center gap-2 px-4 py-2.5 min-h-[40px] bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
               >
                 <PlusCircle className="w-4 h-4" />
                 <span>ثبت پرسنل جدید</span>
@@ -206,7 +206,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             {(isAdmin || (allowKaraneh && canImportKaraneh)) && (
               <button
                 onClick={onOpenUploadKaraneh}
-                className="flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-all border border-white/20 cursor-pointer"
+                className="flex items-center gap-2 px-4 py-2.5 min-h-[40px] bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-all border border-white/20 cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
                 <span>بارگذاری اکسل کارانه</span>
@@ -438,7 +438,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   </div>
 
                   <div className="overflow-x-auto">
-                    <table className="w-full text-right text-xs">
+                    <table className="w-full text-right text-xs min-w-[620px]">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-600 font-semibold">
                           <th className="py-2.5 px-3">کد پرسنلی</th>

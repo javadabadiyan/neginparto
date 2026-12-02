@@ -859,17 +859,18 @@ npm start
               <Database className="w-6 h-6 text-indigo-300" />
             </div>
             <div>
-              <div className="flex flex-wrap items-center gap-2 mb-1">
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[11px] font-bold border border-emerald-400/30">
+              <div className="flex flex-wrap items-center gap-2 mb-1 text-[11px] font-bold">
+                <span className="inline-flex items-center gap-1 text-emerald-300">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Firebase Firestore راه‌اندازی و قوانین امنیتی مستقر شد</span>
+                  <span>Firebase Firestore راه‌اندازی و مستقر شد</span>
                 </span>
+                <span className="text-slate-500">·</span>
                 {firebaseUserEmail ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/25 text-indigo-200 text-[11px] font-bold border border-indigo-400/30" dir="ltr">
+                  <span className="text-indigo-200" dir="ltr">
                     {firebaseUserEmail}
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[11px] font-bold border border-amber-400/30">
+                  <span className="text-amber-200">
                     حساب گوگل در این مرورگر متصل نیست
                   </span>
                 )}
@@ -945,14 +946,14 @@ npm start
               <Cloud className="w-6 h-6 text-amber-300" />
             </div>
             <div>
-              <div className="flex flex-wrap items-center gap-2 mb-1">
+              <div className="flex flex-wrap items-center gap-2 mb-1 text-[11px] font-bold">
                 {activeEngine === 'cloudflare' || serverEngine === 'cloudflare-d1' ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[11px] font-bold border border-emerald-400/30">
+                  <span className="inline-flex items-center gap-1 text-emerald-300">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>متصل به دیتابیس ابری دائمی Cloudflare D1</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[11px] font-bold border border-amber-400/30">
+                  <span className="inline-flex items-center gap-1 text-amber-200">
                     وضعیت فعلی: {engineBadge}
                   </span>
                 )}

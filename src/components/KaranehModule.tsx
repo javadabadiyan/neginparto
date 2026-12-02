@@ -942,11 +942,11 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     <div className="space-y-6">
       
       {/* Top Header */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <TrendingUp className="w-5 h-5 text-indigo-600" />
-            <h2 className="text-lg font-bold text-slate-900">
+            <TrendingUp className="w-5 h-5 text-indigo-600 shrink-0" />
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
               سیستم جامع مدیریت کارانه و تحلیل مقایسه‌ای ماه قبل و جدید
             </h2>
           </div>
@@ -961,7 +961,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
               type="button"
               onClick={() => onRefreshData()}
               disabled={Boolean(isRefreshing)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-60"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span>بروزرسانی اطلاعات</span>
@@ -976,7 +976,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
                 <select
                   value={exportChoice}
                   onChange={(e) => setExportChoice(e.target.value)}
-                  className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 persian-num"
+                  className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 min-h-[36px] text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 persian-num"
                 >
                   <option value="current">
                     ماه جاری جدول ({getPeriodLabel(currentPeriod)} - {toPersianDigits(filteredRows.length)})
@@ -1002,7 +1002,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
                   <select
                     value={customExportMonthIndex}
                     onChange={(e) => setCustomExportMonthIndex(Number(e.target.value))}
-                    className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                    className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 min-h-[36px] text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
                   >
                     {PERSIAN_MONTHS.map((m, idx) => (
                       <option key={m} value={idx}>{m}</option>
@@ -1011,7 +1011,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
                   <select
                     value={customExportYear}
                     onChange={(e) => setCustomExportYear(e.target.value)}
-                    className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 persian-num"
+                    className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 min-h-[36px] text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 persian-num"
                   >
                     {YEARS_LIST.map((y) => (
                       <option key={y} value={y}>{toPersianDigits(y)}</option>
@@ -1024,7 +1024,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
                 type="button"
                 onClick={handleDownloadSelectedExport}
                 disabled={exportRowCount === 0}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs disabled:opacity-50 cursor-pointer persian-num"
+                className="flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs disabled:opacity-50 cursor-pointer persian-num"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>
@@ -1041,7 +1041,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
               type="button"
               onClick={handleDownloadUnitPositionAnalysis}
               disabled={analyticsInputRows.length === 0 && exportRowCount === 0}
-              className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-50"
             >
               <BarChart3 className="w-3.5 h-3.5" />
               <span>دانلود اکسل آنالیز واحد و پست</span>
@@ -1058,7 +1058,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
                 setImportPrevMonthIndex(prevMonthIndex);
                 setIsImportOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors border border-slate-200"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors border border-slate-200 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5 text-indigo-600" />
               <span>آپلود هوشمند اکسل کارانه</span>
@@ -1068,7 +1068,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
           {/* Direct template download button */}
           <button
             onClick={() => downloadKaranehTemplate(allowedUnits[0] || '')}
-            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+            className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>دانلود نمونه اکسل کارانه</span>
@@ -1080,7 +1080,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
                 setDeleteAllScope(currentRecords.length > 0 ? 'period' : 'all');
                 setConfirmDeleteAllOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-colors border border-rose-200"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-colors border border-rose-200 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>پاکسازی جدول کارانه</span>
@@ -1090,7 +1090,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
           {canCreate && (
             <button
               onClick={handleOpenAdd}
-              className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+              className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>ثبت دستی کارانه</span>
@@ -1100,7 +1100,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
           {canSubmit && onSubmitKaraneh && currentRecords.length > 0 && (
             <button
               onClick={() => setConfirmSubmitOpen(true)}
-              className="flex items-center gap-1.5 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+              className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
             >
               <Send className="w-4 h-4" />
               <span>تأیید و ارسال به کارانه نهایی</span>

@@ -541,14 +541,14 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="bg-white p-5 rounded-2xl border border-violet-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <div className="w-9 h-9 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center shrink-0">
               <Send className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">
                 کارانه نهایی ارسالی واحدها (تجمیع، آنالیز رشد و خروجی جامع)
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
@@ -564,7 +564,7 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
               type="button"
               onClick={() => onRefreshData()}
               disabled={Boolean(isRefreshing)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-violet-50 hover:bg-violet-100 text-violet-800 rounded-xl text-xs font-bold transition-colors border border-violet-200 cursor-pointer disabled:opacity-60"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-violet-50 hover:bg-violet-100 text-violet-800 rounded-xl text-xs font-bold transition-colors border border-violet-200 cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span>بروزرسانی اطلاعات</span>
@@ -579,7 +579,7 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
                 <select
                   value={exportChoice}
                   onChange={(e) => setExportChoice(e.target.value)}
-                  className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 persian-num"
+                  className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 min-h-[36px] text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 persian-num"
                 >
                   <option value="current">
                     ماه جاری جدول ({getPeriodLabel(currentPeriod)} - {toPersianDigits(filteredRows.length)})
@@ -605,7 +605,7 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
                   <select
                     value={customExportMonthIndex}
                     onChange={(e) => setCustomExportMonthIndex(Number(e.target.value))}
-                    className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                    className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 min-h-[36px] text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
                   >
                     {PERSIAN_MONTHS.map((m, idx) => (
                       <option key={m} value={idx}>{m}</option>
@@ -614,7 +614,7 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
                   <select
                     value={customExportYear}
                     onChange={(e) => setCustomExportYear(e.target.value)}
-                    className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 persian-num"
+                    className="bg-white text-slate-900 border border-emerald-300 rounded-lg px-2 py-1.5 min-h-[36px] text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 persian-num"
                   >
                     {YEARS_LIST.map((y) => (
                       <option key={y} value={y}>{toPersianDigits(y)}</option>
@@ -627,7 +627,7 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
                 type="button"
                 onClick={handleExportAll}
                 disabled={exportRowCount === 0}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs disabled:opacity-50 cursor-pointer persian-num"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 min-h-[36px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs disabled:opacity-50 cursor-pointer persian-num"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>
@@ -645,7 +645,7 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
                 setDeleteAllScope(currentSubmittedRecords.length > 0 ? 'period' : 'all');
                 setConfirmDeleteAllOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-colors border border-rose-200"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-colors border border-rose-200 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>پاکسازی کارانه‌های ارسالی</span>

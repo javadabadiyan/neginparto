@@ -759,10 +759,10 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({
     <div className="space-y-6">
 
       {/* Header */}
-      <div className="no-print bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="no-print bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <Wallet className="w-5 h-5 text-indigo-600" />
+            <Wallet className="w-5 h-5 text-indigo-600 shrink-0" />
             <h2 className="text-base sm:text-lg font-bold text-slate-900">
               سیستم جامع حقوق و دستمزد و تحلیل مقایسه‌ای ماه قبل و جدید
             </h2>
@@ -778,7 +778,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({
               type="button"
               onClick={() => onRefreshData()}
               disabled={Boolean(isRefreshing)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-60"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span>بروزرسانی اطلاعات</span>
@@ -799,7 +799,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({
                   )
                 }
                 disabled={comparisonRows.length === 0}
-                className="flex items-center gap-1.5 px-3 py-2 bg-violet-50 hover:bg-violet-100 text-violet-800 rounded-xl text-xs font-bold transition-colors border border-violet-200 disabled:opacity-50"
+                className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-violet-50 hover:bg-violet-100 text-violet-800 rounded-xl text-xs font-bold transition-colors border border-violet-200 disabled:opacity-50 cursor-pointer"
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span>اکسل آنالیز ({metricLabel})</span>
@@ -815,7 +815,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({
                   )
                 }
                 disabled={filteredRows.length === 0}
-                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-colors border border-emerald-200 disabled:opacity-50"
+                className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-colors border border-emerald-200 disabled:opacity-50 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>خروجی مقایسه ({toPersianDigits(filteredRows.length)})</span>
@@ -826,7 +826,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({
                   exportFullPayrollToExcel(currentRecords, getPeriodLabel(currentPeriod))
                 }
                 disabled={currentRecords.length === 0}
-                className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 disabled:opacity-50"
+                className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 disabled:opacity-50 cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>خروجی کامل {toPersianDigits(PAYROLL_EXCEL_COLUMNS.length)} ستون</span>
@@ -841,7 +841,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({
                 setImportMonthIndex(currentMonthIndex);
                 setIsImportOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+              className="flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>آپلود هوشمند اکسل حقوق</span>
@@ -850,7 +850,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({
 
           <button
             onClick={downloadPayrollTemplate}
-            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+            className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>دانلود نمونه اکسل حقوق</span>
@@ -859,7 +859,7 @@ export const PayrollModule: React.FC<PayrollModuleProps> = ({
           {allowDeleteAll && onDeleteAllPayroll && payrollList.length > 0 && (
             <button
               onClick={() => setConfirmDeleteAllOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-colors"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>حذف کامل جدول حقوق</span>

@@ -446,7 +446,7 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
               type="button"
               onClick={() => onRefreshData()}
               disabled={Boolean(isRefreshing)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-60"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-xl text-xs font-bold transition-colors border border-indigo-200 cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span>بروزرسانی اطلاعات</span>
@@ -455,7 +455,7 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
           {allowExport && (
             <button
               onClick={() => exportCommitmentsToExcel(filtered)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-colors border border-emerald-200"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition-colors border border-emerald-200 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="persian-num">خروجی اکسل ({toPersianDigits(filtered.length)})</span>
@@ -465,7 +465,7 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
           {allowImport && (
             <button
               onClick={() => setIsImportOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors border border-slate-200"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors border border-slate-200 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5 text-indigo-600" />
               <span>ورود هوشمند اکسل</span>
@@ -474,7 +474,7 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
 
           <button
             onClick={downloadCommitmentsTemplate}
-            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+            className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>فایل نمونه اکسل</span>
@@ -483,7 +483,7 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
           {allowDeleteAll && onDeleteAllCommitments && commitments.length > 0 && (
             <button
               onClick={() => setConfirmDeleteAllOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-colors border border-rose-200"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-colors border border-rose-200 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>حذف کل جدول تعهدات</span>
@@ -493,7 +493,7 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
           <button
             type="button"
             onClick={openLetterheadSampleModal}
-            className="flex items-center gap-1.5 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-xl text-xs font-bold transition-colors border border-amber-300 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-xl text-xs font-bold transition-colors border border-amber-300 cursor-pointer"
           >
             <FileText className="w-3.5 h-3.5 text-amber-700" />
             <span>نمونه نامه تعهد حسابداری (کاغذ آرم‌دار)</span>
@@ -502,7 +502,7 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
           {canCreate && (
             <button
               onClick={handleOpenAdd}
-              className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+              className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>ثبت تعهد جدید</span>

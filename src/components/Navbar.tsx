@@ -16,7 +16,9 @@ import {
   CalendarDays,
   ChevronDown,
   Send,
-  KeyRound
+  KeyRound,
+  Menu,
+  X
 } from 'lucide-react';
 import { normalizePermissions, getFirstAccessibleTab, isCeoExecutiveUser } from '../utils/permissions';
 import { getDayIranCalendarInfo, getCurrentJalaliMonthEvents } from '../utils/iranCalendar';
@@ -81,10 +83,12 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [unitMenuOpen, setUnitMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unitMenuRect, setUnitMenuRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
   const calendarRef = useRef<HTMLDivElement | null>(null);
   const unitMenuRef = useRef<HTMLDivElement | null>(null);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const tabButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const accessibleUnits = useMemo(
@@ -157,15 +161,15 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   }, [activeTab]);
 
-  // Close Calendar & Unit Operations sub-menu popovers on outside click or Escape
+  // Close Calendar, Unit Operations & Mobile Navigation popovers on outside click or Escape
   useEffect(() => {
-    if (!calendarOpen && !unitMenuOpen) return;
+    if (!calendarOpen && !unitMenuOpen && !mobileMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (calendarOpen && calendarRef.current && !calendarRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (calendarOpen && calendarRef.current && !calendarRef.current.contains(target)) {
         setCalendarOpen(false);
       }
       if (unitMenuOpen) {
-        const target = e.target as Node;
         const unitBtn = tabButtonRefs.current['unit-operations'];
         if (
           unitMenuRef.current &&
@@ -175,11 +179,15 @@ export const Navbar: React.FC<NavbarProps> = ({
           setUnitMenuOpen(false);
         }
       }
+      if (mobileMenuOpen && mobileMenuRef.current && !mobileMenuRef.current.contains(target)) {
+        setMobileMenuOpen(false);
+      }
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setCalendarOpen(false);
         setUnitMenuOpen(false);
+        setMobileMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -188,7 +196,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       document.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [calendarOpen, unitMenuOpen]);
+  }, [calendarOpen, unitMenuOpen, mobileMenuOpen]);
 
   const handleUnitOperationsClick = () => {
     if (accessibleUnits.length === 1 && !allowAllUnitsSummary) {
@@ -241,28 +249,48 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header className="bg-white/95 backdrop-blur-sm border-b border-slate-200 sticky top-0 z-40 shadow-2xs no-print">
       {/* Row 1: Compact Utility Header */}
-      <div className="max-w-[1440px] mx-auto px-2.5 sm:px-5 lg:px-6">
+      <div className="max-w-[1560px] mx-auto px-2.5 sm:px-5 lg:px-6">
         <div className="flex items-center justify-between h-11 sm:h-12 gap-2 sm:gap-3">
-          {/* Brand Zone */}
-          <button
-            type="button"
-            onClick={() => onSelectTab(defaultTab)}
-            className="flex items-center gap-2 min-w-0 cursor-pointer text-right shrink-0"
-          >
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-[11px] sm:text-xs shrink-0">
-              ن‌پ
-            </div>
-            <span className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight whitespace-nowrap truncate max-w-[130px] sm:max-w-none">
-              شرکت نگین پرتو نصر
-            </span>
-          </button>
+          {/* Brand Zone + Mobile Menu Trigger */}
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            {navItems.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCalendarOpen(false);
+                  setUnitMenuOpen(false);
+                  setMobileMenuOpen((v) => !v);
+                }}
+                aria-expanded={mobileMenuOpen}
+                aria-label="فهرست منوهای سامانه"
+                className="lg:hidden flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 shrink-0 cursor-pointer"
+              >
+                {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSelectTab(defaultTab)}
+              className="flex items-center gap-2 min-w-0 cursor-pointer text-right shrink-0"
+            >
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-[11px] sm:text-xs shrink-0">
+                ن‌پ
+              </div>
+              <span className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight whitespace-nowrap truncate max-w-[115px] sm:max-w-none">
+                شرکت نگین پرتو نصر
+              </span>
+            </button>
+          </div>
 
           {/* Iranian Date, Occasions & Holidays Widget + User Zone */}
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <div className="relative" ref={calendarRef}>
               <button
                 type="button"
-                onClick={() => setCalendarOpen((v) => !v)}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setCalendarOpen((v) => !v);
+                }}
                 aria-expanded={calendarOpen}
                 aria-haspopup="dialog"
                 title="تقویم رسمی ایران، مناسبت‌ها و تعطیلات ماه"
@@ -280,16 +308,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span className="hidden sm:inline font-bold">{todayCalendar.persianDateFull}</span>
                 <span className="sm:hidden font-bold">{todayCalendar.persianDateShort}</span>
                 <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                    todayCalendar.isHoliday
-                      ? 'bg-rose-600 text-white'
-                      : 'bg-emerald-100 text-emerald-800'
+                  className={`hidden xs:inline sm:inline text-[10px] font-bold ${
+                    todayCalendar.isHoliday ? 'text-rose-700' : 'text-emerald-700'
                   }`}
                 >
-                  {todayCalendar.isHoliday ? 'تعطیل رسمی' : 'روز کاری'}
+                  · {todayCalendar.isHoliday ? 'تعطیل رسمی' : 'روز کاری'}
                 </span>
                 {todayCalendar.occasions.some((o) => o.category !== 'weekly') && (
-                  <span className="hidden lg:inline text-[10.5px] text-slate-600 max-w-[180px] truncate">
+                  <span className="hidden xl:inline text-[10.5px] text-slate-600 max-w-[180px] truncate">
                     · {todayCalendar.primaryOccasionTitle}
                   </span>
                 )}
@@ -458,13 +484,13 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Row 2: Compact Horizontal Single-Line Navigation Strip (No Hamburger) */}
+      {/* Row 2: Compact Horizontal Single-Line Navigation Strip */}
       {navItems.length > 0 && (
         <div className="bg-slate-50/90 border-t border-slate-200/80">
-          <div className="max-w-[1440px] mx-auto px-2 sm:px-5 lg:px-6">
+          <div className="max-w-[1560px] mx-auto px-2 sm:px-5 lg:px-6">
             <nav
               aria-label="منوی اصلی سامانه"
-              className="flex items-center justify-start lg:justify-between gap-1 overflow-x-auto no-scrollbar py-1.5"
+              className="flex items-center justify-start xl:justify-between gap-1 overflow-x-auto no-scrollbar py-1.5"
             >
               <div className="flex items-center gap-1">
                 {navItems.map((item) => {
@@ -602,6 +628,67 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <Layers className="w-3.5 h-3.5 shrink-0" />
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Mobile & Tablet Categorized Quick Drawer */}
+      {mobileMenuOpen && (
+        <div
+          ref={mobileMenuRef}
+          className="lg:hidden fixed inset-x-2 top-[96px] z-50 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 space-y-3 max-h-[76dvh] overflow-y-auto"
+          role="dialog"
+          aria-label="فهرست کامل بخش‌های سامانه"
+        >
+          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+            <div className="text-xs font-extrabold text-slate-900">
+              دسترسی سریع به بخش‌های سامانه
+            </div>
+            {currentUser && (
+              <span className="text-[11px] font-semibold text-slate-500 truncate max-w-[160px]">
+                {currentUser.fullName}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isUnitItem = item.id === 'unit-operations';
+              const isActive = isUnitItem ? isUnitOperationsTabId(activeTab) : activeTab === item.id;
+              return (
+                <button
+                  key={`mob-${item.id}`}
+                  type="button"
+                  onClick={() => {
+                    if (isUnitItem) {
+                      setMobileMenuOpen(false);
+                      handleUnitOperationsClick();
+                    } else {
+                      setMobileMenuOpen(false);
+                      onSelectTab(item.id);
+                    }
+                  }}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    isActive
+                      ? item.accent === 'ceo'
+                        ? 'bg-slate-900 text-amber-300'
+                        : 'bg-indigo-600 text-white'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200/70'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {isUnitItem && (
+                    <span className="text-[10px] opacity-80 persian-num shrink-0">
+                      ({toPersianDigits(accessibleUnits.length)} واحد)
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

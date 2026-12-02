@@ -3008,7 +3008,7 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-2.5 sm:px-5 lg:px-6 py-3.5 sm:py-5 min-w-0">
+      <main className="flex-1 w-full max-w-[1560px] mx-auto px-2.5 sm:px-5 lg:px-6 py-4 sm:py-6 min-w-0">
         {syncingData && (
           <div className="mb-3 px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-between gap-2 text-xs text-indigo-700 font-semibold">
             <div className="flex items-center gap-2">
@@ -3360,15 +3360,15 @@ export default function App() {
 
       {/* Footer */}
       <footer className="no-print border-t border-slate-200 bg-white py-3.5 text-center text-xs text-slate-500">
-        <div className="max-w-[1440px] mx-auto px-4 text-center font-medium">
+        <div className="max-w-[1560px] mx-auto px-4 text-center font-medium">
           طراحی و کد نویسی جواد آبادیان
         </div>
       </footer>
 
       {/* Self-Service Change Password Modal */}
       {isChangePasswordOpen && currentUser && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 no-print">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 no-print">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md max-h-[92dvh] overflow-y-auto">
             <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <KeyRound className="w-5 h-5 text-amber-400" />
