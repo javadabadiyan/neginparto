@@ -4972,12 +4972,16 @@ export default {
       if (path === '/payroll' && method === 'GET') {
         if (!canReadAllCompanyData(authUser, 'payroll', 'view')) return jsonRes(request, env, { success: true, data: [] });
         const period = url.searchParams.get('period');
+        const isLitePayroll = url.searchParams.get('lite') === '1';
+        const selectExpr = isLitePayroll
+          ? "CASE WHEN data_json LIKE '%\"rawFields\":%' AND json_valid(data_json) THEN json_remove(data_json, '$.rawFields') ELSE data_json END"
+          : 'data_json';
         const whereClause = period ? 'period = ?' : '';
         const binds = period ? [period] : [];
         const pg = parsePagination(url);
         if (pg.hasPagination) {
           if (pg.hasCursor || pg.offset === 0) {
-            const page = await getRawJsonArrayPage(env.DB, 'payroll', whereClause, binds, 'data_json', pg.limit, pg.cursorRowId);
+            const page = await getRawJsonArrayPage(env.DB, 'payroll', whereClause, binds, selectExpr, pg.limit, pg.cursorRowId);
             return rawJsonResponse(
               request,
               env,
@@ -4988,7 +4992,7 @@ export default {
           const countStmt = binds.length > 0 ? env.DB.prepare(countSql).bind(...binds) : env.DB.prepare(countSql);
           const [countRow, rawArr] = await Promise.all([
             countStmt.first<{ total: number }>(),
-            getRawJsonArrayString(env.DB, 'payroll', whereClause, binds, 'data_json', pg.limit, pg.offset),
+            getRawJsonArrayString(env.DB, 'payroll', whereClause, binds, selectExpr, pg.limit, pg.offset),
           ]);
           const total = Number(countRow?.total || 0);
           const hasMore = pg.offset + pg.limit < total;
@@ -4998,7 +5002,7 @@ export default {
             `{"success":true,"data":${rawArr},"total":${total},"limit":${pg.limit},"offset":${pg.offset},"hasMore":${hasMore}}`
           );
         }
-        const rawArr = await getRawJsonArrayString(env.DB, 'payroll', whereClause, binds);
+        const rawArr = await getRawJsonArrayString(env.DB, 'payroll', whereClause, binds, selectExpr);
         return rawJsonResponse(request, env, `{"success":true,"data":${rawArr}}`);
       }
 

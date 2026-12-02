@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, Suspense } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -58,15 +58,33 @@ import {
   classifyPayrollRoleTier,
   ROLE_TIER_ORDER,
 } from '../utils/payrollAnalytics';
-import { exportCeoExecutiveReportToExcel, exportCeoSectionToExcel } from '../utils/excel';
 import {
-  CeoMiningUnitsPanel,
   MINING_UNITS_CATALOG,
   buildMiningUnitsBreakdown,
-} from './CeoMiningUnitsPanel';
-import { CeoVolumesPanel } from './CeoVolumesPanel';
-import { CeoMachineryPanel } from './CeoMachineryPanel';
+} from '../utils/miningUnitsAnalytics';
 import { CeoPrintModal, CeoPrintSectionPayload, SectionActionButtons } from './CeoPrintModal';
+
+const CeoMiningUnitsPanel = React.lazy(() =>
+  import('./CeoMiningUnitsPanel').then((m) => ({ default: m.CeoMiningUnitsPanel }))
+);
+const CeoVolumesPanel = React.lazy(() =>
+  import('./CeoVolumesPanel').then((m) => ({ default: m.CeoVolumesPanel }))
+);
+const CeoMachineryPanel = React.lazy(() =>
+  import('./CeoMachineryPanel').then((m) => ({ default: m.CeoMachineryPanel }))
+);
+
+const runCeoSectionExcel = (sheetName: string, rows: Record<string, any>[], fileName: string) => {
+  void import('../utils/excel').then(({ exportCeoSectionToExcel }) => {
+    exportCeoSectionToExcel(sheetName, rows, fileName);
+  });
+};
+
+const CeoPanelFallback = () => (
+  <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+    در حال بارگذاری پنل تحلیلی...
+  </div>
+);
 
 interface CeoDashboardModuleProps {
   users?: User[];
@@ -151,7 +169,7 @@ const ExecutiveTooltip: React.FC<any> = ({ active, payload, label, unit = 'milli
   );
 };
 
-export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
+export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = React.memo(({
   users = [],
   currentUser = null,
   ceoProfile = null,
@@ -576,33 +594,51 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       .sort((a, b) => b.totalNetPayroll + b.totalKaraneh - (a.totalNetPayroll + a.totalKaraneh));
   }, [filteredPersonnel, currPayrollRecords, prevPayrollRecords, currKaranehRecords, prevKaranehRecords, classificationByCode]);
 
-  // Multi-Period Trend (Payroll Net + Karaneh + MoM Growth % across periods)
+  // Multi-Period Trend (Payroll Net + Karaneh + MoM Growth % across periods) — single O(N) Map pass
   const monthlyTrendData = useMemo(() => {
-    const allPeriods = Array.from(
-      new Set([
-        ...payrollList.map((p) => p.period).filter(Boolean),
-        ...karanehList.map((k) => k.period).filter(Boolean),
-      ])
-    ).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    const payrollByPeriod = new Map<string, { total: number; count: number }>();
+    const karanehByPeriod = new Map<string, { total: number; count: number }>();
+    const allPeriodsSet = new Set<string>();
 
-    const sliced = allPeriods.slice(-8);
+    for (let i = 0; i < payrollList.length; i++) {
+      const r = payrollList[i];
+      if (!r.period) continue;
+      allPeriodsSet.add(r.period);
+      if (!matchesSiteFilter(r.workLocation, r.department)) continue;
+      let entry = payrollByPeriod.get(r.period);
+      if (!entry) {
+        entry = { total: 0, count: 0 };
+        payrollByPeriod.set(r.period, entry);
+      }
+      entry.total += Number(r.netPayable || 0);
+      entry.count += 1;
+    }
+
+    for (let i = 0; i < karanehList.length; i++) {
+      const k = karanehList[i];
+      if (!k.period) continue;
+      allPeriodsSet.add(k.period);
+      const jc = classificationByCode.get(String(k.personnelCode || '').trim());
+      if (!matchesSiteFilter(jc?.workLocation, k.department)) continue;
+      let entry = karanehByPeriod.get(k.period);
+      if (!entry) {
+        entry = { total: 0, count: 0 };
+        karanehByPeriod.set(k.period, entry);
+      }
+      entry.total += Number(k.finalKaraneh || 0);
+      entry.count += 1;
+    }
+
+    const sliced = Array.from(allPeriodsSet)
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+      .slice(-8);
+
     return sliced.map((period, idx) => {
-      const prRows = payrollList.filter(
-        (r) => r.period === period && matchesSiteFilter(r.workLocation, r.department)
-      );
-      const krRows = karanehList.filter((k) => {
-        if (k.period !== period) return false;
-        const jc = classificationByCode.get(String(k.personnelCode || '').trim());
-        return matchesSiteFilter(jc?.workLocation, k.department);
-      });
-      const prTotal = prRows.reduce((s, r) => s + Number(r.netPayable || 0), 0);
-      const krTotal = krRows.reduce((s, k) => s + Number(k.finalKaraneh || 0), 0);
-      const prevPr =
-        idx > 0
-          ? payrollList
-              .filter((r) => r.period === sliced[idx - 1] && matchesSiteFilter(r.workLocation, r.department))
-              .reduce((s, r) => s + Number(r.netPayable || 0), 0)
-          : 0;
+      const pr = payrollByPeriod.get(period);
+      const kr = karanehByPeriod.get(period);
+      const prTotal = pr?.total || 0;
+      const krTotal = kr?.total || 0;
+      const prevPr = idx > 0 ? (payrollByPeriod.get(sliced[idx - 1])?.total || 0) : 0;
       const growthPct = prevPr > 0 ? Number((((prTotal - prevPr) / prevPr) * 100).toFixed(1)) : 0;
       return {
         period: toPersianDigits(period),
@@ -612,7 +648,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         payrollMillion: Number((prTotal / 1_000_000).toFixed(1)),
         karanehMillion: Number((krTotal / 1_000_000).toFixed(1)),
         growthPct,
-        headcount: Math.max(prRows.length, krRows.length),
+        headcount: Math.max(pr?.count || 0, kr?.count || 0),
       };
     });
   }, [payrollList, karanehList, classificationByCode, siteOrDeptFilter]);
@@ -986,7 +1022,8 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       : `واحد: ${siteOrDeptFilter.slice(5)}`;
 
   const handleExportExcel = () => {
-    exportCeoExecutiveReportToExcel({
+    void import('../utils/excel').then(({ exportCeoExecutiveReportToExcel }) => {
+      exportCeoExecutiveReportToExcel({
       reportTitle: 'گزارش جامع راهبردی مدیر عامل شرکت نگین پرتو نصر',
       companyName: 'شرکت نگین پرتو نصر',
       ceoDisplayName: ceoBadgeLabel,
@@ -1106,6 +1143,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
         brokenMachineryCount: u.brokenMachineryCount,
         fleetReadinessPct: u.fleetReadinessPct,
       })),
+      });
     });
   };
 
@@ -1971,7 +2009,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                   })
                 }
                 onExcel={() =>
-                  exportCeoSectionToExcel(
+                  runCeoSectionExcel(
                     'رشد_و_کاهش_شاخص_ها',
                     growthSummaryRows.map((g, i) => ({
                       'ردیف': i + 1,
@@ -2100,7 +2138,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                     })
                   }
                   onExcel={() =>
-                    exportCeoSectionToExcel(
+                    runCeoSectionExcel(
                       'روند_دوره_ای_حقوق_کارانه',
                       monthlyTrendData.map((m, i) => ({
                         'ردیف': i + 1,
@@ -2223,7 +2261,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                           })
                         }
                         onExcel={() =>
-                          exportCeoSectionToExcel(
+                          runCeoSectionExcel(
                             'شاخص_واحدهای_مجزا',
                             miningUnitsBreakdown.map((u, idx) => ({
                               'ردیف': idx + 1,
@@ -2371,7 +2409,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                     })
                   }
                   onExcel={() =>
-                    exportCeoSectionToExcel(
+                    runCeoSectionExcel(
                       'هزینه_مراکز_معدنی',
                       siteAndDeptCosts.map((s, i) => ({
                         'ردیف': i + 1,
@@ -2484,7 +2522,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                     })
                   }
                   onExcel={() =>
-                    exportCeoSectionToExcel(
+                    runCeoSectionExcel(
                       'آنالیز_کارانه_واحدها',
                       unitKaranehBreakdown.map((u, i) => ({
                         'ردیف': i + 1,
@@ -2598,7 +2636,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                     })
                   }
                   onExcel={() =>
-                    exportCeoSectionToExcel(
+                    runCeoSectionExcel(
                       'تحلیل_رده_های_سازمانی',
                       roleTierStats.map((r, i) => ({
                         'ردیف': i + 1,
@@ -2702,7 +2740,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                     })
                   }
                   onExcel={() =>
-                    exportCeoSectionToExcel(
+                    runCeoSectionExcel(
                       'گروه_های_شغلی',
                       ceoJobGroupStats.map((g, i) => ({
                         'ردیف': i + 1,
@@ -2821,7 +2859,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                   })
                 }
                 onExcel={() =>
-                  exportCeoSectionToExcel(
+                  runCeoSectionExcel(
                     'رشد_تولید_معدن',
                     miningOpsSummary.perUnitVolumeRows.map((v, i) => ({
                       'ردیف': i + 1,
@@ -2869,40 +2907,46 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
             </div>
           </div>
 
-          <CeoVolumesPanel
-            readOnly
-            records={miningVolumes}
-            unitNames={MINING_UNITS_CATALOG.map((u) => u.unitName)}
-            canExportExcel={canExport}
-            canPrint={canPrint}
-            onOpenPrintModal={setSectionPrintPayload}
-          />
+          <Suspense fallback={<CeoPanelFallback />}>
+            <CeoVolumesPanel
+              readOnly
+              records={miningVolumes}
+              unitNames={MINING_UNITS_CATALOG.map((u) => u.unitName)}
+              canExportExcel={canExport}
+              canPrint={canPrint}
+              onOpenPrintModal={setSectionPrintPayload}
+            />
+          </Suspense>
         </div>
       )}
 
       {/* Tab 4: Workshop & Fleet Machinery Readiness */}
       {activeSectionTab === 'machinery' && (
-        <CeoMachineryPanel
-          readOnly
-          records={miningMachinery}
-          unitNames={MINING_UNITS_CATALOG.map((u) => u.unitName)}
-          canExportExcel={canExport}
-          canPrint={canPrint}
-          onOpenPrintModal={setSectionPrintPayload}
-        />
+        <Suspense fallback={<CeoPanelFallback />}>
+          <CeoMachineryPanel
+            readOnly
+            records={miningMachinery}
+            unitNames={MINING_UNITS_CATALOG.map((u) => u.unitName)}
+            canExportExcel={canExport}
+            canPrint={canPrint}
+            onOpenPrintModal={setSectionPrintPayload}
+          />
+        </Suspense>
       )}
 
       {/* Tab 5: Separated Units + Aggregated Reports */}
       {activeSectionTab === 'units' && (
         <div className="space-y-5">
-          <CeoMiningUnitsPanel
-            units={miningUnitsBreakdown}
-            payrollPeriodLabel={activePayrollPeriod}
-            karanehPeriodLabel={activeKaranehPeriod}
-            canPrint={canPrint}
-            canExportExcel={canExport}
-            onOpenPrintModal={setSectionPrintPayload}
-          />
+          <Suspense fallback={<CeoPanelFallback />}>
+            <CeoMiningUnitsPanel
+              units={miningUnitsBreakdown}
+              payrollPeriodLabel={activePayrollPeriod}
+              karanehPeriodLabel={activeKaranehPeriod}
+              canPrint={canPrint}
+              canExportExcel={canExport}
+              onOpenPrintModal={setSectionPrintPayload}
+            />
+          </Suspense>
 
           <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
@@ -2977,7 +3021,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                     })
                   }
                   onExcel={() =>
-                    exportCeoSectionToExcel(
+                    runCeoSectionExcel(
                       'تجمیع_گزارش_واحدها',
                       unitReportsSummaryByUnit.map((row, i) => {
                         const gPct = row.prevSum > 0 ? ((row.actualSum - row.prevSum) / row.prevSum) * 100 : 0;
@@ -3293,7 +3337,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                 }}
                 onExcel={() => {
                   if (activeRegisterTab === 'alerts') {
-                    exportCeoSectionToExcel(
+                    runCeoSectionExcel(
                       'هشدارهای_مدیریتی',
                       executiveAlerts.map((a, i) => ({
                         'ردیف': i + 1,
@@ -3305,7 +3349,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                       'کارتابل_هشدارهای_مدیریتی.xlsx'
                     );
                   } else if (activeRegisterTab === 'commitments') {
-                    exportCeoSectionToExcel(
+                    runCeoSectionExcel(
                       'ریسک_تعهدات',
                       commitmentAnalysis.riskRows.map((c, i) => ({
                         'ردیف': i + 1,
@@ -3320,7 +3364,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                       'ریسک_تعهدات_پرسنل.xlsx'
                     );
                   } else if (activeRegisterTab === 'sites') {
-                    exportCeoSectionToExcel(
+                    runCeoSectionExcel(
                       'عملکرد_مراکز_معدنی',
                       siteAndDeptCosts.map((s, i) => ({
                         'ردیف': i + 1,
@@ -3337,7 +3381,7 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
                       'عملکرد_مراکز_معدنی.xlsx'
                     );
                   } else {
-                    exportCeoSectionToExcel(
+                    runCeoSectionExcel(
                       'طبقه_بندی_مشاغل',
                       filteredClassifications.map((jc, i) => ({
                         'ردیف': i + 1,
@@ -3603,4 +3647,4 @@ export const CeoDashboardModule: React.FC<CeoDashboardModuleProps> = ({
       )}
     </>
   );
-};
+});

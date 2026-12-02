@@ -9,12 +9,17 @@ import {
   getPreviousPeriodId,
   calculateComparison,
 } from '../utils/persian';
-import {
-  downloadCeoVolumesTemplate,
-  exportCeoVolumesToExcel,
-  exportCeoSectionToExcel,
-} from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
+
+const runDownloadVolumesTemplate = () => {
+  void import('../utils/excel').then(({ downloadCeoVolumesTemplate }) => downloadCeoVolumesTemplate());
+};
+const runExportCeoVolumes = (records: MiningVolumeRecord[]) => {
+  void import('../utils/excel').then(({ exportCeoVolumesToExcel }) => exportCeoVolumesToExcel(records));
+};
+const runCeoSectionExcel = (sheetName: string, rows: Record<string, any>[], fileName: string) => {
+  void import('../utils/excel').then(({ exportCeoSectionToExcel }) => exportCeoSectionToExcel(sheetName, rows, fileName));
+};
 import { EditorStampCell } from './EditorStampCell';
 import { CeoPrintModal, CeoPrintSectionPayload, SectionActionButtons } from './CeoPrintModal';
 import {
@@ -316,7 +321,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
     ],
     fileNameBase: `گزارش_حجم_عملیات_${effectiveCurrentPeriod}`,
     triggerAutoPrint: autoPrint,
-    onExportExcel: canExportExcel ? () => exportCeoVolumesToExcel(records) : undefined,
+    onExportExcel: canExportExcel ? () => runExportCeoVolumes(records) : undefined,
   });
 
   const buildTrendPrintPayload = (autoPrint: boolean): CeoPrintSectionPayload => ({
@@ -339,7 +344,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
     triggerAutoPrint: autoPrint,
     onExportExcel: canExportExcel
       ? () =>
-          exportCeoSectionToExcel(
+          runCeoSectionExcel(
             'روند_ماهانه_حجم',
             monthlyHistoryData.map((h) => ({
               'دوره': h.label,
@@ -456,7 +461,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
 
             {!readOnly && (effectiveCanCreate || effectiveCanImportExcel) && (
               <button
-                onClick={() => downloadCeoVolumesTemplate()}
+                onClick={() => runDownloadVolumesTemplate()}
                 className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer"
               >
                 <Download className="w-4 h-4 text-indigo-600" />
@@ -466,7 +471,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
 
             {canExportExcel && (
               <button
-                onClick={() => exportCeoVolumesToExcel(records)}
+                onClick={() => runExportCeoVolumes(records)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded-xl text-xs font-semibold transition-all cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4" />
@@ -556,7 +561,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
           moduleType="ceoVolumes"
           title="ورود هوشمند اکسل آمار حجم عملیات ماهانه معدن"
           subtitle="ستون‌های فایل اکسل خود را با شاخص‌های دوره، واحد معدن، حجم محقق‌شده و برنامه هدف تطبیق دهید."
-          onDownloadTemplate={downloadCeoVolumesTemplate}
+          onDownloadTemplate={runDownloadVolumesTemplate}
           onCancel={() => setShowSmartImport(false)}
           accentColor="indigo"
           onImport={async (mappedRows) => {
@@ -649,7 +654,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
               onPrint={() => emitPrint(buildComparisonPrintPayload(false))}
               onPdf={() => emitPrint(buildComparisonPrintPayload(true))}
               onExcel={() =>
-                exportCeoSectionToExcel(
+                runCeoSectionExcel(
                   'مقایسه_حجم_ماهانه',
                   comparisonRows.map((r, i) => ({
                     'ردیف': i + 1,
@@ -726,7 +731,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
               onPrint={() => emitPrint(buildTrendPrintPayload(false))}
               onPdf={() => emitPrint(buildTrendPrintPayload(true))}
               onExcel={() =>
-                exportCeoSectionToExcel(
+                runCeoSectionExcel(
                   'روند_ماهانه_حجم',
                   monthlyHistoryData.map((h, i) => ({
                     'ردیف': i + 1,
@@ -786,7 +791,7 @@ export const CeoVolumesPanel: React.FC<CeoVolumesPanelProps> = ({
             canExportExcel={canExportExcel}
             onPrint={() => emitPrint(buildComparisonPrintPayload(false))}
             onPdf={() => emitPrint(buildComparisonPrintPayload(true))}
-            onExcel={() => exportCeoVolumesToExcel(records)}
+            onExcel={() => runExportCeoVolumes(records)}
           />
         </div>
         <table className="w-full text-right text-xs">

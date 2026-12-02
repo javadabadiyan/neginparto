@@ -4,12 +4,17 @@ import {
   MiningMachineryStatus,
 } from '../types';
 import { toPersianDigits } from '../utils/persian';
-import {
-  downloadCeoMachineryTemplate,
-  exportCeoMachineryToExcel,
-  exportCeoSectionToExcel,
-} from '../utils/excel';
 import { SmartExcelImportMapper } from './SmartExcelImportMapper';
+
+const runDownloadMachineryTemplate = () => {
+  void import('../utils/excel').then(({ downloadCeoMachineryTemplate }) => downloadCeoMachineryTemplate());
+};
+const runExportCeoMachinery = (records: MiningMachineryRecord[]) => {
+  void import('../utils/excel').then(({ exportCeoMachineryToExcel }) => exportCeoMachineryToExcel(records));
+};
+const runCeoSectionExcel = (sheetName: string, rows: Record<string, any>[], fileName: string) => {
+  void import('../utils/excel').then(({ exportCeoSectionToExcel }) => exportCeoSectionToExcel(sheetName, rows, fileName));
+};
 import { EditorStampCell } from './EditorStampCell';
 import { CeoPrintModal, CeoPrintSectionPayload, SectionActionButtons } from './CeoPrintModal';
 import {
@@ -221,7 +226,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
     ],
     fileNameBase: 'گزارش_وضعیت_ناوگان_و_تعمیرگاه',
     triggerAutoPrint: autoPrint,
-    onExportExcel: canExportExcel ? () => exportCeoMachineryToExcel(filteredRecords) : undefined,
+    onExportExcel: canExportExcel ? () => runExportCeoMachinery(filteredRecords) : undefined,
   });
 
   const buildUnitReadinessPrintPayload = (autoPrint: boolean): CeoPrintSectionPayload => ({
@@ -247,7 +252,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
     triggerAutoPrint: autoPrint,
     onExportExcel: canExportExcel
       ? () =>
-          exportCeoSectionToExcel(
+          runCeoSectionExcel(
             'آماده_به_کاری_واحدها',
             unitChartData.map((u, i) => {
               const sum = u.ready + u.stopped;
@@ -338,7 +343,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
 
             {!readOnly && (effectiveCanCreate || effectiveCanImportExcel) && (
               <button
-                onClick={() => downloadCeoMachineryTemplate()}
+                onClick={() => runDownloadMachineryTemplate()}
                 className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-all cursor-pointer"
               >
                 <Download className="w-4 h-4 text-indigo-600" />
@@ -348,7 +353,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
 
             {canExportExcel && (
               <button
-                onClick={() => exportCeoMachineryToExcel(records)}
+                onClick={() => runExportCeoMachinery(records)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded-xl text-xs font-semibold transition-all cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4" />
@@ -434,7 +439,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
           moduleType="ceoMachinery"
           title="ورود هوشمند اکسل ماشین‌آلات آماده به کار و دستگاه‌های تعمیرگاه"
           subtitle="تمامی فایل‌های اکسل لیست ماشین‌آلات، کد دستگاه، وضعیت آماده‌به‌کار یا خراب در تعمیرگاه به صورت خودکار تطبیق داده می‌شوند."
-          onDownloadTemplate={downloadCeoMachineryTemplate}
+          onDownloadTemplate={runDownloadMachineryTemplate}
           onCancel={() => setShowSmartImport(false)}
           accentColor="amber"
           onImport={async (mappedRows) => {
@@ -572,7 +577,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
                 triggerAutoPrint: true,
               })}
               onExcel={() =>
-                exportCeoSectionToExcel(
+                runCeoSectionExcel(
                   'ترکیب_وضعیت_ناوگان',
                   stats.pieData.map((d, i) => ({
                     'ردیف': i + 1,
@@ -621,7 +626,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
               onPrint={() => emitPrint(buildUnitReadinessPrintPayload(false))}
               onPdf={() => emitPrint(buildUnitReadinessPrintPayload(true))}
               onExcel={() =>
-                exportCeoSectionToExcel(
+                runCeoSectionExcel(
                   'آماده_به_کاری_واحدها',
                   unitChartData.map((u, i) => {
                     const sum = u.ready + u.stopped;
@@ -669,7 +674,7 @@ export const CeoMachineryPanel: React.FC<CeoMachineryPanelProps> = ({
             canExportExcel={canExportExcel}
             onPrint={() => emitPrint(buildFleetTablePrintPayload(false))}
             onPdf={() => emitPrint(buildFleetTablePrintPayload(true))}
-            onExcel={() => exportCeoMachineryToExcel(filteredRecords)}
+            onExcel={() => runExportCeoMachinery(filteredRecords)}
           />
         </div>
         <table className="w-full text-right text-xs">

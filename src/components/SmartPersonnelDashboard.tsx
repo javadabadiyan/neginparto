@@ -45,7 +45,6 @@ import {
 } from '../types';
 import { formatRial, formatPercent, toPersianDigits, getPeriodLabel } from '../utils/persian';
 import { classifyPayrollRoleTier, ROLE_TIER_ORDER } from '../utils/payrollAnalytics';
-import { exportSmartPersonnelReportToExcel } from '../utils/excel';
 
 interface SmartPersonnelDashboardProps {
   personnel: Personnel[];
@@ -1639,7 +1638,8 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
   });
 
   const handleExportExcel = () => {
-    exportSmartPersonnelReportToExcel({
+    void import('../utils/excel').then(({ exportSmartPersonnelReportToExcel }) => {
+      exportSmartPersonnelReportToExcel({
       filterSummary: filterSummaryText,
       totalPersonnel: filteredPersonnel.length,
       activePersonnel: activePersonnelCount,
@@ -1673,6 +1673,7 @@ export const SmartPersonnelDashboard: React.FC<SmartPersonnelDashboardProps> = (
       benefitsAnalytics: toExcelBlock(benefitsDataset),
       karanehAnalytics: toExcelBlock(karanehDataset),
       netPayAnalytics: toExcelBlock(netPayDataset),
+      });
     });
   };
 

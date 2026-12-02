@@ -60,7 +60,10 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const isAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'javadabadiyan';
   const isCeoExec = isCeoExecutiveUser(currentUser);
-  const perms = normalizePermissions(currentUser?.permissions);
+  const perms = useMemo(
+    () => normalizePermissions(currentUser?.permissions),
+    [currentUser?.permissions]
+  );
 
   const canViewDashboard = isAdmin || Boolean(perms.system?.dashboardStats);
   const canViewSmartDashboard = isAdmin || Boolean(perms.smartDashboard?.view);

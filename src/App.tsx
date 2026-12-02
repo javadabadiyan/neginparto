@@ -96,6 +96,8 @@ export default function App() {
   const isReloadingDataRef = useRef<boolean>(false);
   const hasLoadedOnceRef = useRef<boolean>(false);
   const hasLoadedFullDocsRef = useRef<boolean>(false);
+  const hasFullPayrollRawRef = useRef<boolean>(false);
+  const payrollFetchModeRef = useRef<'none' | 'lite' | 'full'>('none');
   const lastSyncCheckAtRef = useRef<number>(0);
 
   const notifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -329,6 +331,8 @@ export default function App() {
     isReloadingDataRef.current = false;
     hasLoadedOnceRef.current = false;
     hasLoadedFullDocsRef.current = false;
+    hasFullPayrollRawRef.current = false;
+    payrollFetchModeRef.current = 'none';
     lastSyncCheckAtRef.current = 0;
     setSyncingData(false);
     setSyncError(null);
@@ -503,15 +507,21 @@ export default function App() {
     let cachedSnap: Awaited<ReturnType<typeof getCachedSnapshot>> = null;
     try {
       cachedSnap = activeUserId ? await getCachedSnapshot(activeUserId) : null;
-      if (loadedForUserIdRef.current !== activeUserId) return;
+    if (loadedForUserIdRef.current !== activeUserId) return;
 
       if (cachedSnap?.bundle && !hasLoadedOnceRef.current) {
         applyBundleToState(cachedSnap.bundle, Boolean(cachedSnap.hasFullPayroll));
         hasLoadedFullDocsRef.current = Boolean(cachedSnap.hasFullDocs);
+        if (cachedSnap.hasFullPayroll && Array.isArray(cachedSnap.bundle.payroll)) {
+          hasFullPayrollRawRef.current = cachedSnap.bundle.payroll.some(
+            (r: any) => r?.rawFields && typeof r.rawFields === 'object' && Object.keys(r.rawFields).length > 0
+          );
+        }
       }
 
       if (!force && cachedSnap?.bundle && cachedSnap?.syncVersion) {
         try {
+          lastSyncCheckAtRef.current = Date.now();
           const meta = await api.getSyncVersion();
           if (loadedForUserIdRef.current !== activeUserId) return;
           if (meta?.syncVersion && String(meta.syncVersion) === String(cachedSnap.syncVersion)) {
@@ -536,7 +546,31 @@ export default function App() {
         setSyncError(null);
       }
 
+      lastSyncCheckAtRef.current = Date.now();
       const useLiteFirst = true;
+
+      // Batch & throttle progressive pagination callbacks (~450ms) so multi-thousand-row
+      // dashboards do not trigger 20-30 back-to-back React + memo recalculation storms.
+      const pendingDomainUpdates = new Map<string, any[]>();
+      let progressTimer: ReturnType<typeof setTimeout> | null = null;
+      const flushDomainProgress = () => {
+        if (progressTimer) {
+          clearTimeout(progressTimer);
+          progressTimer = null;
+        }
+        if (pendingDomainUpdates.size === 0) return;
+        const entries = Array.from(pendingDomainUpdates.entries());
+        pendingDomainUpdates.clear();
+        for (const [domain, items] of entries) {
+          if (domain === 'personnel') setPersonnelList(items);
+          else if (domain === 'karaneh') setKaranehList(items);
+          else if (domain === 'payroll') setPayrollList(items);
+          else if (domain === 'jobClassifications') setJobClassifications(items);
+          else if (domain === 'commitments') setCommitments(items);
+          else if (domain === 'unitReports') setUnitReports(items);
+        }
+      };
+
       const bundle = await api.getBootstrapData({
         lite: useLiteFirst,
         priorityDomain: activeTab,
@@ -556,14 +590,16 @@ export default function App() {
             const firstSync = String(
               firstBundle.syncVersion || (firstBundle.dbStatus as any)?.syncVersion || Date.now()
             );
-            void saveCachedSnapshot({
-              userId: activeUserId,
-              syncVersion: firstSync,
-              savedAt: Date.now(),
-              hasFullDocs: false,
-              hasFullPayroll: (firstBundle.payroll || []).length > 0,
-              bundle: firstBundle,
-            });
+            setTimeout(() => {
+              void saveCachedSnapshot({
+                userId: activeUserId,
+                syncVersion: firstSync,
+                savedAt: Date.now(),
+                hasFullDocs: false,
+                hasFullPayroll: (firstBundle.payroll || []).length > 0,
+                bundle: firstBundle,
+              });
+            }, 350);
           }
           if (!firstBundle.partialErrors?.length) {
             setSyncError(null);
@@ -575,14 +611,17 @@ export default function App() {
         onDomainProgress: (domain, items) => {
           if (loadedForUserIdRef.current !== activeUserId || (isBatchImportActive() && !force)) return;
           if (!Array.isArray(items)) return;
-          if (domain === 'personnel') setPersonnelList(items);
-          else if (domain === 'karaneh') setKaranehList(items);
-          else if (domain === 'payroll') setPayrollList(items);
-          else if (domain === 'jobClassifications') setJobClassifications(items);
-          else if (domain === 'commitments') setCommitments(items);
-          else if (domain === 'unitReports') setUnitReports(items);
+          pendingDomainUpdates.set(domain, items);
+          if (!progressTimer) {
+            progressTimer = setTimeout(flushDomainProgress, 450);
+          }
         },
       });
+      if (progressTimer) {
+        clearTimeout(progressTimer);
+        progressTimer = null;
+      }
+      pendingDomainUpdates.clear();
       if (loadedForUserIdRef.current !== activeUserId || (isBatchImportActive() && !force)) return;
 
       hasLoadedFullDocsRef.current =
@@ -628,14 +667,16 @@ export default function App() {
         const mergedBundleForCache = cachedPayrollFallback
           ? { ...bundle, payroll: cachedPayrollFallback }
           : bundle;
-        void saveCachedSnapshot({
-          userId: activeUserId,
-          syncVersion: bundle.partialErrors?.length ? `${resolvedSync}-partial` : resolvedSync,
-          savedAt: Date.now(),
-          hasFullDocs: hasLoadedFullDocsRef.current,
-          hasFullPayroll: Boolean(cachedPayrollFallback) || (!bundle.isLite && (bundle.payroll || []).length > 0),
-          bundle: mergedBundleForCache,
-        });
+        setTimeout(() => {
+          void saveCachedSnapshot({
+            userId: activeUserId,
+            syncVersion: bundle.partialErrors?.length ? `${resolvedSync}-partial` : resolvedSync,
+            savedAt: Date.now(),
+            hasFullDocs: hasLoadedFullDocsRef.current,
+            hasFullPayroll: Boolean(cachedPayrollFallback) || (!bundle.isLite && (bundle.payroll || []).length > 0),
+            bundle: mergedBundleForCache,
+          });
+        }, 350);
       }
 
       if (bundle.partialErrors && bundle.partialErrors.length > 0) {
@@ -733,37 +774,56 @@ export default function App() {
     }
   }, [currentUser, activeTab]);
 
-  // Lazy-load full payroll slice ONLY when user navigates to payroll, ceo-dashboard, or smart-dashboard and payrollList is still empty
+  // Lazy-load payroll slice ONLY when user navigates to payroll, ceo-dashboard, or smart-dashboard.
+  // Use fast lite=1 mode (stripping massive 226-column rawFields) for analytical dashboards so CPU/network stay fast.
   useEffect(() => {
     if (!currentUser?.id || isBatchImportActive()) return;
     if (activeTab !== 'payroll' && activeTab !== 'ceo-dashboard' && activeTab !== 'smart-dashboard') return;
-    if (payrollList.length > 0) return;
+    const needFullRaw = activeTab === 'payroll';
+    if (payrollList.length > 0 && (!needFullRaw || hasFullPayrollRawRef.current)) return;
+    const targetMode: 'lite' | 'full' = needFullRaw ? 'full' : 'lite';
+    if (payrollFetchModeRef.current === 'full') return;
+    if (payrollFetchModeRef.current === 'lite' && targetMode === 'lite') return;
     if (Number(dbStatus?.totalPayrollRecords || 0) <= 0) return;
     const isAdmin = currentUser.role === 'super_admin' || currentUser.username === 'javadabadiyan';
     const isCeoExec = isCeoExecutiveUser(currentUser);
     const perms = isAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions);
     if (!isAdmin && !isCeoExec && !perms.payroll?.view && !perms.ceoDashboard?.view && !perms.smartDashboard?.view) return;
     const uid = currentUser.id;
-    api.getPayroll()
+    payrollFetchModeRef.current = targetMode;
+    api.getPayroll(undefined, { lite: !needFullRaw })
       .then(async (payData) => {
-        if (!isBatchImportActive() && Array.isArray(payData)) {
-          setPayrollList(payData);
-          const existingSnap = await getCachedSnapshot(uid).catch(() => null);
-          if (existingSnap?.bundle) {
+        if (loadedForUserIdRef.current !== uid || isBatchImportActive() || !Array.isArray(payData)) return;
+        if (targetMode === 'lite' && hasFullPayrollRawRef.current) return;
+        if (needFullRaw) {
+          hasFullPayrollRawRef.current = true;
+        }
+        setPayrollList(payData);
+        const existingSnap = await getCachedSnapshot(uid).catch(() => null);
+        if (existingSnap?.bundle) {
+          setTimeout(() => {
             void saveCachedSnapshot({
               ...existingSnap,
               savedAt: Date.now(),
               hasFullPayroll: true,
               bundle: { ...existingSnap.bundle, payroll: payData },
             });
-          }
+          }, 350);
         }
       })
       .catch((err: any) => {
-        if (isBatchImportActive()) return;
+        if (payrollFetchModeRef.current === targetMode) {
+          payrollFetchModeRef.current = 'none';
+        }
+        if (loadedForUserIdRef.current !== uid || isBatchImportActive()) return;
         const msg = err?.message || 'خطا در دریافت جدول حقوق از سرور';
         setSyncError(msg);
         showNotification(msg, 'error');
+      })
+      .finally(() => {
+        if (payrollFetchModeRef.current === targetMode) {
+          payrollFetchModeRef.current = 'none';
+        }
       });
   }, [activeTab, currentUser?.id, dbStatus?.totalPayrollRecords, payrollList.length]);
 

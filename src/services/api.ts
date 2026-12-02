@@ -1583,15 +1583,19 @@ export const api = {
   // Payroll (حقوق و دستمزد)
   async getPayroll(
     period?: string,
-    options?: { onProgress?: (itemsSoFar: PayrollRecord[], total: number) => void }
+    options?: { lite?: boolean; onProgress?: (itemsSoFar: PayrollRecord[], total: number) => void }
   ): Promise<PayrollRecord[]> {
     const engine = await detectStorageEngine();
     if (engine === 'indexeddb') return embeddedDb.getPayroll(period);
-    const route = period ? `/payroll?period=${encodeURIComponent(period)}` : '/payroll';
+    const params = new URLSearchParams();
+    if (period) params.set('period', period);
+    if (options?.lite && engine === 'cloudflare') params.set('lite', '1');
+    const qs = params.toString();
+    const route = qs ? `/payroll?${qs}` : '/payroll';
     if (engine === 'cloudflare') {
       return fetchPaginatedCloudflareList<PayrollRecord>(
         route,
-        140,
+        options?.lite ? 340 : 140,
         'خطا در دریافت لیست حقوق و دستمزد',
         0,
         [],
