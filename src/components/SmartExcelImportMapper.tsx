@@ -11,6 +11,7 @@ import {
   Table as TableIcon,
   X,
   Search,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   SmartImportModuleType,
@@ -20,9 +21,21 @@ import {
   extractRowsFromSheet,
   autoMatchColumns,
   transformMappedRows,
+  analyzeExcelDuplicatePersonnelCodes,
 } from '../utils/smartExcel';
-import { toPersianDigits } from '../utils/persian';
+import { toPersianDigits, formatRial, getPeriodLabel } from '../utils/persian';
+import { normalizeDuplicateKey } from '../utils/duplicates';
 import { BatchImportProgress, subscribeBatchImportProgress } from '../services/api';
+
+export interface AnalyzedSheetInfo {
+  fileName: string;
+  sheetName: string;
+  headerRowIndex: number;
+  rows2D: any[][];
+  headers: string[];
+  rows: Record<string, any>[];
+  mapping: Record<string, string>;
+}
 
 interface SmartExcelImportMapperProps {
   moduleType: SmartImportModuleType;
@@ -32,6 +45,7 @@ interface SmartExcelImportMapperProps {
   templateLabel?: string;
   onImport: (mappedRows: Record<string, any>[]) => Promise<void> | void;
   onCancel?: () => void;
+  onSheetAnalyzed?: (info: AnalyzedSheetInfo) => void;
   extraOptions?: React.ReactNode;
   accentColor?: 'indigo' | 'emerald' | 'amber' | 'violet' | 'cyan';
   confirmLabel?: string;
@@ -129,9 +143,10 @@ const MappingMatrix = memo<MappingMatrixProps>(({
 interface LiveDataPreviewProps {
   previewRows: Record<string, any>[];
   previewFields: { key: string; label: string }[];
+  duplicateCodeMap?: Map<string, { count: number; rowNumbers: number[] }>;
 }
 
-const LiveDataPreview = memo<LiveDataPreviewProps>(({ previewRows, previewFields }) => {
+const LiveDataPreview = memo<LiveDataPreviewProps>(({ previewRows, previewFields, duplicateCodeMap }) => {
   if (previewRows.length === 0 || previewFields.length === 0) return null;
   return (
     <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
@@ -152,16 +167,27 @@ const LiveDataPreview = memo<LiveDataPreviewProps>(({ previewRows, previewFields
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {previewRows.map((row, idx) => (
-              <tr key={idx} className="hover:bg-slate-50/60">
-                <td className="px-3 py-2 text-slate-400">{toPersianDigits(idx + 1)}</td>
-                {previewFields.map((f) => (
-                  <td key={f.key} className="px-3 py-2 text-slate-700 whitespace-nowrap max-w-[180px] truncate">
-                    {String(row[f.key] ?? '—')}
+            {previewRows.map((row, idx) => {
+              const dupInfo = duplicateCodeMap?.get(normalizeDuplicateKey(row.personnelCode));
+              const isDup = Boolean(dupInfo && dupInfo.count > 1);
+              return (
+                <tr key={idx} className={isDup ? 'bg-amber-50/70 hover:bg-amber-100/50' : 'hover:bg-slate-50/60'}>
+                  <td className="px-3 py-2 text-slate-400">
+                    <span>{toPersianDigits(idx + 1)}</span>
+                    {isDup && (
+                      <span className="mr-1.5 px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-bold">
+                        تکراری ({toPersianDigits(dupInfo!.count)}×)
+                      </span>
+                    )}
                   </td>
-                ))}
-              </tr>
-            ))}
+                  {previewFields.map((f) => (
+                    <td key={f.key} className="px-3 py-2 text-slate-700 whitespace-nowrap max-w-[180px] truncate">
+                      {String(row[f.key] ?? '—')}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -177,6 +203,7 @@ export const SmartExcelImportMapper: React.FC<SmartExcelImportMapperProps> = ({
   templateLabel = 'دانلود فایل نمونه اکسل',
   onImport,
   onCancel,
+  onSheetAnalyzed,
   extraOptions,
   accentColor = 'indigo',
   confirmLabel = 'تایید و ورود هوشمند اطلاعات',
@@ -228,11 +255,27 @@ export const SmartExcelImportMapper: React.FC<SmartExcelImportMapperProps> = ({
     return extractRowsFromSheet(activeSheet.rows2D, headerRowIndex);
   }, [activeSheet, headerRowIndex]);
 
+  const [showDuplicateDetails, setShowDuplicateDetails] = useState(true);
+
   const runAutoMatch = (headers: string[]) => {
     const auto = autoMatchColumns(headers, targetFields);
     setMapping(auto);
     setAutoMatchedKeys(new Set(Object.keys(auto)));
+    return auto;
   };
+
+  useEffect(() => {
+    if (!onSheetAnalyzed || !workbookInfo || !activeSheet) return;
+    onSheetAnalyzed({
+      fileName: workbookInfo.fileName,
+      sheetName: activeSheet.name,
+      headerRowIndex,
+      rows2D: activeSheet.rows2D,
+      headers: extracted.headers,
+      rows: extracted.rows,
+      mapping,
+    });
+  }, [onSheetAnalyzed, workbookInfo, activeSheet, headerRowIndex, extracted, mapping]);
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -328,6 +371,24 @@ export const SmartExcelImportMapper: React.FC<SmartExcelImportMapperProps> = ({
     [targetFields, mapping]
   );
 
+  // شناسایی آنی و هوشمند پرسنل تکراری در فایل اکسل بر اساس کد پرسنلی
+  const excelDuplicateAnalysis = useMemo(() => {
+    if (moduleType !== 'karaneh' || !mapping.personnelCode || extracted.rows.length === 0) {
+      return null;
+    }
+    return analyzeExcelDuplicatePersonnelCodes(extracted.rows, {
+      codeHeader: mapping.personnelCode,
+      firstNameHeader: mapping.firstName,
+      lastNameHeader: mapping.lastName,
+      fullNameHeader: mapping.fullName,
+      amountHeader: mapping.baseKaraneh,
+      finalAmountHeader: mapping.finalKaraneh,
+      deptHeader: mapping.department,
+      periodHeader: mapping.period,
+      headerRowIndex,
+    });
+  }, [moduleType, mapping, extracted.rows, headerRowIndex]);
+
   const handleConfirmImport = async () => {
     if (!workbookInfo || extracted.rows.length === 0) return;
     setSubmitting(true);
@@ -336,7 +397,14 @@ export const SmartExcelImportMapper: React.FC<SmartExcelImportMapperProps> = ({
       // Yield 1 render tick so spinner & progress state paint before synchronous row mapping
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       const transformed = transformMappedRows(extracted.rows, mapping, moduleType);
-      await onImport(transformed);
+      const finalPayload =
+        moduleType === 'karaneh'
+          ? transformed.map((row, idx) => ({
+              ...row,
+              excelRowNumber: headerRowIndex + 2 + idx,
+            }))
+          : transformed;
+      await onImport(finalPayload);
     } catch (err: any) {
       setErrorMsg(err?.message || 'خطا در ثبت اطلاعات اکسل');
     } finally {
@@ -520,6 +588,74 @@ export const SmartExcelImportMapper: React.FC<SmartExcelImportMapperProps> = ({
             </div>
           </div>
 
+          {excelDuplicateAnalysis && excelDuplicateAnalysis.duplicateGroups.length > 0 && (
+            <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-3.5 space-y-2.5 text-xs text-amber-950">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="persian-num">
+                    <div className="font-black text-amber-950">
+                      هشدار شناسایی پرسنل تکراری در فایل اکسل ({toPersianDigits(excelDuplicateAnalysis.duplicateGroups.length)} کد پرسنلی در {toPersianDigits(excelDuplicateAnalysis.totalDuplicateRows)} ردیف)
+                    </div>
+                    <p className="text-[11px] text-amber-800 mt-0.5 leading-relaxed">
+                      این کدهای پرسنلی بیش از یک بار در فایل اکسل شما تکرار شده‌اند. در صورت تایید، تمامی ردیف‌ها ثبت شده و با برچسب <b>«تکراری: کد پرسنلی»</b> در جدول مشخص می‌شوند.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowDuplicateDetails((v) => !v)}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold text-[11px] hover:bg-amber-100 cursor-pointer shrink-0"
+                >
+                  {showDuplicateDetails ? 'بستن جزئیات تکراری‌ها' : 'نمایش لیست تکراری‌ها'}
+                </button>
+              </div>
+
+              {showDuplicateDetails && (
+                <div className="max-h-44 overflow-y-auto bg-white border border-amber-200 rounded-lg divide-y divide-amber-100 persian-num">
+                  {excelDuplicateAnalysis.duplicateGroups.slice(0, 60).map((grp) => (
+                    <div
+                      key={`${grp.period || 'all'}_${grp.normalizedCode}`}
+                      className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-950 font-black">
+                          کد {toPersianDigits(grp.displayCode)}
+                        </span>
+                        <span className="font-bold text-slate-800">
+                          {grp.entries[0]?.fullName || 'نامشخص'}
+                        </span>
+                        {grp.period && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold text-[10px]">
+                            {getPeriodLabel(grp.period)}
+                          </span>
+                        )}
+                        <span className="text-rose-700 font-bold">
+                          ({toPersianDigits(grp.count)} بار تکرار)
+                        </span>
+                      </div>
+                      <div className="text-slate-600 flex flex-wrap items-center gap-2">
+                        <span>
+                          ردیف‌های اکسل: <b>{grp.entries.map((e) => toPersianDigits(e.rowNumber)).join('، ')}</b>
+                        </span>
+                        {grp.entries.some((e) => e.amount > 0) && (
+                          <span className="text-indigo-700 font-semibold">
+                            ({grp.entries.map((e) => formatRial(e.amount, false)).join(' | ')} ریال)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {excelDuplicateAnalysis.duplicateGroups.length > 60 && (
+                    <div className="px-3 py-1.5 text-center text-[11px] text-amber-800 font-bold bg-amber-50/50">
+                      و {toPersianDigits(excelDuplicateAnalysis.duplicateGroups.length - 60)} کد پرسنلی تکراری دیگر...
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Column mapping matrix */}
           <MappingMatrix
             filteredFields={filteredFields}
@@ -530,7 +666,11 @@ export const SmartExcelImportMapper: React.FC<SmartExcelImportMapperProps> = ({
           />
 
           {/* Live Data Preview */}
-          <LiveDataPreview previewRows={previewRows} previewFields={previewFields} />
+          <LiveDataPreview
+            previewRows={previewRows}
+            previewFields={previewFields}
+            duplicateCodeMap={excelDuplicateAnalysis?.duplicateCodeMap}
+          />
 
           {errorMsg && (
             <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs font-bold text-rose-700">

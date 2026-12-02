@@ -1603,7 +1603,6 @@ export default function App() {
       const res = await api.batchImportKaraneh(period, items);
       if (res.success) {
         const cleanPeriod = parseYearMonthToPeriod(period, period);
-        const nowStr = new Date().toLocaleDateString('fa-IR');
         setKaranehList((prev) => {
           const next = [...prev];
           const persMap = new Map<string, Personnel>();
@@ -1611,25 +1610,63 @@ export default function App() {
             const c = toEnglishDigits(p.personnelCode || '').trim();
             if (c) persMap.set(c, p);
           });
-          const idxByKey = new Map<string, number>();
+          const isOwnedByCurrent = (k: KaranehRecord): boolean => {
+            const ownerId = String(k.createdByUserId || k.updatedByUserId || '').trim();
+            const ownerUsername = String(k.createdByUsername || k.updatedByUsername || '').trim().toLowerCase();
+            const curId = String(currentUser?.id || '').trim();
+            const curUname = String(currentUser?.username || '').trim().toLowerCase();
+            return ownerId ? ownerId === curId : Boolean(curUname && ownerUsername === curUname);
+          };
+          const idxListByKey = new Map<string, number[]>();
           next.forEach((k, idx) => {
-            if (!isSuperAdmin) {
-              const ownerId = String(k.createdByUserId || k.updatedByUserId || '').trim();
-              const ownerUsername = String(k.createdByUsername || k.updatedByUsername || '').trim().toLowerCase();
-              const curId = String(currentUser?.id || '').trim();
-              const curUname = String(currentUser?.username || '').trim().toLowerCase();
-              const owns = ownerId ? ownerId === curId : Boolean(curUname && ownerUsername === curUname);
-              if (!owns) return;
-            }
+            if (k.period !== cleanPeriod) return;
+            if (!isSuperAdmin && !isOwnedByCurrent(k)) return;
             const c = toEnglishDigits(k.personnelCode || '').trim();
-            if (k.period && c) idxByKey.set(`${k.period}__${c}`, idx);
+            if (c) {
+              const key = `${k.period}__${c}`;
+              const list = idxListByKey.get(key) || [];
+              list.push(idx);
+              idxListByKey.set(key, list);
+            }
           });
+          idxListByKey.forEach((list) => {
+            list.sort((ia, ib) => {
+              const a = next[ia];
+              const b = next[ib];
+              const ownA = isOwnedByCurrent(a) ? 0 : 1;
+              const ownB = isOwnedByCurrent(b) ? 0 : 1;
+              if (ownA !== ownB) return ownA - ownB;
+              return Number(a?.excelDupSeq ?? 0) - Number(b?.excelDupSeq ?? 0);
+            });
+          });
+          const staleDeleteIds = new Set<string>();
           items.forEach((row, i) => {
             const code = toEnglishDigits(optVal(row, 'personnelCode', 'کد پرسنلی', 'كد پرسنلي', 'شماره پرسنلی') || '').trim();
             if (!code) return;
             const key = `${cleanPeriod}__${code}`;
-            const existingIdx = idxByKey.get(key);
+            const idxList = idxListByKey.get(key) || [];
+            const rawDupSeq = Number(row?.__excelDupSeq ?? row?.excelDupSeq ?? 0);
+            const dupSeq = Number.isFinite(rawDupSeq) && rawDupSeq >= 0 ? Math.floor(rawDupSeq) : 0;
+            const rawDupCount = Number(row?.excelDuplicateCount ?? 1);
+            const excelDuplicateCount = Number.isFinite(rawDupCount) && rawDupCount > 1 ? Math.floor(rawDupCount) : 1;
+            const excelDuplicateRows = Array.isArray(row?.excelDuplicateRows)
+              ? row.excelDuplicateRows.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n) && n > 0).slice(0, 50)
+              : undefined;
+            const excelRowNumber = row?.excelRowNumber !== undefined && Number.isFinite(Number(row.excelRowNumber))
+              ? Number(row.excelRowNumber)
+              : undefined;
+
+            const existingIdx = idxList[dupSeq];
             const existing = existingIdx !== undefined ? next[existingIdx] : undefined;
+            if (dupSeq === 0 && idxList.length > excelDuplicateCount) {
+              for (let extraIdx = excelDuplicateCount; extraIdx < idxList.length; extraIdx++) {
+                const extraRec = next[idxList[extraIdx]];
+                if (extraRec?.id && isOwnedByCurrent(extraRec)) {
+                  staleDeleteIds.add(extraRec.id);
+                }
+              }
+            }
+
             const matchingP = persMap.get(code);
             const baseKaraneh = optNum(optVal(row, 'baseKaraneh', 'مبلغ کارانه (ریال)', 'مبلغ کارانه', 'کارانه پایه', 'کارانه پایه (ریال)'));
             const overtimeBonus = optNum(optVal(row, 'overtimeBonus', 'پاداش اضافه‌کاری', 'پاداش', 'پاداش و اضافه‌کار', 'پاداش مازاد'));
@@ -1672,16 +1709,21 @@ export default function App() {
               createdByUserId: existing?.createdByUserId || currentUser?.id,
               createdByUsername: existing?.createdByUsername || currentUser?.username,
               createdByName: existing?.createdByName || currentUser?.fullName || currentUser?.username,
+              excelDupSeq: dupSeq,
+              ...(excelDuplicateCount > 1 ? { excelDuplicateCount, ...(excelDuplicateRows?.length ? { excelDuplicateRows } : {}) } : {}),
+              ...(excelRowNumber !== undefined ? { excelRowNumber } : {}),
               ...buildEditorStamp(currentUser),
             };
             if (existingIdx !== undefined) {
               next[existingIdx] = rec;
+              staleDeleteIds.delete(rec.id);
             } else {
-              idxByKey.set(key, next.length);
+              idxList[dupSeq] = next.length;
+              idxListByKey.set(key, idxList);
               next.push(rec);
             }
           });
-          return next;
+          return staleDeleteIds.size > 0 ? next.filter((k) => !staleDeleteIds.has(k.id)) : next;
         });
         showNotification(res.message || 'کارانه ماهانه با موفقیت از اکسل بارگذاری گردید.');
         void afterUploadRefresh('karaneh', { silentBg: true });

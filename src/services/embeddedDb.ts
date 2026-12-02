@@ -1760,13 +1760,29 @@ export const embeddedDb = {
       const k = String(p.personnelCode || '').trim();
       if (k && !pMap.has(k)) pMap.set(k, p);
     }
-    const kIdxMap = new Map<string, number>();
+    const kIdxListMap = new Map<string, number[]>();
     db.karaneh.forEach((k, i) => {
       if (k.period === period && (fullScope || isOwnKaranehRecordEmb(k, auth))) {
         const c = String(k.personnelCode || '').trim();
-        if (c && !kIdxMap.has(c)) kIdxMap.set(c, i);
+        if (c) {
+          const list = kIdxListMap.get(c) || [];
+          list.push(i);
+          kIdxListMap.set(c, list);
+        }
       }
     });
+    kIdxListMap.forEach((list) => {
+      list.sort((ia, ib) => {
+        const a: any = db.karaneh[ia];
+        const b: any = db.karaneh[ib];
+        const ownA = isOwnKaranehRecordEmb(a, auth) ? 0 : 1;
+        const ownB = isOwnKaranehRecordEmb(b, auth) ? 0 : 1;
+        if (ownA !== ownB) return ownA - ownB;
+        return Number(a?.excelDupSeq ?? 0) - Number(b?.excelDupSeq ?? 0);
+      });
+    });
+
+    const staleDeleteIds = new Set<string>();
     const stamp = buildEditorStamp(auth);
     let added = 0; let updated = 0;
     for (const row of items || []) {
@@ -1782,13 +1798,34 @@ export const embeddedDb = {
           message: `واحد "${dept}" در مجوز کارانه حساب کاربری شما تعریف نشده است. تنها امکان بارگذاری کارانه واحد مجاز خود را دارید.`,
         };
       }
+      const rawDupSeq = Number(row?.__excelDupSeq ?? row?.excelDupSeq ?? 0);
+      const dupSeq = Number.isFinite(rawDupSeq) && rawDupSeq >= 0 ? Math.floor(rawDupSeq) : 0;
+      const rawDupCount = Number(row?.excelDuplicateCount ?? 1);
+      const excelDuplicateCount = Number.isFinite(rawDupCount) && rawDupCount > 1 ? Math.floor(rawDupCount) : 1;
+      const excelDuplicateRows = Array.isArray(row?.excelDuplicateRows)
+        ? row.excelDuplicateRows.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n) && n > 0).slice(0, 50)
+        : undefined;
+      const excelRowNumber = row?.excelRowNumber !== undefined && Number.isFinite(Number(row.excelRowNumber))
+        ? Number(row.excelRowNumber)
+        : undefined;
+
+      const idxList = kIdxListMap.get(code) || [];
+      const idx = idxList[dupSeq] ?? -1;
+      const existing = idx >= 0 ? db.karaneh[idx] : null;
+      if (dupSeq === 0 && idxList.length > excelDuplicateCount) {
+        for (let extraIdx = excelDuplicateCount; extraIdx < idxList.length; extraIdx++) {
+          const extraRec = db.karaneh[idxList[extraIdx]];
+          if (extraRec?.id && isOwnKaranehRecordEmb(extraRec, auth)) {
+            staleDeleteIds.add(extraRec.id);
+          }
+        }
+      }
+
       const baseKaraneh = Number(row.baseKaraneh || row['کارانه پایه (ریال)'] || row['کارانه پایه'] || 0);
       const overtimeBonus = Number(row.overtimeBonus || row['پاداش تشویقی (ریال)'] || row['پاداش تشویقی'] || row['اضافه کاری'] || 0);
       const deductions = Number(row.deductions || row['کسورات (ریال)'] || row['کسورات'] || 0);
       const explicitFinal = row.finalKaraneh ?? row['مبلغ کارانه (ریال)'] ?? row['مبلغ کارانه'] ?? row['کارانه خالص نهایی (ریال)'] ?? row['کارانه خالص'] ?? row['کارانه'] ?? row['مبلغ'] ?? row.amount;
       const finalKaraneh = explicitFinal !== undefined ? Number(explicitFinal) : (baseKaraneh + overtimeBonus - deductions);
-      const idx = kIdxMap.get(code) ?? -1;
-      const existing = idx >= 0 ? db.karaneh[idx] : null;
       const rawFullInput = String(row.fullName || row['نام و نام خانوادگی'] || '').trim();
       const baseFallbackFull = rawFullInput || (mp ? mp.fullName : existing?.fullName || '');
       const baseParts = baseFallbackFull ? baseFallbackFull.split(/\s+/).filter(Boolean) : [];
@@ -1814,11 +1851,26 @@ export const embeddedDb = {
         submittedAt: existing?.status === 'submitted' && fullScope ? existing?.submittedAt : undefined,
         submittedBy: existing?.status === 'submitted' && fullScope ? existing?.submittedBy : undefined,
         submittedByName: existing?.status === 'submitted' && fullScope ? existing?.submittedByName : undefined,
+        excelDupSeq: dupSeq,
+        ...(excelDuplicateCount > 1 ? { excelDuplicateCount, ...(excelDuplicateRows?.length ? { excelDuplicateRows } : {}) } : {}),
+        ...(excelRowNumber !== undefined ? { excelRowNumber } : {}),
         ...buildCreatedByMetaEmb(auth, existing),
         ...stamp,
       };
-      if (idx >= 0) { db.karaneh[idx] = rec; updated++; }
-      else { const newIdx = db.karaneh.length; db.karaneh.push(rec); kIdxMap.set(code, newIdx); added++; }
+      if (idx >= 0) {
+        db.karaneh[idx] = rec;
+        staleDeleteIds.delete(rec.id);
+        updated++;
+      } else {
+        const newIdx = db.karaneh.length;
+        db.karaneh.push(rec);
+        idxList[dupSeq] = newIdx;
+        kIdxListMap.set(code, idxList);
+        added++;
+      }
+    }
+    if (staleDeleteIds.size > 0) {
+      db.karaneh = db.karaneh.filter((k) => !staleDeleteIds.has(k.id));
     }
     recordAuditLogEmb(db, auth, {
       module: 'karaneh',

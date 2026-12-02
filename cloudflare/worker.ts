@@ -4018,7 +4018,7 @@ export default {
         }
 
         const fullScope = hasFullKaranehScope(authUser);
-        const byCode = new Map<string, any>();
+        const byCodeList = new Map<string, any[]>();
         const karSlices: string[][] = [];
         for (let i = 0; i < incomingCodes.length; i += 90) {
           karSlices.push(incomingCodes.slice(i, i + 90));
@@ -4043,18 +4043,35 @@ export default {
             try {
               const parsed = JSON.parse(k.data_json);
               if (fullScope || isOwnKaranehRecord(parsed, authUser)) {
-                byCode.set(c, parsed);
+                const list = byCodeList.get(c) || [];
+                list.push(parsed);
+                byCodeList.set(c, list);
               }
             } catch {
               if (fullScope) {
-                byCode.set(c, { id: k.id, personnelCode: c });
+                const list = byCodeList.get(c) || [];
+                list.push({ id: k.id, personnelCode: c });
+                byCodeList.set(c, list);
               }
             }
           }
         }
+        byCodeList.forEach((list) => {
+          list.sort((a, b) => {
+            const ownA = isOwnKaranehRecord(a, authUser) ? 0 : 1;
+            const ownB = isOwnKaranehRecord(b, authUser) ? 0 : 1;
+            if (ownA !== ownB) return ownA - ownB;
+            const seqA = Number(a?.excelDupSeq ?? 0);
+            const seqB = Number(b?.excelDupSeq ?? 0);
+            if (seqA !== seqB) return seqA - seqB;
+            return String(a?.id || '').localeCompare(String(b?.id || ''));
+          });
+        });
+
         const allowedUnits = getKaranehAllowedUnitsForUser(authUser);
         const defaultUnit = !fullScope && allowedUnits.length > 0 ? allowedUnits[0] : 'عمومی';
         const pendingMap = new Map<string, any[]>();
+        const staleDupDeleteIds = new Set<string>();
         let added = 0;
         let updated = 0;
         let skippedUnit = 0;
@@ -4064,12 +4081,33 @@ export default {
           const code = toAsciiDigits(getVal(row, 'personnelCode', 'کد پرسنلی', 'كد پرسنلي', 'شماره پرسنلی') || '').trim();
           if (!code) continue;
           const matchingP = persMap.get(code);
-          const prev = byCode.get(code);
+          const existingArr = byCodeList.get(code) || [];
+          const rawDupSeq = Number(row?.__excelDupSeq ?? row?.excelDupSeq ?? 0);
+          const dupSeq = Number.isFinite(rawDupSeq) && rawDupSeq >= 0 ? Math.floor(rawDupSeq) : 0;
+          const rawDupCount = Number(row?.excelDuplicateCount ?? 1);
+          const excelDuplicateCount = Number.isFinite(rawDupCount) && rawDupCount > 1 ? Math.floor(rawDupCount) : 1;
+          const excelDuplicateRows = Array.isArray(row?.excelDuplicateRows)
+            ? row.excelDuplicateRows.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n) && n > 0).slice(0, 50)
+            : undefined;
+          const excelRowNumber = row?.excelRowNumber !== undefined && Number.isFinite(Number(row.excelRowNumber))
+            ? Number(row.excelRowNumber)
+            : undefined;
+
+          const prev = existingArr[dupSeq];
           let dept = String(getVal(row, 'department', 'واحد اداری', 'واحد سازمانی', 'واحد') || matchingP?.department || prev?.department || '').trim();
           if (!dept) dept = defaultUnit;
           if (!fullScope && !isKaranehUnitAllowedForUser(authUser, dept)) {
             skippedUnit++;
             continue;
+          }
+
+          if (dupSeq === 0 && existingArr.length > excelDuplicateCount) {
+            for (let extraIdx = excelDuplicateCount; extraIdx < existingArr.length; extraIdx++) {
+              const extraRec = existingArr[extraIdx];
+              if (extraRec?.id && isOwnKaranehRecord(extraRec, authUser)) {
+                staleDupDeleteIds.add(extraRec.id);
+              }
+            }
           }
 
           const baseKaraneh = parseNum(getVal(row, 'baseKaraneh', 'مبلغ کارانه (ریال)', 'مبلغ کارانه', 'کارانه پایه', 'کارانه پایه (ریال)'));
@@ -4093,7 +4131,7 @@ export default {
             '';
           const fullName = `${firstName} ${lastName}`.trim() || baseFallbackFull || 'پرسنل';
 
-          const record = {
+          const record: any = {
             id: prev?.id || genId('k'),
             personnelId: matchingP?.id || prev?.personnelId || '',
             personnelCode: code,
@@ -4112,12 +4150,17 @@ export default {
             submittedAt: prev?.status === 'submitted' && fullScope ? (prev.submittedAt || '') : '',
             submittedBy: prev?.status === 'submitted' && fullScope ? (prev.submittedBy || '') : '',
             submittedByName: prev?.status === 'submitted' && fullScope ? (prev.submittedByName || '') : '',
+            excelDupSeq: dupSeq,
+            ...(excelDuplicateCount > 1 ? { excelDuplicateCount, ...(excelDuplicateRows?.length ? { excelDuplicateRows } : {}) } : {}),
+            ...(excelRowNumber !== undefined ? { excelRowNumber } : {}),
             ...buildCreatedByMeta(authUser, prev),
             ...editorMeta,
           };
           if (prev) updated++;
           else added++;
-          byCode.set(code, record);
+          existingArr[dupSeq] = record;
+          byCodeList.set(code, existingArr);
+          staleDupDeleteIds.delete(record.id);
           pendingMap.set(record.id, [record.id, period, code, JSON.stringify(record)]);
         }
 
@@ -4143,6 +4186,9 @@ export default {
           ['period', 'personnel_code', 'data_json'],
           Array.from(pendingMap.values())
         );
+        staleDupDeleteIds.forEach((delId) => {
+          stmts.push(env.DB.prepare('DELETE FROM karaneh WHERE id = ?').bind(delId));
+        });
         await batchExecuteAndTouch(env.DB, stmts);
         await recordAuditLog(env.DB, authUser, {
           module: 'karaneh',

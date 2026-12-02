@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { PAYROLL_EXCEL_COLUMNS } from './payrollColumns';
-import { toEnglishDigits } from './persian';
+import { toEnglishDigits, PERSIAN_MONTHS, buildPeriod } from './persian';
+import { normalizeDuplicateKey } from './duplicates';
 
 export type SmartImportModuleType =
   | 'personnel'
@@ -118,6 +119,8 @@ const KARANEH_FIELDS: SmartFieldDefinition[] = [
   { key: 'fullName', label: 'نام و نام خانوادگی (اختیاری / ترکیبی)', aliases: ['نام و نام خانوادگی', 'نام و نام خانوادگي', 'نام کامل', 'نام پرسنل', 'full name', 'fullname'] },
   { key: 'department', label: 'واحد', aliases: ['واحد', 'واحد اداری', 'واحد سازمانی', 'دپارتمان', 'قسمت', 'department'] },
   { key: 'position', label: 'پست', aliases: ['پست', 'پست سازمانی', 'سمت', 'شغل', 'پست و سمت', 'position'] },
+  { key: 'period', label: 'دوره / سال-ماه (اختیاری)', aliases: ['دوره', 'دوره کارانه', 'سال ماه', 'سال/ماه', 'سال-ماه', 'ماه کارانه', 'تاریخ کارانه', 'period', 'year month'] },
+  { key: 'previousKaraneh', label: 'کارانه ماه قبل (اختیاری)', aliases: ['کارانه ماه قبل', 'مبلغ کارانه ماه قبل', 'کارانه دوره قبل', 'ماه قبل', 'previous karaneh', 'prev karaneh'] },
   { key: 'baseKaraneh', label: 'مبلغ کارانه (ریال)', aliases: ['کارانه', 'مبلغ کارانه', 'مبلغ کارانه (ریال)', 'کارانه پایه', 'کارانه پایه (ریال)', 'پاداش کارانه', 'مبلغ'] },
   { key: 'overtimeBonus', label: 'پاداش اضافه‌کاری', aliases: ['پاداش اضافه کاری', 'اضافه کاری', 'پاداش بهره وری', 'فوق العاده'] },
   { key: 'deductions', label: 'کسورات کارانه', aliases: ['کسورات', 'کسورات کارانه', 'کسر کارانه'] },
@@ -544,3 +547,228 @@ export function transformMappedRows(
     return out;
   });
 }
+
+const NORMALIZED_MONTHS = PERSIAN_MONTHS.map((m) => normalizeSmartHeader(m));
+
+/**
+ * استخراج هوشمند دوره شمسی (به قالب 1404-08) از متن، نام فایل، نام شیت یا ستون دوره
+ */
+export function parsePersianPeriodText(input: unknown): string | null {
+  if (input === null || input === undefined) return null;
+  const raw = toEnglishDigits(String(input)).trim();
+  if (!raw) return null;
+
+  // 1) الگوهای عددی مثل 1404/08 یا 1404-8 یا 140408 یا 1404_09
+  const numericMatch = raw.match(/(14\d{2})\s*[-/_.\s]?\s*(0?[1-9]|1[0-2])(?:\D|$)/);
+  if (numericMatch) {
+    const yearNum = parseInt(numericMatch[1], 10);
+    const monthNum = parseInt(numericMatch[2], 10);
+    if (yearNum >= 1400 && yearNum <= 1450 && monthNum >= 1 && monthNum <= 12) {
+      return buildPeriod(String(yearNum), monthNum - 1);
+    }
+  }
+
+  // 2) الگوی نام ماه فارسی + سال (مثلاً "آبان ۱۴۰۴" یا "آبان ماه 1404" یا "1404 آبان")
+  const norm = normalizeSmartHeader(raw);
+  const yearMatch = norm.match(/\b(14\d{2})\b/);
+  if (yearMatch) {
+    const yearStr = yearMatch[1];
+    const yearNum = parseInt(yearStr, 10);
+    if (yearNum >= 1400 && yearNum <= 1450) {
+      for (let mIdx = 0; mIdx < NORMALIZED_MONTHS.length; mIdx++) {
+        const mNorm = NORMALIZED_MONTHS[mIdx];
+        if (norm.includes(mNorm)) {
+          return buildPeriod(yearStr, mIdx);
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+export interface DetectedExcelPeriodResult {
+  period: string | null;
+  sourceLabel: string;
+  distinctRowPeriods: string[];
+}
+
+/**
+ * تشخیص هوشمند دوره کارانه از ستون دوره، نام فایل، نام شیت یا ردیف‌های عنوان بالای فایل اکسل
+ */
+export function detectExcelKaranehPeriod(
+  fileName: string,
+  sheetName: string,
+  rows2D: any[][],
+  extractedRows: Record<string, any>[],
+  mapping: Record<string, string>
+): DetectedExcelPeriodResult {
+  // 1) بررسی مقادیر ستون «دوره» در صورت نگاشت
+  const periodHeader = mapping.period;
+  const periodCounts = new Map<string, number>();
+  if (periodHeader && extractedRows.length > 0) {
+    const sampleLimit = Math.min(extractedRows.length, 2000);
+    for (let i = 0; i < sampleLimit; i++) {
+      const parsed = parsePersianPeriodText(extractedRows[i]?.[periodHeader]);
+      if (parsed) {
+        periodCounts.set(parsed, (periodCounts.get(parsed) || 0) + 1);
+      }
+    }
+  }
+
+  const distinctRowPeriods = Array.from(periodCounts.keys()).sort().reverse();
+  if (distinctRowPeriods.length > 0) {
+    // اگر چند دوره در فایل باشد جدیدترین یا پرتکرارترین را برمی‌گردانیم
+    let bestPeriod = distinctRowPeriods[0];
+    if (distinctRowPeriods.length === 1) {
+      return { period: bestPeriod, sourceLabel: 'ستون دوره در اکسل', distinctRowPeriods };
+    }
+    return { period: bestPeriod, sourceLabel: 'ستون دوره در اکسل (چندماهه)', distinctRowPeriods };
+  }
+
+  // 2) بررسی نام شیت و نام فایل
+  const fromSheet = parsePersianPeriodText(sheetName);
+  if (fromSheet) {
+    return { period: fromSheet, sourceLabel: `نام شیت (${sheetName})`, distinctRowPeriods: [] };
+  }
+
+  const fromFile = parsePersianPeriodText(fileName);
+  if (fromFile) {
+    return { period: fromFile, sourceLabel: `نام فایل (${fileName})`, distinctRowPeriods: [] };
+  }
+
+  // 3) بررسی ۶ سطر اول شیت (بنر یا عنوان بالای جدول)
+  const topLimit = Math.min(rows2D.length, 6);
+  for (let r = 0; r < topLimit; r++) {
+    const lineText = (rows2D[r] || []).map((c) => String(c ?? '').trim()).filter(Boolean).join(' ');
+    const fromBanner = parsePersianPeriodText(lineText);
+    if (fromBanner) {
+      return { period: fromBanner, sourceLabel: `عنوان بالای شیت (ردیف ${r + 1})`, distinctRowPeriods: [] };
+    }
+  }
+
+  return { period: null, sourceLabel: '', distinctRowPeriods: [] };
+}
+
+export interface ExcelDuplicateEntry {
+  rowNumber: number;
+  dataIndex: number;
+  fullName: string;
+  department: string;
+  amount: number;
+}
+
+export interface ExcelDuplicateGroup {
+  normalizedCode: string;
+  displayCode: string;
+  period?: string | null;
+  count: number;
+  entries: ExcelDuplicateEntry[];
+}
+
+export interface ExcelDuplicateAnalysis {
+  duplicateGroups: ExcelDuplicateGroup[];
+  totalDuplicateRows: number;
+  duplicateCodeMap: Map<string, { count: number; rowNumbers: number[] }>;
+}
+
+/**
+ * شناسایی هوشمند پرسنل تکراری در فایل اکسل بر اساس کد پرسنلی
+ */
+export function analyzeExcelDuplicatePersonnelCodes(
+  rows: Record<string, any>[],
+  options?: {
+    codeHeader?: string;
+    firstNameHeader?: string;
+    lastNameHeader?: string;
+    fullNameHeader?: string;
+    amountHeader?: string;
+    finalAmountHeader?: string;
+    deptHeader?: string;
+    periodHeader?: string;
+    headerRowIndex?: number;
+  }
+): ExcelDuplicateAnalysis {
+  const codeHeader = options?.codeHeader;
+  const periodHeader = options?.periodHeader;
+  const headerOffset = (options?.headerRowIndex ?? 0) + 2; // 1-based Excel row (header = +1, first data = +2)
+  const grouped = new Map<string, { normalizedCode: string; displayCode: string; period: string | null; entries: ExcelDuplicateEntry[] }>();
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i] || {};
+    const rawCode = codeHeader
+      ? row[codeHeader]
+      : (row.personnelCode ?? row['کد پرسنلی'] ?? row['كد پرسنلي'] ?? row['شماره پرسنلی']);
+    const normalizedCode = normalizeDuplicateKey(rawCode);
+    if (!normalizedCode) continue;
+
+    const rowPeriod = periodHeader ? parsePersianPeriodText(row[periodHeader]) : null;
+    const groupKey = rowPeriod ? `${rowPeriod}__${normalizedCode}` : normalizedCode;
+
+    const first = options?.firstNameHeader ? String(row[options.firstNameHeader] ?? '').trim() : String(row.firstName ?? '').trim();
+    const last = options?.lastNameHeader ? String(row[options.lastNameHeader] ?? '').trim() : String(row.lastName ?? '').trim();
+    const full = options?.fullNameHeader ? String(row[options.fullNameHeader] ?? '').trim() : String(row.fullName ?? '').trim();
+    const displayName = `${first} ${last}`.trim() || full || 'نامشخص';
+
+    const dept = options?.deptHeader ? String(row[options.deptHeader] ?? '').trim() : String(row.department ?? '').trim();
+    const rawAmt =
+      (options?.finalAmountHeader ? row[options.finalAmountHeader] : undefined) ??
+      (options?.amountHeader ? row[options.amountHeader] : undefined) ??
+      row.finalKaraneh ??
+      row.baseKaraneh ??
+      0;
+    const cleanedAmt = Number(toEnglishDigits(String(rawAmt)).replace(/[,\s]/g, '')) || 0;
+
+    const entry: ExcelDuplicateEntry = {
+      rowNumber: headerOffset + i,
+      dataIndex: i + 1,
+      fullName: displayName,
+      department: dept,
+      amount: cleanedAmt,
+    };
+
+    const existing = grouped.get(groupKey);
+    if (existing) {
+      existing.entries.push(entry);
+    } else {
+      grouped.set(groupKey, {
+        normalizedCode,
+        displayCode: toEnglishDigits(String(rawCode ?? '')).trim() || normalizedCode,
+        period: rowPeriod,
+        entries: [entry],
+      });
+    }
+  }
+
+  const duplicateGroups: ExcelDuplicateGroup[] = [];
+  const duplicateCodeMap = new Map<string, { count: number; rowNumbers: number[] }>();
+  let totalDuplicateRows = 0;
+
+  grouped.forEach((val) => {
+    if (val.entries.length > 1) {
+      const rowNumbers = val.entries.map((e) => e.rowNumber);
+      duplicateGroups.push({
+        normalizedCode: val.normalizedCode,
+        displayCode: val.displayCode,
+        period: val.period,
+        count: val.entries.length,
+        entries: val.entries,
+      });
+      const existingCodeInfo = duplicateCodeMap.get(val.normalizedCode);
+      if (existingCodeInfo) {
+        duplicateCodeMap.set(val.normalizedCode, {
+          count: existingCodeInfo.count + val.entries.length,
+          rowNumbers: [...existingCodeInfo.rowNumbers, ...rowNumbers],
+        });
+      } else {
+        duplicateCodeMap.set(val.normalizedCode, { count: val.entries.length, rowNumbers });
+      }
+      totalDuplicateRows += val.entries.length;
+    }
+  });
+
+  duplicateGroups.sort((a, b) => b.count - a.count || a.displayCode.localeCompare(b.displayCode, 'en'));
+
+  return { duplicateGroups, totalDuplicateRows, duplicateCodeMap };
+}
+

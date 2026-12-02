@@ -323,6 +323,10 @@ export interface KaranehRecord {
   createdByUserId?: string;
   createdByUsername?: string;
   createdByName?: string;
+  excelDupSeq?: number;
+  excelDuplicateCount?: number;
+  excelDuplicateRows?: number[];
+  excelRowNumber?: number;
 }
 
 export interface KaranehComparisonRow {
@@ -345,6 +349,9 @@ export interface KaranehComparisonRow {
   updatedAt?: string;
   updatedByName?: string;
   updatedByUsername?: string;
+  excelDuplicateCount?: number;
+  excelDuplicateRows?: number[];
+  excelRowNumber?: number;
 }
 
 export interface JobGroup {

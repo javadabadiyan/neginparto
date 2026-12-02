@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   TrendingUp,
   Download,
@@ -59,10 +59,16 @@ import {
   KaranehPositionAnalyticsSummary,
   KaranehUnitPositionAnalyticsSummary
 } from '../utils/excel';
-import { SmartExcelImportMapper } from './SmartExcelImportMapper';
+import { SmartExcelImportMapper, AnalyzedSheetInfo } from './SmartExcelImportMapper';
 import { TablePagination } from './TablePagination';
 import { EditorStampCell } from './EditorStampCell';
 import { buildDuplicateIndex, normalizeDuplicateKey } from '../utils/duplicates';
+import {
+  detectExcelKaranehPeriod,
+  parsePersianPeriodText,
+  analyzeExcelDuplicatePersonnelCodes,
+  ExcelDuplicateGroup
+} from '../utils/smartExcel';
 
 interface KaranehModuleProps {
   currentUser?: User | null;
@@ -93,6 +99,32 @@ const isOwnKaranehRecordClient = (rec: KaranehRecord, user?: User | null): boole
   if (recUid && uid && recUid === uid) return true;
   if (recUname && uname && recUname === uname) return true;
   return false;
+};
+
+type StoredExcelDupMeta = Record<string, { count: number; rowNumbers: number[]; cleared?: boolean }>;
+
+const getExcelDupStorageKey = (user: User | null | undefined, period: string) =>
+  `negin_karaneh_excel_dups_${String(user?.id || user?.username || 'anon').trim()}_${period}`;
+
+const readStoredExcelDups = (user: User | null | undefined, period: string): StoredExcelDupMeta => {
+  try {
+    const raw = localStorage.getItem(getExcelDupStorageKey(user, period));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const writeStoredExcelDups = (user: User | null | undefined, period: string, meta: StoredExcelDupMeta) => {
+  try {
+    const key = getExcelDupStorageKey(user, period);
+    if (Object.keys(meta).length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(meta));
+  } catch {
+    // ignore storage quota failures
+  }
 };
 
 export const KaranehModule: React.FC<KaranehModuleProps> = ({
@@ -174,10 +206,28 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     return Array.from(new Set(scopedKaranehList.map((k) => k.period).filter(Boolean))).sort().reverse();
   }, [scopedKaranehList]);
 
+  // دوره‌های اکسل خود کاربر جاری (برای تشخیص اتوماتیک آخرین ماه جدید و ماه قبل کاربر)
+  const ownUserPeriods = useMemo(() => {
+    const own = scopedKaranehList.filter((k) => isOwnKaranehRecordClient(k, currentUser));
+    const list = own.length > 0 ? own : scopedKaranehList;
+    return Array.from(new Set(list.map((k) => k.period).filter(Boolean))).sort().reverse();
+  }, [scopedKaranehList, currentUser]);
+
+  const getSmartPrevForPeriod = useCallback(
+    (targetPeriod: string) => {
+      const earlierOwn = ownUserPeriods.find((p) => p < targetPeriod);
+      if (earlierOwn) return earlierOwn;
+      const earlierScoped = karanehPeriods.find((p) => p < targetPeriod);
+      return earlierScoped || getPreviousPeriodId(targetPeriod);
+    },
+    [ownUserPeriods, karanehPeriods]
+  );
+
   // Dedicated Year & Month selection for Current Period (ماه جدید)
-  const initialPeriod = karanehPeriods[0] || '1403-08';
+  const initialPeriod = ownUserPeriods[0] || karanehPeriods[0] || '1403-08';
+  const initialPrevPeriod = ownUserPeriods[1] || karanehPeriods.find((p) => p < initialPeriod) || getPreviousPeriodId(initialPeriod);
   const initialParsed = parsePeriod(initialPeriod);
-  const initialPrevParsed = parsePeriod(getPreviousPeriodId(initialPeriod));
+  const initialPrevParsed = parsePeriod(initialPrevPeriod);
 
   const [currentYear, setCurrentYear] = useState<string>(initialParsed.year);
   const [currentMonthIndex, setCurrentMonthIndex] = useState<number>(initialParsed.monthIndex);
@@ -185,23 +235,53 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
   // Dedicated Year & Month selection for Previous Period (ماه قبل جهت مقایسه)
   const [prevYear, setPrevYear] = useState<string>(initialPrevParsed.year);
   const [prevMonthIndex, setPrevMonthIndex] = useState<number>(initialPrevParsed.monthIndex);
-  const [hasAutoAlignedPeriod, setHasAutoAlignedPeriod] = useState<boolean>(karanehPeriods.length > 0);
+
+  const userPickedPeriodRef = useRef<boolean>(false);
+  const lastAlignedUserKeyRef = useRef<string>(String(currentUser?.id || currentUser?.username || ''));
+  const lastAlignedPeriodsSigRef = useRef<string>('');
 
   useEffect(() => {
-    if (!hasAutoAlignedPeriod && karanehPeriods.length > 0) {
-      const latest = karanehPeriods[0];
-      const p = parsePeriod(latest);
-      const pp = parsePeriod(getPreviousPeriodId(latest));
-      setCurrentYear(p.year);
-      setCurrentMonthIndex(p.monthIndex);
-      setPrevYear(pp.year);
-      setPrevMonthIndex(pp.monthIndex);
-      setHasAutoAlignedPeriod(true);
+    const userKey = String(currentUser?.id || currentUser?.username || '');
+    if (userKey !== lastAlignedUserKeyRef.current) {
+      lastAlignedUserKeyRef.current = userKey;
+      userPickedPeriodRef.current = false;
+      lastAlignedPeriodsSigRef.current = '';
     }
-  }, [karanehPeriods, hasAutoAlignedPeriod]);
+  }, [currentUser?.id, currentUser?.username]);
+
+  // همگام‌سازی اتوماتیک و هوشمند کارانه این ماه و ماه قبل بر اساس فایل‌های اکسل بارگذاری‌شده کاربر
+  useEffect(() => {
+    const sig = ownUserPeriods.join('|');
+    if (ownUserPeriods.length === 0) return;
+    if (userPickedPeriodRef.current) return;
+    if (sig === lastAlignedPeriodsSigRef.current) return;
+
+    const latest = ownUserPeriods[0];
+    const smartPrev = ownUserPeriods[1] || karanehPeriods.find((p) => p < latest) || getPreviousPeriodId(latest);
+    const p = parsePeriod(latest);
+    const pp = parsePeriod(smartPrev);
+    setCurrentYear(p.year);
+    setCurrentMonthIndex(p.monthIndex);
+    setPrevYear(pp.year);
+    setPrevMonthIndex(pp.monthIndex);
+    lastAlignedPeriodsSigRef.current = sig;
+  }, [ownUserPeriods, karanehPeriods]);
 
   const currentPeriod = buildPeriod(currentYear, currentMonthIndex);
   const previousPeriod = buildPeriod(prevYear, prevMonthIndex);
+
+  const [excelDupRev, setExcelDupRev] = useState(0);
+  const [detectedImportMeta, setDetectedImportMeta] = useState<{
+    period: string | null;
+    sourceLabel: string;
+    distinctRowPeriods: string[];
+  } | null>(null);
+  const lastDetectedSheetSigRef = useRef<string>('');
+  const [recentImportDupAlert, setRecentImportDupAlert] = useState<{
+    periodLabel: string;
+    groups: ExcelDuplicateGroup[];
+    totalRows: number;
+  } | null>(null);
 
   // Month-selectable export & Analytics UI states
   const [exportChoice, setExportChoice] = useState<string>('current');
@@ -271,13 +351,29 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
 
   const importPeriod = buildPeriod(importYear, importMonthIndex);
 
-  // Quick button to set previous month automatically
+  // Quick button to set previous month automatically (بر اساس اکسل قبلی کاربر یا ۱ ماه قبل)
   const handleAutoSetPreviousMonth = () => {
-    setHasAutoAlignedPeriod(true);
-    const prevId = getPreviousPeriodId(currentPeriod);
+    userPickedPeriodRef.current = true;
+    const prevId = getSmartPrevForPeriod(currentPeriod);
     const parsed = parsePeriod(prevId);
     setPrevYear(parsed.year);
     setPrevMonthIndex(parsed.monthIndex);
+  };
+
+  // همگام‌سازی خودکار به آخرین ۲ ماه بارگذاری‌شده کاربر
+  const handleAutoAlignLatestPeriods = () => {
+    userPickedPeriodRef.current = false;
+    lastAlignedPeriodsSigRef.current = '';
+    if (ownUserPeriods.length === 0) return;
+    const latest = ownUserPeriods[0];
+    const smartPrev = ownUserPeriods[1] || karanehPeriods.find((p) => p < latest) || getPreviousPeriodId(latest);
+    const p = parsePeriod(latest);
+    const pp = parsePeriod(smartPrev);
+    setCurrentYear(p.year);
+    setCurrentMonthIndex(p.monthIndex);
+    setPrevYear(pp.year);
+    setPrevMonthIndex(pp.monthIndex);
+    lastAlignedPeriodsSigRef.current = ownUserPeriods.join('|');
   };
 
   // Calculate comparison rows between currentPeriod and previousPeriod (unit-isolated, memoized)
@@ -475,12 +571,18 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     const compareMap = new Map<string, KaranehRecord>();
     scopedKaranehList
       .filter((k) => k.period === comparePeriod)
-      .forEach((p) => compareMap.set(String(p.personnelCode).trim(), p));
+      .forEach((p) => {
+        const rawCode = String(p.personnelCode || '').trim();
+        const normCode = normalizeDuplicateKey(rawCode);
+        if (normCode) compareMap.set(normCode, p);
+        if (rawCode && rawCode !== normCode) compareMap.set(rawCode, p);
+      });
 
     return targetRecs.map((curr) => {
       const code = String(curr.personnelCode).trim();
-      const prev = compareMap.get(code);
-      const pMatch = personnelByCode.get(normalizeDuplicateKey(code));
+      const normCode = normalizeDuplicateKey(code);
+      const prev = compareMap.get(normCode) || compareMap.get(code);
+      const pMatch = personnelByCode.get(normCode);
 
       const prevFinal = prev ? Number(prev.finalKaraneh || 0) : 0;
       const currFinal = Number(curr.finalKaraneh || 0);
@@ -523,7 +625,10 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
         notes: curr.notes || '',
         status: curr.status || 'draft',
         submittedAt: curr.submittedAt,
-        submittedByName: curr.submittedByName
+        submittedByName: curr.submittedByName,
+        excelDuplicateCount: curr.excelDuplicateCount,
+        excelDuplicateRows: curr.excelDuplicateRows,
+        excelRowNumber: curr.excelRowNumber,
       };
     });
   };
@@ -593,13 +698,77 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     [comparisonRows, personnelNationalIdByCode]
   );
 
+  const storedExcelDupMeta = useMemo(
+    () => readStoredExcelDups(currentUser, currentPeriod),
+    [currentUser, currentPeriod, excelDupRev, scopedKaranehList.length]
+  );
+
+  // ادغام تشخیص تکرار واقعی داخل جدول + متادیتای تکرار فایل اکسل (کد پرسنلی)
+  const excelDupSummary = useMemo(() => {
+    const codeMetaMap = new Map<string, { displayCode: string; fullName: string; count: number; rowNumbers: number[] }>();
+    const tableCodeCounts = new Map<string, number>();
+
+    for (const r of comparisonRows) {
+      const norm = normalizeDuplicateKey(r.personnelCode);
+      if (!norm) continue;
+      tableCodeCounts.set(norm, (tableCodeCounts.get(norm) || 0) + 1);
+    }
+
+    for (const r of comparisonRows) {
+      const norm = normalizeDuplicateKey(r.personnelCode);
+      if (!norm) continue;
+      const tableCnt = tableCodeCounts.get(norm) || 0;
+      const stored = storedExcelDupMeta[norm];
+      const recDupCnt = stored?.cleared ? 0 : Number(r.excelDuplicateCount || 0);
+      const maxCnt = Math.max(tableCnt, recDupCnt, stored?.cleared ? 0 : Number(stored?.count || 0));
+      if (maxCnt > 1) {
+        const prevMeta = codeMetaMap.get(norm);
+        const rowsList =
+          Array.isArray(r.excelDuplicateRows) && r.excelDuplicateRows.length > 0
+            ? r.excelDuplicateRows
+            : Array.isArray(stored?.rowNumbers) && stored.rowNumbers.length > 0
+            ? stored.rowNumbers
+            : prevMeta?.rowNumbers || [];
+        codeMetaMap.set(norm, {
+          displayCode: r.personnelCode,
+          fullName: r.fullName || prevMeta?.fullName || 'نامشخص',
+          count: maxCnt,
+          rowNumbers: rowsList,
+        });
+      }
+    }
+
+    let totalDupRows = 0;
+    for (const r of comparisonRows) {
+      const norm = normalizeDuplicateKey(r.personnelCode);
+      const isCodeDup = (norm && codeMetaMap.has(norm)) || duplicateIndex.isDuplicateRow(r);
+      if (isCodeDup) totalDupRows++;
+    }
+
+    return {
+      codeMetaMap,
+      dupCodeCount: codeMetaMap.size,
+      totalDupRows,
+      groups: Array.from(codeMetaMap.values()),
+    };
+  }, [comparisonRows, storedExcelDupMeta, duplicateIndex]);
+
+  const isRowDuplicate = useCallback(
+    (r: KaranehComparisonRow) => {
+      if (duplicateIndex.isDuplicateRow(r)) return true;
+      const norm = normalizeDuplicateKey(r.personnelCode);
+      return Boolean(norm && excelDupSummary.codeMetaMap.has(norm));
+    },
+    [duplicateIndex, excelDupSummary]
+  );
+
   // Filtered comparison rows (memoized)
   const filteredRows = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
     return comparisonRows.filter((r) => {
       if (filterTrend !== 'all' && r.trend !== filterTrend) return false;
       if (filterDepartment !== 'all' && r.department !== filterDepartment) return false;
-      if (onlyDuplicates && !duplicateIndex.isDuplicateRow(r)) return false;
+      if (onlyDuplicates && !isRowDuplicate(r)) return false;
       if (!term) return true;
       const nid = personnelNationalIdByCode.get(normalizeDuplicateKey(r.personnelCode)) || '';
       return (
@@ -612,7 +781,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
         r.position.toLowerCase().includes(term)
       );
     });
-  }, [comparisonRows, searchTerm, filterTrend, filterDepartment, onlyDuplicates, duplicateIndex, personnelNationalIdByCode]);
+  }, [comparisonRows, searchTerm, filterTrend, filterDepartment, onlyDuplicates, isRowDuplicate, personnelNationalIdByCode]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -670,9 +839,9 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
       : recordCountByPeriod.get(resolvedExportPeriod) || 0;
 
   const handleSelectPeriodShortcut = (period: string) => {
-    setHasAutoAlignedPeriod(true);
+    userPickedPeriodRef.current = true;
     const p = parsePeriod(period);
-    const pp = parsePeriod(getPreviousPeriodId(period));
+    const pp = parsePeriod(getSmartPrevForPeriod(period));
     setCurrentYear(p.year);
     setCurrentMonthIndex(p.monthIndex);
     setPrevYear(pp.year);
@@ -692,7 +861,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
       return;
     }
 
-    const compPrev = getPreviousPeriodId(targetPeriod);
+    const compPrev = getSmartPrevForPeriod(targetPeriod);
     const rows = computeComparisonForPeriod(targetPeriod, compPrev, filterDepartment);
     const { unitAnalytics: uA, positionAnalytics: pA } = computeAnalyticsForRows(rows);
     exportKaranehComparisonToExcel(
@@ -707,7 +876,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
   const handleDownloadSelectedExport = () => {
     if (exportChoice === 'all') {
       const periodsPayload = karanehPeriods.map((pId) => {
-        const compPrev = getPreviousPeriodId(pId);
+        const compPrev = getSmartPrevForPeriod(pId);
         const rows = computeComparisonForPeriod(pId, compPrev, filterDepartment);
         const { unitAnalytics: uA, positionAnalytics: pA } = computeAnalyticsForRows(rows);
         return {
@@ -727,7 +896,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
 
   const handleDownloadUnitPositionAnalysis = () => {
     const targetPeriod = exportChoice === 'all' ? currentPeriod : resolvedExportPeriod;
-    const compPrev = targetPeriod === currentPeriod ? previousPeriod : getPreviousPeriodId(targetPeriod);
+    const compPrev = targetPeriod === currentPeriod ? previousPeriod : getSmartPrevForPeriod(targetPeriod);
     const rows =
       targetPeriod === currentPeriod
         ? analyticsInputRows
@@ -854,7 +1023,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     const success = await onSaveKaraneh(payload);
     if (success) {
       setIsFormOpen(false);
-      setHasAutoAlignedPeriod(true);
+      userPickedPeriodRef.current = true;
       // Synchronize current period if saved in another period
       if (targetPeriod !== currentPeriod) {
         setCurrentYear(formYear);
@@ -874,7 +1043,20 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
 
   const confirmDeleteRecord = async () => {
     if (!deleteTarget) return;
-    await onDeleteKaraneh(deleteTarget.id);
+    const deletedCodeNorm = normalizeDuplicateKey(deleteTarget.personnelCode);
+    const deletedPeriod = deleteTarget.period || currentPeriod;
+    const ok = await onDeleteKaraneh(deleteTarget.id);
+    if (ok && deletedCodeNorm) {
+      const remaining = scopedKaranehList.filter(
+        (k) => k.period === deletedPeriod && k.id !== deleteTarget.id && normalizeDuplicateKey(k.personnelCode) === deletedCodeNorm
+      ).length;
+      if (remaining <= 1) {
+        const meta = readStoredExcelDups(currentUser, deletedPeriod);
+        meta[deletedCodeNorm] = { count: remaining, rowNumbers: [], cleared: true };
+        writeStoredExcelDups(currentUser, deletedPeriod, meta);
+        setExcelDupRev((r) => r + 1);
+      }
+    }
     setDeleteTarget(null);
   };
 
@@ -906,10 +1088,28 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
 
   const handleConfirmBatchDelete = async () => {
     if (selectedIds.length === 0) return;
+    const deletedSet = new Set(selectedIds);
     setBatchDeleting(true);
     const ok = await onBatchDeleteKaraneh(selectedIds);
     setBatchDeleting(false);
     if (ok) {
+      const meta = readStoredExcelDups(currentUser, currentPeriod);
+      const affectedCodes = new Set(
+        currentRecords
+          .filter((r) => deletedSet.has(r.id))
+          .map((r) => normalizeDuplicateKey(r.personnelCode))
+          .filter(Boolean)
+      );
+      affectedCodes.forEach((norm) => {
+        const remaining = currentRecords.filter(
+          (r) => !deletedSet.has(r.id) && normalizeDuplicateKey(r.personnelCode) === norm
+        ).length;
+        if (remaining <= 1) {
+          meta[norm] = { count: remaining, rowNumbers: [], cleared: true };
+        }
+      });
+      writeStoredExcelDups(currentUser, currentPeriod, meta);
+      setExcelDupRev((r) => r + 1);
       setSelectedIds([]);
       setConfirmBatchDeleteOpen(false);
     }
@@ -921,12 +1121,50 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
     const ok = await onDeleteAllKaraneh(deleteAllScope === 'period' ? currentPeriod : undefined);
     setBatchDeleting(false);
     if (ok) {
+      if (deleteAllScope === 'period') {
+        writeStoredExcelDups(currentUser, currentPeriod, {});
+      } else {
+        karanehPeriods.forEach((p) => writeStoredExcelDups(currentUser, p, {}));
+      }
+      setRecentImportDupAlert(null);
+      setExcelDupRev((r) => r + 1);
       setSelectedIds([]);
       setConfirmDeleteAllOpen(false);
     }
   };
 
-  // Smart Excel import handler (with strict unit validation)
+  const handleExcelSheetAnalyzed = useCallback(
+    (info: AnalyzedSheetInfo) => {
+      const detected = detectExcelKaranehPeriod(
+        info.fileName,
+        info.sheetName,
+        info.rows2D,
+        info.rows,
+        info.mapping
+      );
+      setDetectedImportMeta(detected.period ? detected : null);
+      const sheetSig = `${info.fileName}::${info.sheetName}::${info.headerRowIndex}::${detected.period || ''}::${detected.distinctRowPeriods.join(',')}`;
+      if (detected.period && sheetSig !== lastDetectedSheetSigRef.current) {
+        lastDetectedSheetSigRef.current = sheetSig;
+        const p = parsePeriod(detected.period);
+        setImportYear(p.year);
+        setImportMonthIndex(p.monthIndex);
+
+        const prevCand =
+          detected.distinctRowPeriods.length > 1
+            ? detected.distinctRowPeriods[1]
+            : ownUserPeriods.find((per) => per < detected.period!) ||
+              karanehPeriods.find((per) => per < detected.period!) ||
+              getPreviousPeriodId(detected.period);
+        const pp = parsePeriod(prevCand);
+        setImportPrevYear(pp.year);
+        setImportPrevMonthIndex(pp.monthIndex);
+      }
+    },
+    [ownUserPeriods, karanehPeriods]
+  );
+
+  // Smart Excel import handler (with strict unit validation, smart period pairing & duplicate detection)
   const handleSmartKaranehImport = async (mappedRows: Record<string, any>[]) => {
     if (mappedRows.length === 0) return;
     setImportError('');
@@ -961,18 +1199,136 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
       }
     }
 
-    const success = await onBatchImportKaraneh(importPeriod, normalizedRows);
-    if (success) {
-      setHasAutoAlignedPeriod(true);
+    // دسته‌بندی ردیف‌ها بر اساس دوره (اگر ستون دوره در فایل باشد؛ وگرنه دوره انتخاب‌شده/تشخیص‌داده‌شده)
+    const periodGroups = new Map<string, Record<string, any>[]>();
+    for (const row of normalizedRows) {
+      const rowPeriod = row.period ? parsePersianPeriodText(row.period) : null;
+      const targetPeriod = rowPeriod || importPeriod;
+      const bucket = periodGroups.get(targetPeriod) || [];
+      bucket.push(row);
+      periodGroups.set(targetPeriod, bucket);
+    }
+
+    const sortedPeriods = Array.from(periodGroups.keys()).sort().reverse();
+    const allDuplicateGroups: ExcelDuplicateGroup[] = [];
+    let totalDupRowsAll = 0;
+    let allOk = true;
+    let importedPrevBaselinePeriod: string | null = null;
+
+    for (const targetPeriod of sortedPeriods) {
+      const rowsForPeriod = periodGroups.get(targetPeriod) || [];
+      const dupAnalysis = analyzeExcelDuplicatePersonnelCodes(rowsForPeriod);
+      const seenSeq = new Map<string, number>();
+
+      const taggedRows = rowsForPeriod.map((row, idx) => {
+        const rawCode = row.personnelCode ?? row['کد پرسنلی'] ?? row['كد پرسنلي'] ?? '';
+        const norm = normalizeDuplicateKey(rawCode);
+        const dupInfo = norm ? dupAnalysis.duplicateCodeMap.get(norm) : undefined;
+        const seq = norm ? (seenSeq.get(norm) || 0) : 0;
+        if (norm) seenSeq.set(norm, seq + 1);
+        return {
+          ...row,
+          excelRowNumber: row.excelRowNumber || idx + 2,
+          __excelDupSeq: seq,
+          excelDuplicateCount: dupInfo ? dupInfo.count : 1,
+          ...(dupInfo ? { excelDuplicateRows: dupInfo.rowNumbers } : {}),
+        };
+      });
+
+      const storedMeta: StoredExcelDupMeta = {};
+      dupAnalysis.duplicateCodeMap.forEach((v, normCode) => {
+        storedMeta[normCode] = { count: v.count, rowNumbers: v.rowNumbers };
+      });
+      writeStoredExcelDups(currentUser, targetPeriod, storedMeta);
+
+      if (dupAnalysis.duplicateGroups.length > 0) {
+        allDuplicateGroups.push(...dupAnalysis.duplicateGroups.map((g) => ({ ...g, period: targetPeriod })));
+        totalDupRowsAll += dupAnalysis.totalDuplicateRows;
+      }
+
+      const ok = await onBatchImportKaraneh(targetPeriod, taggedRows);
+      if (!ok) {
+        allOk = false;
+        break;
+      }
+
+      // اگر ستون «کارانه ماه قبل» در اکسل تک‌ماهه وجود دارد و رکوردش هنوز در ماه قبل نیست، اتوماتیک تکمیل شود
+      if (sortedPeriods.length === 1) {
+        const impPrevPeriod = buildPeriod(importPrevYear, importPrevMonthIndex);
+        if (impPrevPeriod !== targetPeriod) {
+          const existingPrevCodes = new Set(
+            scopedKaranehList
+              .filter((k) => k.period === impPrevPeriod)
+              .map((k) => normalizeDuplicateKey(k.personnelCode))
+              .filter(Boolean)
+          );
+          const prevBackfillRows: Record<string, any>[] = [];
+          const seenPrev = new Set<string>();
+          for (const row of rowsForPeriod) {
+            if (row.previousKaraneh === undefined || row.previousKaraneh === null || row.previousKaraneh === '') continue;
+            const prevAmt = Number(toEnglishDigits(String(row.previousKaraneh)).replace(/[,\s]/g, '')) || 0;
+            if (prevAmt <= 0) continue;
+            const norm = normalizeDuplicateKey(row.personnelCode);
+            if (!norm || existingPrevCodes.has(norm) || seenPrev.has(norm)) continue;
+            seenPrev.add(norm);
+            prevBackfillRows.push({
+              personnelCode: row.personnelCode,
+              firstName: row.firstName,
+              lastName: row.lastName,
+              fullName: row.fullName,
+              department: row.department,
+              position: row.position,
+              baseKaraneh: prevAmt,
+              finalKaraneh: prevAmt,
+              overtimeBonus: 0,
+              deductions: 0,
+              notes: `مبنای ماه قبل استخراج‌شده از اکسل ${getPeriodLabel(targetPeriod)}`,
+              __excelDupSeq: 0,
+              excelDuplicateCount: 1,
+            });
+          }
+          if (prevBackfillRows.length > 0) {
+            const prevOk = await onBatchImportKaraneh(impPrevPeriod, prevBackfillRows);
+            if (prevOk) importedPrevBaselinePeriod = impPrevPeriod;
+          }
+        }
+      }
+    }
+
+    if (allOk) {
+      userPickedPeriodRef.current = true;
+      setExcelDupRev((r) => r + 1);
       setIsImportOpen(false);
       setSearchTerm('');
       setFilterTrend('all');
       setFilterDepartment('all');
       setOnlyDuplicates(false);
-      setCurrentYear(importYear);
-      setCurrentMonthIndex(importMonthIndex);
-      setPrevYear(importPrevYear);
-      setPrevMonthIndex(importPrevMonthIndex);
+
+      const latestImp = sortedPeriods[0] || importPeriod;
+      const latestParsed = parsePeriod(latestImp);
+      const chosenPrev =
+        sortedPeriods[1] ||
+        importedPrevBaselinePeriod ||
+        (() => {
+          const selPrev = buildPeriod(importPrevYear, importPrevMonthIndex);
+          return selPrev !== latestImp ? selPrev : getSmartPrevForPeriod(latestImp);
+        })();
+      const prevParsed = parsePeriod(chosenPrev);
+
+      setCurrentYear(latestParsed.year);
+      setCurrentMonthIndex(latestParsed.monthIndex);
+      setPrevYear(prevParsed.year);
+      setPrevMonthIndex(prevParsed.monthIndex);
+
+      if (allDuplicateGroups.length > 0) {
+        setRecentImportDupAlert({
+          periodLabel: sortedPeriods.map((p) => getPeriodLabel(p)).join('، '),
+          groups: allDuplicateGroups,
+          totalRows: totalDupRowsAll,
+        });
+      } else {
+        setRecentImportDupAlert(null);
+      }
     }
   };
 
@@ -1113,6 +1469,8 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
             <button
               onClick={() => {
                 setImportError('');
+                setDetectedImportMeta(null);
+                lastDetectedSheetSigRef.current = '';
                 setImportYear(currentYear);
                 setImportMonthIndex(currentMonthIndex);
                 setImportPrevYear(prevYear);
@@ -1204,7 +1562,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
               <select
                 value={currentMonthIndex}
                 onChange={(e) => {
-                  setHasAutoAlignedPeriod(true);
+                  userPickedPeriodRef.current = true;
                   setCurrentMonthIndex(Number(e.target.value));
                 }}
                 className="bg-slate-900 text-white font-bold px-2 py-1 rounded-lg border border-slate-600 focus:ring-1 focus:ring-indigo-400"
@@ -1218,7 +1576,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
               <select
                 value={currentYear}
                 onChange={(e) => {
-                  setHasAutoAlignedPeriod(true);
+                  userPickedPeriodRef.current = true;
                   setCurrentYear(e.target.value);
                 }}
                 className="bg-slate-900 text-white font-bold px-2 py-1 rounded-lg border border-slate-600 focus:ring-1 focus:ring-indigo-400 persian-num"
@@ -1239,7 +1597,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
               <select
                 value={prevMonthIndex}
                 onChange={(e) => {
-                  setHasAutoAlignedPeriod(true);
+                  userPickedPeriodRef.current = true;
                   setPrevMonthIndex(Number(e.target.value));
                 }}
                 className="bg-slate-900 text-white font-bold px-2 py-1 rounded-lg border border-slate-600 focus:ring-1 focus:ring-amber-400"
@@ -1253,7 +1611,7 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
               <select
                 value={prevYear}
                 onChange={(e) => {
-                  setHasAutoAlignedPeriod(true);
+                  userPickedPeriodRef.current = true;
                   setPrevYear(e.target.value);
                 }}
                 className="bg-slate-900 text-white font-bold px-2 py-1 rounded-lg border border-slate-600 focus:ring-1 focus:ring-amber-400 persian-num"
@@ -1264,15 +1622,28 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
               </select>
             </div>
 
-            {/* Quick button to set to immediate previous month */}
+            {/* Quick buttons for smart period alignment */}
             <button
+              type="button"
               onClick={handleAutoSetPreviousMonth}
-              title="تنظیم خودکار به ۱ ماه قبل از دوره جدید"
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/30 font-medium transition-colors"
+              title="انتخاب خودکار اکسل ماه قبلِ همین دوره کاربر"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/30 font-medium transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>ماه قبل از این</span>
             </button>
+
+            {ownUserPeriods.length > 0 && (
+              <button
+                type="button"
+                onClick={handleAutoAlignLatestPeriods}
+                title="تشخیص و تطبیق خودکار آخرین ماه جدید و ماه قبل بر اساس اکسل‌های بارگذاری‌شده کاربر"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/45 text-emerald-300 border border-emerald-500/30 font-medium transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>تطبیق خودکار دو ماه اخیر کاربر</span>
+              </button>
+            )}
 
           </div>
 
@@ -1781,32 +2152,114 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
         </div>
       )}
 
-      {/* Duplicate Personnel Warning Banner */}
-      {duplicateIndex.totalDuplicateRows > 0 && (
-        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs text-amber-950">
-            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-            <div className="persian-num">
-              <span className="font-bold">هشدار اطلاعات تکراری در کارانه ماه {getPeriodLabel(currentPeriod)}:</span>{' '}
-              <span>
-                <b>{toPersianDigits(duplicateIndex.totalDuplicateRows)} ردیف</b> تکراری شناسایی شد
-                ({toPersianDigits(duplicateIndex.dupCodeCount)} کد پرسنلی تکراری و {toPersianDigits(duplicateIndex.dupNationalIdCount)} کد ملی تکراری).
-              </span>
+      {/* Post-import Duplicate Personnel Notification Banner */}
+      {recentImportDupAlert && (
+        <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 space-y-2.5 text-xs text-rose-950 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+              <div className="persian-num">
+                <div className="font-black text-sm text-rose-950">
+                  اعلام تکرار پرسنل در فایل اکسل بارگذاری‌شده ({recentImportDupAlert.periodLabel})
+                </div>
+                <p className="text-rose-900 mt-0.5">
+                  تعداد <b>{toPersianDigits(recentImportDupAlert.groups.length)} کد پرسنلی</b> (در مجموع{' '}
+                  <b>{toPersianDigits(recentImportDupAlert.totalRows)} ردیف</b>) در فایل اکسل شما تکراری بود و همه آن‌ها در جدول مشخص شدند:
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setOnlyDuplicates(true)}
+                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer"
+              >
+                نمایش تکراری‌ها در جدول
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecentImportDupAlert(null)}
+                aria-label="بستن اعلان"
+                className="p-1.5 rounded-lg text-rose-700 hover:bg-rose-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setOnlyDuplicates((prev) => !prev)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors shrink-0 cursor-pointer persian-num ${
-              onlyDuplicates
-                ? 'bg-amber-600 text-white border-amber-700'
-                : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
-            }`}
-          >
-            {onlyDuplicates
-              ? 'نمایش همه رکوردها'
-              : `مشاهده فقط تکراری‌ها (${toPersianDigits(duplicateIndex.totalDuplicateRows)})`}
-          </button>
+          <div className="flex flex-wrap gap-1.5 pt-1 persian-num">
+            {recentImportDupAlert.groups.slice(0, 20).map((g) => (
+              <button
+                key={`${g.period || 'p'}_${g.normalizedCode}`}
+                type="button"
+                onClick={() => {
+                  setSearchTerm(g.displayCode);
+                  setOnlyDuplicates(false);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 hover:border-rose-400 text-[11px] font-bold text-rose-900 cursor-pointer"
+              >
+                کد {toPersianDigits(g.displayCode)} — {g.entries[0]?.fullName || 'پرسنل'} ({toPersianDigits(g.count)} بار، ردیف {g.entries.map((e) => toPersianDigits(e.rowNumber)).join(' و ')})
+              </button>
+            ))}
+            {recentImportDupAlert.groups.length > 20 && (
+              <span className="px-2.5 py-1 text-[11px] font-bold text-rose-800">
+                +{toPersianDigits(recentImportDupAlert.groups.length - 20)} مورد دیگر
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Duplicate Personnel Warning Banner */}
+      {excelDupSummary.totalDupRows > 0 && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs text-amber-950">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+              <div className="persian-num">
+                <span className="font-bold">هشدار اطلاعات تکراری در کارانه ماه {getPeriodLabel(currentPeriod)}:</span>{' '}
+                <span>
+                  <b>{toPersianDigits(excelDupSummary.totalDupRows)} ردیف</b> تکراری شناسایی شد
+                  ({toPersianDigits(excelDupSummary.dupCodeCount)} کد پرسنلی تکراری
+                  {duplicateIndex.dupNationalIdCount > 0
+                    ? ` و ${toPersianDigits(duplicateIndex.dupNationalIdCount)} کد ملی تکراری`
+                    : ''}).
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOnlyDuplicates((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors shrink-0 cursor-pointer persian-num ${
+                onlyDuplicates
+                  ? 'bg-amber-600 text-white border-amber-700'
+                  : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
+              }`}
+            >
+              {onlyDuplicates
+                ? 'نمایش همه رکوردها'
+                : `مشاهده فقط تکراری‌ها (${toPersianDigits(excelDupSummary.totalDupRows)})`}
+            </button>
+          </div>
+          {excelDupSummary.groups.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] persian-num">
+              <span className="font-bold text-amber-900">کدهای پرسنلی تکراری:</span>
+              {excelDupSummary.groups.slice(0, 15).map((g) => (
+                <button
+                  key={g.displayCode}
+                  type="button"
+                  onClick={() => setSearchTerm((prev) => (prev === g.displayCode ? '' : g.displayCode))}
+                  className="px-2 py-0.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-950 font-bold cursor-pointer"
+                >
+                  {toPersianDigits(g.displayCode)} ({g.fullName} · {toPersianDigits(g.count)}×)
+                </button>
+              ))}
+              {excelDupSummary.groups.length > 15 && (
+                <span className="text-amber-800 font-bold">
+                  و {toPersianDigits(excelDupSummary.groups.length - 15)} کد دیگر...
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1861,13 +2314,13 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
             className={`w-full px-3 py-2 rounded-lg text-xs font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer persian-num ${
               onlyDuplicates
                 ? 'bg-amber-600 text-white border-amber-700'
-                : duplicateIndex.totalDuplicateRows > 0
+                : excelDupSummary.totalDupRows > 0
                 ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
                 : 'bg-slate-50 text-slate-500 border-slate-200'
             }`}
           >
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            <span>فقط تکراری‌ها ({toPersianDigits(duplicateIndex.totalDuplicateRows)})</span>
+            <span>فقط تکراری‌ها ({toPersianDigits(excelDupSummary.totalDupRows)})</span>
           </button>
         </div>
 
@@ -1964,8 +2417,11 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
                   const rowRecordId = row.id || origRec?.id;
                   const isSelected = !!rowRecordId && selectedIdSet.has(rowRecordId);
                   const dupReasons = duplicateIndex.getRowDuplicateReasons(row);
-                  const isDup = dupReasons.length > 0;
-                  const nid = personnelNationalIdByCode.get(normalizeDuplicateKey(row.personnelCode)) || '';
+                  const normCode = normalizeDuplicateKey(row.personnelCode);
+                  const excelCodeDupMeta = normCode ? excelDupSummary.codeMetaMap.get(normCode) : undefined;
+                  const isCodeDup = dupReasons.includes('personnelCode') || Boolean(excelCodeDupMeta);
+                  const isDup = isCodeDup || dupReasons.includes('nationalId');
+                  const nid = personnelNationalIdByCode.get(normCode) || '';
                   return (
                   <tr
                     key={rowRecordId || `${row.personnelCode}-${idx}`}
@@ -1994,10 +2450,21 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
                     </td>
                     <td className="py-3.5 px-3 font-bold text-slate-800 persian-num">
                       <div>{toPersianDigits(row.personnelCode)}</div>
-                      {dupReasons.includes('personnelCode') && (
-                        <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 text-[10px] font-bold">
+                      {isCodeDup && (
+                        <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-200/90 text-amber-950 text-[10px] font-bold">
                           تکراری: کد پرسنلی
+                          {excelCodeDupMeta && excelCodeDupMeta.count > 1
+                            ? ` (${toPersianDigits(excelCodeDupMeta.count)}×)`
+                            : ''}
                         </span>
+                      )}
+                      {excelCodeDupMeta && excelCodeDupMeta.rowNumbers.length > 0 && (
+                        <div className="text-[10px] text-amber-900 font-semibold mt-0.5">
+                          {row.excelRowNumber
+                            ? `ردیف اکسل: ${toPersianDigits(row.excelRowNumber)} · `
+                            : ''}
+                          تکرار در ردیف‌های {excelCodeDupMeta.rowNumbers.map((n) => toPersianDigits(n)).join('، ')}
+                        </div>
                       )}
                       {dupReasons.includes('nationalId') && (
                         <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
@@ -2448,63 +2915,98 @@ export const KaranehModule: React.FC<KaranehModuleProps> = ({
             <SmartExcelImportMapper
               moduleType="karaneh"
               title="ورود هوشمند فایل اکسل کارانه ماهانه"
-              subtitle="تشخیص خودکار ستون‌های کد پرسنلی، نام، نام خانوادگی، واحد، پست و مبلغ کارانه با انتخاب دوره هدف و مبنای مقایسه"
+              subtitle="تشخیص خودکار دوره ماه جدید و ماه قبل از فایل اکسل کاربر و شناسایی آنی پرسنل تکراری بر اساس کد پرسنلی"
               onDownloadTemplate={() => downloadKaranehTemplate(allowedUnits[0] || '')}
               templateLabel="دانلود نمونه اکسل کارانه"
               onImport={handleSmartKaranehImport}
+              onSheetAnalyzed={handleExcelSheetAnalyzed}
               onCancel={() => {
                 setImportError('');
+                setDetectedImportMeta(null);
                 setIsImportOpen(false);
               }}
               accentColor="emerald"
-              confirmLabel={`تأیید و ثبت کارانه دوره ${getPeriodLabel(importPeriod)}`}
+              confirmLabel={
+                detectedImportMeta && detectedImportMeta.distinctRowPeriods.length > 1
+                  ? `تأیید و ثبت خودکار ${toPersianDigits(detectedImportMeta.distinctRowPeriods.length)} ماه از اکسل`
+                  : `تأیید و ثبت کارانه دوره ${getPeriodLabel(importPeriod)}`
+              }
               extraOptions={
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs">
-                  <div>
-                    <label className="block font-bold text-slate-800 mb-1.5">دوره کارانه فایل اکسل (ماه جدید):</label>
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={importMonthIndex}
-                        onChange={(e) => setImportMonthIndex(Number(e.target.value))}
-                        className="w-2/3 bg-white border border-slate-300 rounded-lg p-2 font-bold text-xs"
-                      >
-                        {PERSIAN_MONTHS.map((m, idx) => (
-                          <option key={m} value={idx}>{m}</option>
-                        ))}
-                      </select>
-                      <select
-                        value={importYear}
-                        onChange={(e) => setImportYear(e.target.value)}
-                        className="w-1/3 bg-white border border-slate-300 rounded-lg p-2 font-bold text-xs persian-num"
-                      >
-                        {YEARS_LIST.map(y => (
-                          <option key={y} value={y}>{toPersianDigits(y)}</option>
-                        ))}
-                      </select>
+                <div className="space-y-3">
+                  {detectedImportMeta?.period && (
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950 persian-num">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          <b>تشخیص خودکار دوره از فایل اکسل:</b>{' '}
+                          {detectedImportMeta.distinctRowPeriods.length > 1
+                            ? `شناسایی ${toPersianDigits(detectedImportMeta.distinctRowPeriods.length)} ماه (${detectedImportMeta.distinctRowPeriods.map((p) => getPeriodLabel(p)).join('، ')}) — همه ماه‌ها به‌صورت خودکار ثبت و با یکدیگر مقایسه می‌شوند.`
+                            : `${getPeriodLabel(detectedImportMeta.period)} از ${detectedImportMeta.sourceLabel} شناسایی شد و ماه قبل آن به‌طور خودکار تنظیم گردید.`}
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs">
+                    <div>
+                      <label className="block font-bold text-slate-800 mb-1.5">دوره کارانه فایل اکسل (ماه جدید):</label>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={importMonthIndex}
+                          onChange={(e) => {
+                            const mIdx = Number(e.target.value);
+                            setImportMonthIndex(mIdx);
+                            const newPer = buildPeriod(importYear, mIdx);
+                            const pp = parsePeriod(getSmartPrevForPeriod(newPer));
+                            setImportPrevYear(pp.year);
+                            setImportPrevMonthIndex(pp.monthIndex);
+                          }}
+                          className="w-2/3 bg-white border border-slate-300 rounded-lg p-2 font-bold text-xs"
+                        >
+                          {PERSIAN_MONTHS.map((m, idx) => (
+                            <option key={m} value={idx}>{m}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={importYear}
+                          onChange={(e) => {
+                            const y = e.target.value;
+                            setImportYear(y);
+                            const newPer = buildPeriod(y, importMonthIndex);
+                            const pp = parsePeriod(getSmartPrevForPeriod(newPer));
+                            setImportPrevYear(pp.year);
+                            setImportPrevMonthIndex(pp.monthIndex);
+                          }}
+                          className="w-1/3 bg-white border border-slate-300 rounded-lg p-2 font-bold text-xs persian-num"
+                        >
+                          {YEARS_LIST.map(y => (
+                            <option key={y} value={y}>{toPersianDigits(y)}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
 
-                  <div>
-                    <label className="block font-bold text-slate-800 mb-1.5">ماه قبل جهت مقایسه آنلاین تغییرات:</label>
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={importPrevMonthIndex}
-                        onChange={(e) => setImportPrevMonthIndex(Number(e.target.value))}
-                        className="w-2/3 bg-white border border-slate-300 rounded-lg p-2 font-bold text-xs"
-                      >
-                        {PERSIAN_MONTHS.map((m, idx) => (
-                          <option key={m} value={idx}>{m}</option>
-                        ))}
-                      </select>
-                      <select
-                        value={importPrevYear}
-                        onChange={(e) => setImportPrevYear(e.target.value)}
-                        className="w-1/3 bg-white border border-slate-300 rounded-lg p-2 font-bold text-xs persian-num"
-                      >
-                        {YEARS_LIST.map(y => (
-                          <option key={y} value={y}>{toPersianDigits(y)}</option>
-                        ))}
-                      </select>
+                    <div>
+                      <label className="block font-bold text-slate-800 mb-1.5">ماه قبل جهت مقایسه آنلاین تغییرات:</label>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={importPrevMonthIndex}
+                          onChange={(e) => setImportPrevMonthIndex(Number(e.target.value))}
+                          className="w-2/3 bg-white border border-slate-300 rounded-lg p-2 font-bold text-xs"
+                        >
+                          {PERSIAN_MONTHS.map((m, idx) => (
+                            <option key={m} value={idx}>{m}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={importPrevYear}
+                          onChange={(e) => setImportPrevYear(e.target.value)}
+                          className="w-1/3 bg-white border border-slate-300 rounded-lg p-2 font-bold text-xs persian-num"
+                        >
+                          {YEARS_LIST.map(y => (
+                            <option key={y} value={y}>{toPersianDigits(y)}</option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
                   </div>
                 </div>
