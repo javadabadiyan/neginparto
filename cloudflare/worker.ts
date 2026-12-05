@@ -3921,7 +3921,7 @@ export default {
         }
 
         let effectiveDept = String(kData.department || existingParsed?.department || '').trim();
-        if (!fullScope) {
+        if (!fullScope && !(hasFinalEditPerm && existingParsed?.status === 'submitted')) {
           const allowed = getKaranehAllowedUnitsForUser(authUser);
           if (!effectiveDept || effectiveDept === 'عمومی') {
             effectiveDept = allowed[0] || 'عمومی';

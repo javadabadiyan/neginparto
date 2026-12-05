@@ -18,7 +18,10 @@ import {
   Sparkles,
   Undo2,
   RefreshCw,
-  AlertTriangle
+  AlertTriangle,
+  UserCheck,
+  Check,
+  Clock
 } from 'lucide-react';
 import { KaranehRecord, KaranehComparisonRow, Personnel } from '../types';
 import {
@@ -160,6 +163,22 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
   const [batchDeleting, setBatchDeleting] = useState(false);
   const [reopeningUnit, setReopeningUnit] = useState<string | null>(null);
 
+  // Duplicate Resolution State
+  const [selectedFinalByGroup, setSelectedFinalByGroup] = useState<Record<string, string>>({});
+  const [resolutionMode, setResolutionMode] = useState<'delete' | 'draft'>(canDelete ? 'delete' : 'draft');
+  const [resolvingGroupKey, setResolvingGroupKey] = useState<string | null>(null);
+  const [resolvingAllDuplicates, setResolvingAllDuplicates] = useState(false);
+  const [highlightedDupKey, setHighlightedDupKey] = useState<string | null>(null);
+  const [resolutionFeedback, setResolutionFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    setResolutionMode((prev) => {
+      if (prev === 'delete' && !canDelete && canEdit) return 'draft';
+      if (prev === 'draft' && !canEdit && canDelete) return 'delete';
+      return prev;
+    });
+  }, [canDelete, canEdit]);
+
   const handleSelectPeriodShortcut = (period: string) => {
     const p = parsePeriod(period);
     const pp = parsePeriod(getPreviousPeriodId(period));
@@ -220,11 +239,18 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
     const compareMap = new Map<string, KaranehRecord>();
     karanehList
       .filter((k) => k.period === comparePeriod)
-      .forEach((p) => compareMap.set(String(p.personnelCode).trim(), p));
+      .forEach((p) => {
+        const normCode = normalizeDuplicateKey(p.personnelCode);
+        if (!normCode) return;
+        const prevExisting = compareMap.get(normCode);
+        if (!prevExisting || (p.status === 'submitted' && prevExisting.status !== 'submitted')) {
+          compareMap.set(normCode, p);
+        }
+      });
 
     const rows: KaranehComparisonRow[] = submittedForPeriod.map((curr) => {
       const code = String(curr.personnelCode).trim();
-      const prev = compareMap.get(code);
+      const prev = compareMap.get(normalizeDuplicateKey(code));
       const pMatch = personnelByCode.get(normalizeDuplicateKey(code));
       const prevFinal = prev ? Number(prev.finalKaraneh || 0) : 0;
       const currFinal = Number(curr.finalKaraneh || 0);
@@ -264,7 +290,14 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
         notes: curr.notes || '',
         status: 'submitted',
         submittedAt: curr.submittedAt,
-        submittedByName: curr.submittedByName
+        submittedBy: curr.submittedBy,
+        submittedByName: curr.submittedByName,
+        updatedAt: curr.updatedAt,
+        updatedByName: curr.updatedByName,
+        updatedByUsername: curr.updatedByUsername,
+        createdByUserId: curr.createdByUserId,
+        createdByUsername: curr.createdByUsername,
+        createdByName: curr.createdByName,
       };
     });
 
@@ -340,6 +373,230 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
       ),
     [comparisonRows, personnelNationalIdByCode]
   );
+
+  // Build interactive duplicate groups for separate verification & resolution
+  const duplicateGroups = useMemo(() => {
+    const byKey = new Map<string, KaranehComparisonRow[]>();
+    for (const r of comparisonRows) {
+      const codeKey = normalizeDuplicateKey(r.personnelCode);
+      const nid = personnelNationalIdByCode.get(codeKey) || '';
+      const nidKey = normalizeDuplicateKey(nid);
+      const groupKey = codeKey ? `code:${codeKey}` : nidKey ? `nid:${nidKey}` : '';
+      if (!groupKey) continue;
+      const arr = byKey.get(groupKey) || [];
+      arr.push(r);
+      byKey.set(groupKey, arr);
+    }
+
+    const groups: Array<{
+      key: string;
+      personnelCode: string;
+      nationalId: string;
+      fullName: string;
+      entries: Array<{
+        row: KaranehComparisonRow;
+        record?: KaranehRecord;
+        entryId: string;
+        senderName: string;
+        senderUsername: string;
+        submittedTime: string;
+      }>;
+      hasDifferentAmounts: boolean;
+      hasDifferentUnits: boolean;
+      hasMultipleSenders: boolean;
+    }> = [];
+
+    byKey.forEach((rowsInGroup, key) => {
+      if (rowsInGroup.length <= 1) return;
+      const entries = rowsInGroup.map((row, idx) => {
+        const record = row.id ? submittedById.get(row.id) : undefined;
+        const entryId = String(row.id || record?.id || `${key}-${idx}`);
+        const senderName =
+          String(
+            row.submittedByName ||
+              record?.submittedByName ||
+              row.createdByName ||
+              record?.createdByName ||
+              row.updatedByName ||
+              record?.updatedByName ||
+              'کاربر واحد'
+          ).trim();
+        const senderUsername =
+          String(
+            row.submittedBy ||
+              record?.submittedBy ||
+              row.createdByUsername ||
+              record?.createdByUsername ||
+              row.updatedByUsername ||
+              record?.updatedByUsername ||
+              ''
+          ).trim();
+        const submittedTime = String(row.submittedAt || record?.submittedAt || row.updatedAt || record?.updatedAt || '—').trim();
+        return {
+          row,
+          record,
+          entryId,
+          senderName,
+          senderUsername,
+          submittedTime,
+        };
+      });
+
+      const distinctAmounts = new Set(entries.map((e) => e.row.currentKaraneh));
+      const distinctUnits = new Set(entries.map((e) => e.row.department));
+      const distinctSenders = new Set(entries.map((e) => e.senderUsername || e.senderName));
+      const firstRow = entries[0].row;
+      const nid = personnelNationalIdByCode.get(normalizeDuplicateKey(firstRow.personnelCode)) || '';
+
+      groups.push({
+        key,
+        personnelCode: firstRow.personnelCode,
+        nationalId: nid,
+        fullName: firstRow.fullName || `${firstRow.firstName || ''} ${firstRow.lastName || ''}`.trim() || 'نامشخص',
+        entries,
+        hasDifferentAmounts: distinctAmounts.size > 1,
+        hasDifferentUnits: distinctUnits.size > 1,
+        hasMultipleSenders: distinctSenders.size > 1,
+      });
+    });
+
+    return groups.sort((a, b) => b.entries.length - a.entries.length || a.personnelCode.localeCompare(b.personnelCode, 'en'));
+  }, [comparisonRows, submittedById, personnelNationalIdByCode]);
+
+  const uniqueEmployeesCount = useMemo(() => {
+    const keys = new Set<string>();
+    comparisonRows.forEach((r, idx) => {
+      const k = normalizeDuplicateKey(r.personnelCode);
+      keys.add(k || `row:${r.id || idx}`);
+    });
+    return keys.size;
+  }, [comparisonRows]);
+
+  const duplicateCountByDepartment = useMemo(() => {
+    const counts = new Map<string, number>();
+    comparisonRows.forEach((r) => {
+      if (duplicateIndex.isDuplicateRow(r)) {
+        const d = r.department || 'عمومی';
+        counts.set(d, (counts.get(d) || 0) + 1);
+      }
+    });
+    return counts;
+  }, [comparisonRows, duplicateIndex]);
+
+  useEffect(() => {
+    setSelectedFinalByGroup((prev) => {
+      const next: Record<string, string> = {};
+      let changed = Object.keys(prev).length !== duplicateGroups.length;
+      for (const g of duplicateGroups) {
+        const existingPick = prev[g.key];
+        const valid = existingPick && g.entries.some((e) => e.entryId === existingPick);
+        if (valid) {
+          next[g.key] = existingPick;
+        } else {
+          // Default to the latest entry (last submitted/updated)
+          const latestEntry = [...g.entries].sort((a, b) =>
+            String(b.submittedTime || '').localeCompare(String(a.submittedTime || ''), 'en')
+          )[0] || g.entries[g.entries.length - 1];
+          next[g.key] = latestEntry.entryId;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [duplicateGroups]);
+
+  const applyAutoPickPreset = (mode: 'latest' | 'highest' | 'lowest') => {
+    const next: Record<string, string> = {};
+    for (const g of duplicateGroups) {
+      const sorted = [...g.entries].sort((a, b) => {
+        if (mode === 'highest') return b.row.currentKaraneh - a.row.currentKaraneh;
+        if (mode === 'lowest') return a.row.currentKaraneh - b.row.currentKaraneh;
+        return String(b.submittedTime || '').localeCompare(String(a.submittedTime || ''), 'en');
+      });
+      if (sorted[0]) next[g.key] = sorted[0].entryId;
+    }
+    setSelectedFinalByGroup(next);
+  };
+
+  const resolveRejectedEntries = async (
+    rejectedEntries: Array<{ record?: KaranehRecord; entryId: string }>,
+    labelForFeedback: string
+  ): Promise<boolean> => {
+    const validIds = rejectedEntries.map((e) => e.record?.id || e.entryId).filter(Boolean);
+    if (validIds.length === 0) return false;
+    setResolutionFeedback(null);
+
+    if (resolutionMode === 'delete' && canDelete) {
+      const ok = await onBatchDeleteKaraneh(validIds);
+      setResolutionFeedback({
+        type: ok ? 'success' : 'error',
+        text: ok
+          ? `نسخه نهایی تأیید شد و ${toPersianDigits(validIds.length)} ردیف تکراری اضافی (${labelForFeedback}) حذف گردید.`
+          : 'خطا در حذف ردیف‌های تکراری.',
+      });
+      return ok;
+    }
+
+    if (canEdit) {
+      let successCount = 0;
+      for (const item of rejectedEntries) {
+        if (!item.record) continue;
+        const ok = await onSaveKaraneh({
+          ...item.record,
+          status: 'draft',
+          submittedAt: '',
+          submittedBy: '',
+          submittedByName: '',
+        });
+        if (ok) successCount++;
+      }
+      const allOk = successCount > 0;
+      setResolutionFeedback({
+        type: allOk ? 'success' : 'error',
+        text: allOk
+          ? `نسخه نهایی تأیید شد و ${toPersianDigits(successCount)} ردیف اضافی (${labelForFeedback}) به پیش‌نویس واحد بازگردانده شد.`
+          : 'خطا در بازگرداندن ردیف‌های تکراری به پیش‌نویس.',
+      });
+      return allOk;
+    }
+
+    return false;
+  };
+
+  const handleConfirmSingleDuplicate = async (group: (typeof duplicateGroups)[number]) => {
+    const chosenId = selectedFinalByGroup[group.key] || group.entries[0]?.entryId;
+    const rejected = group.entries.filter((e) => e.entryId !== chosenId);
+    if (rejected.length === 0) return;
+    setResolvingGroupKey(group.key);
+    await resolveRejectedEntries(rejected, `${group.fullName} - کد ${toPersianDigits(group.personnelCode)}`);
+    setResolvingGroupKey(null);
+  };
+
+  const handleConfirmAllDuplicates = async () => {
+    const allRejected: Array<{ record?: KaranehRecord; entryId: string }> = [];
+    for (const g of duplicateGroups) {
+      const chosenId = selectedFinalByGroup[g.key] || g.entries[0]?.entryId;
+      g.entries.forEach((e) => {
+        if (e.entryId !== chosenId) allRejected.push(e);
+      });
+    }
+    if (allRejected.length === 0) return;
+    setResolvingAllDuplicates(true);
+    await resolveRejectedEntries(allRejected, `${toPersianDigits(duplicateGroups.length)} پرسنل تکراری`);
+    setResolvingAllDuplicates(false);
+  };
+
+  const jumpToDuplicateGroup = (personnelCode: string) => {
+    const key = `code:${normalizeDuplicateKey(personnelCode)}`;
+    setHighlightedDupKey(key);
+    const el = document.getElementById(`dup-group-${normalizeDuplicateKey(personnelCode)}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      const panel = document.getElementById('final-karaneh-duplicates-panel');
+      panel?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   // Filtered rows
   const filteredRows = useMemo(() => {
@@ -794,11 +1051,22 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-xs text-slate-600 block">واحدها و پرسنل ارسال‌شده</span>
-          <div className="flex items-baseline gap-2 mt-1 persian-num">
+          <span className="text-xs text-slate-600 block">واحدها و پرسنل تجمیع‌شده</span>
+          <div className="flex flex-wrap items-baseline gap-2 mt-1 tabular-nums persian-num">
             <span className="text-xl font-bold text-slate-900">{toPersianDigits(unitSummaries.length)} واحد</span>
-            <span className="text-xs text-slate-600">({toPersianDigits(comparisonRows.length)} نفر)</span>
+            <span className="text-xs text-slate-600">
+              ({toPersianDigits(uniqueEmployeesCount)} پرسنل یکتا
+              {comparisonRows.length > uniqueEmployeesCount
+                ? ` · ${toPersianDigits(comparisonRows.length)} رکورد`
+                : ''}
+              )
+            </span>
           </div>
+          {duplicateGroups.length > 0 && (
+            <div className="text-[11px] font-bold text-amber-700 mt-1 persian-num">
+              {toPersianDigits(duplicateGroups.length)} پرسنل دارای ارسال تکراری نیازمند تأیید نهایی
+            </div>
+          )}
         </div>
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
@@ -888,13 +1156,20 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
                     >
                       <td className="py-3 px-3 text-center text-slate-500 persian-num">{toPersianDigits(idx + 1)}</td>
                       <td className="py-3 px-4 font-bold text-slate-900">
-                        <button
-                          type="button"
-                          onClick={() => setFilterDepartment(isFocused ? 'all' : u.department)}
-                          className="hover:text-violet-700 text-right font-bold cursor-pointer"
-                        >
-                          {u.department}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setFilterDepartment(isFocused ? 'all' : u.department)}
+                            className="hover:text-violet-700 text-right font-bold cursor-pointer"
+                          >
+                            {u.department}
+                          </button>
+                          {(duplicateCountByDepartment.get(u.department) || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold persian-num">
+                              {toPersianDigits(duplicateCountByDepartment.get(u.department) || 0)} تکراری
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-center font-bold persian-num">
                         {toPersianDigits(u.employeesCount)} نفر
@@ -965,33 +1240,292 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
         </div>
       </div>
 
-      {/* Duplicate Warning Banner */}
-      {duplicateIndex.totalDuplicateRows > 0 && (
-        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs text-amber-950">
-            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-            <div className="persian-num">
-              <span className="font-bold">هشدار اطلاعات تکراری در کارانه نهایی:</span>{' '}
-              <span>
-                <b>{toPersianDigits(duplicateIndex.totalDuplicateRows)} ردیف</b> تکراری شناسایی شد
-                ({toPersianDigits(duplicateIndex.dupCodeCount)} کد پرسنلی تکراری و {toPersianDigits(duplicateIndex.dupNationalIdCount)} کد ملی تکراری).
-              </span>
-            </div>
-          </div>
+      {/* Separate Duplicate Consolidation & Resolution Panel */}
+      {resolutionFeedback && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs font-bold flex items-center justify-between gap-2 persian-num ${
+            resolutionFeedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <span>{resolutionFeedback.text}</span>
           <button
             type="button"
-            onClick={() => setOnlyDuplicates((prev) => !prev)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors shrink-0 cursor-pointer persian-num ${
-              onlyDuplicates
-                ? 'bg-amber-600 text-white border-amber-700'
-                : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
-            }`}
+            onClick={() => setResolutionFeedback(null)}
+            className="text-slate-500 hover:text-slate-800 cursor-pointer"
           >
-            {onlyDuplicates
-              ? 'نمایش همه رکوردها'
-              : `مشاهده فقط تکراری‌ها (${toPersianDigits(duplicateIndex.totalDuplicateRows)})`}
+            <X className="w-4 h-4" />
           </button>
         </div>
+      )}
+
+      {(duplicateGroups.length > 0 || duplicateIndex.totalDuplicateRows > 0) && (
+        <section
+          id="final-karaneh-duplicates-panel"
+          className="bg-amber-50/70 border border-amber-300 rounded-2xl overflow-hidden"
+        >
+          {/* Panel Header */}
+          <div className="p-4 sm:p-5 bg-amber-100/70 border-b border-amber-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-extrabold text-amber-950">
+                  کارانه تکراری شناسایی شد — تفکیک و تأیید نسخه نهایی ({toPersianDigits(duplicateGroups.length)} پرسنل)
+                </h3>
+                <p className="text-xs text-amber-900 leading-relaxed persian-num">
+                  برای پرسنل زیر بیش از یک رکورد کارانه (توسط کاربران یا واحدهای مختلف یا ارسال مجدد) به کارانه نهایی ارسال شده است.
+                  نسخه معتبر هر پرسنل را انتخاب و تأیید کنید تا تنها یک کارانه نهایی برای او باقی بماند.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setOnlyDuplicates((prev) => !prev)}
+                className={`px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold border transition-colors cursor-pointer persian-num ${
+                  onlyDuplicates
+                    ? 'bg-amber-700 text-white border-amber-800'
+                    : 'bg-white text-amber-950 border-amber-300 hover:bg-amber-50'
+                }`}
+              >
+                {onlyDuplicates
+                  ? 'نمایش کل جدول اصلی'
+                  : `فیلتر جدول اصلی روی تکراری‌ها (${toPersianDigits(duplicateIndex.totalDuplicateRows)})`}
+              </button>
+            </div>
+          </div>
+
+          {/* Controls & Bulk Finalization Bar */}
+          {duplicateGroups.length > 0 && (
+            <div className="p-4 space-y-4">
+              <div className="bg-white border border-amber-200 rounded-xl p-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-slate-700">انتخاب سریع نسخه پیشنهادی:</span>
+                  <button
+                    type="button"
+                    onClick={() => applyAutoPickPreset('latest')}
+                    className="px-2.5 py-1.5 min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer"
+                  >
+                    آخرین زمان ارسال
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyAutoPickPreset('highest')}
+                    className="px-2.5 py-1.5 min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer"
+                  >
+                    بیشترین مبلغ کارانه
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyAutoPickPreset('lowest')}
+                    className="px-2.5 py-1.5 min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer"
+                  >
+                    کمترین مبلغ کارانه
+                  </button>
+                </div>
+
+                {(canDelete || canEdit) ? (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {canDelete && canEdit && (
+                      <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg border border-slate-200">
+                        <button
+                          type="button"
+                          onClick={() => setResolutionMode('delete')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                            resolutionMode === 'delete'
+                              ? 'bg-white text-rose-700 shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          حذف ردیف‌های اضافی
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setResolutionMode('draft')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                            resolutionMode === 'draft'
+                              ? 'bg-white text-amber-800 shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          بازگشت اضافی‌ها به پیش‌نویس
+                        </button>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={resolvingAllDuplicates || resolvingGroupKey !== null}
+                      onClick={handleConfirmAllDuplicates}
+                      className="flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 persian-num"
+                    >
+                      <UserCheck className="w-4 h-4 shrink-0" />
+                      <span>
+                        {resolvingAllDuplicates
+                          ? 'در حال نهایی‌سازی...'
+                          : `تأیید و نهایی‌سازی همه تکراری‌ها (${toPersianDigits(duplicateGroups.length)} پرسنل)`}
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-[11px] font-semibold text-amber-800">
+                    برای تأیید نسخه نهایی و حذف تکراری‌ها، مجوز ویرایش یا حذف «کارانه نهایی ارسالی» لازم است.
+                  </span>
+                )}
+              </div>
+
+              {/* Separate Group Cards for Each Duplicated Employee */}
+              <div className="space-y-3">
+                {duplicateGroups.map((group) => {
+                  const chosenId = selectedFinalByGroup[group.key] || group.entries[0]?.entryId;
+                  const cleanCodeId = normalizeDuplicateKey(group.personnelCode);
+                  const isHighlighted = highlightedDupKey === group.key;
+                  const isBusy = resolvingGroupKey === group.key || resolvingAllDuplicates;
+
+                  return (
+                    <div
+                      key={group.key}
+                      id={`dup-group-${cleanCodeId}`}
+                      className={`bg-white rounded-xl border overflow-hidden transition-colors ${
+                        isHighlighted ? 'border-amber-500 ring-2 ring-amber-300' : 'border-amber-200'
+                      }`}
+                    >
+                      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-extrabold text-slate-900 text-sm">{group.fullName}</span>
+                          <span className="text-slate-300" aria-hidden="true">·</span>
+                          <span className="font-bold text-slate-700 persian-num">
+                            کد پرسنلی: {toPersianDigits(group.personnelCode)}
+                          </span>
+                          {group.nationalId && (
+                            <>
+                              <span className="text-slate-300" aria-hidden="true">·</span>
+                              <span className="text-slate-600 persian-num">
+                                کد ملی: {toPersianDigits(group.nationalId)}
+                              </span>
+                            </>
+                          )}
+                          <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300 text-[11px] font-bold persian-num">
+                            {toPersianDigits(group.entries.length)} ارسال تکراری
+                          </span>
+                          {group.hasMultipleSenders && (
+                            <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 text-[11px] font-bold">
+                              ارسال توسط چند کاربر
+                            </span>
+                          )}
+                          {group.hasDifferentUnits && (
+                            <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold">
+                              واحدهای متفاوت
+                            </span>
+                          )}
+                          {group.hasDifferentAmounts && (
+                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
+                              مبالغ متفاوت
+                            </span>
+                          )}
+                        </div>
+
+                        {(canDelete || canEdit) && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleConfirmSingleDuplicate(group)}
+                            className="flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{isBusy ? 'در حال ثبت...' : 'تأیید نسخه انتخاب‌شده'}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-right text-xs">
+                          <thead>
+                            <tr className="bg-slate-50/60 border-b border-slate-100 text-slate-600 font-bold">
+                              <th className="py-2.5 px-3 text-center w-24">انتخاب نهایی</th>
+                              <th className="py-2.5 px-3">کاربر ارسال‌کننده</th>
+                              <th className="py-2.5 px-3">واحد و پست ارسالی</th>
+                              <th className="py-2.5 px-3">زمان ارسال / ثبت</th>
+                              <th className="py-2.5 px-3">کارانه ماه قبل</th>
+                              <th className="py-2.5 px-3">کارانه ارسالی جدید</th>
+                              <th className="py-2.5 px-3">توضیحات</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {group.entries.map((entry) => {
+                              const isChosen = entry.entryId === chosenId;
+                              return (
+                                <tr
+                                  key={entry.entryId}
+                                  onClick={() =>
+                                    setSelectedFinalByGroup((prev) => ({ ...prev, [group.key]: entry.entryId }))
+                                  }
+                                  className={`cursor-pointer transition-colors ${
+                                    isChosen
+                                      ? 'bg-emerald-50/80 hover:bg-emerald-50'
+                                      : 'hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <td className="py-2.5 px-3 text-center">
+                                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-bold">
+                                      <input
+                                        type="radio"
+                                        name={`dup-final-${group.key}`}
+                                        checked={isChosen}
+                                        onChange={() =>
+                                          setSelectedFinalByGroup((prev) => ({ ...prev, [group.key]: entry.entryId }))
+                                        }
+                                        className="w-4 h-4 text-emerald-600 cursor-pointer"
+                                      />
+                                      <span className={isChosen ? 'text-emerald-800' : 'text-slate-500'}>
+                                        {isChosen ? 'نهایی' : 'انتخاب'}
+                                      </span>
+                                    </label>
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <div className="font-bold text-slate-900">{entry.senderName}</div>
+                                    {entry.senderUsername && (
+                                      <div className="text-[10.5px] text-slate-500" dir="ltr">
+                                        @{entry.senderUsername}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <div className="font-semibold text-slate-800">{entry.row.department}</div>
+                                    <div className="text-[10.5px] text-slate-500">{entry.row.position || '—'}</div>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-[11px] text-slate-600 tabular-nums persian-num">
+                                    <span className="inline-flex items-center gap-1">
+                                      <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                                      <span>{entry.submittedTime}</span>
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-slate-600 tabular-nums persian-num">
+                                    {entry.row.previousKaraneh > 0 ? formatRial(entry.row.previousKaraneh) : 'بدون سابقه'}
+                                  </td>
+                                  <td className="py-2.5 px-3 font-extrabold text-violet-900 tabular-nums persian-num">
+                                    {formatRial(entry.row.currentKaraneh)}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-slate-600 max-w-xs truncate" title={entry.row.notes}>
+                                    {entry.row.notes || '—'}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       {/* Filters Toolbar */}
@@ -1210,10 +1744,21 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
                         </span>
                       </td>
                       <td className="py-3 px-3 text-center">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          <span>نهایی ارسالی</span>
-                        </span>
+                        <div className="flex flex-col items-center gap-1">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            <span>نهایی ارسالی</span>
+                          </span>
+                          {isDup && (
+                            <button
+                              type="button"
+                              onClick={() => jumpToDuplicateGroup(row.personnelCode)}
+                              className="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[10px] font-bold cursor-pointer"
+                            >
+                              تعیین نهایی (تکراری)
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-slate-600 max-w-xs truncate" title={row.notes}>
                         {row.notes || '—'}
@@ -1221,8 +1766,8 @@ export const FinalKaranehModule: React.FC<FinalKaranehModuleProps> = ({
                       <td className="py-3 px-3">
                         <EditorStampCell
                           record={orig || row}
-                          fallbackName={orig?.submittedByName}
-                          fallbackAt={orig?.submittedAt}
+                          fallbackName={orig?.submittedByName || row.submittedByName || row.createdByName}
+                          fallbackAt={orig?.submittedAt || row.submittedAt}
                         />
                       </td>
                       {(canEdit || canDelete) && (

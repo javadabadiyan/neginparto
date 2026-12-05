@@ -153,6 +153,11 @@ export interface GranularUnitOperationsPermissions {
   allowedUnits?: string[];
 }
 
+export interface GranularToolsPermissions {
+  view: boolean;
+  payrollExcelConverter: boolean;
+}
+
 export interface UserPermissions {
   personnel: GranularPersonnelPermissions;
   karaneh: GranularKaranehPermissions;
@@ -165,6 +170,7 @@ export interface UserPermissions {
   ceoDashboard?: GranularDashboardReportPermissions;
   unitOperations?: GranularUnitOperationsPermissions;
   finalKaraneh?: GranularFinalKaranehPermissions;
+  tools?: GranularToolsPermissions;
 
   // Legacy fallback flags
   canManagePersonnel?: boolean;
@@ -345,10 +351,14 @@ export interface KaranehComparisonRow {
   notes?: string;
   status?: 'draft' | 'submitted';
   submittedAt?: string;
+  submittedBy?: string;
   submittedByName?: string;
   updatedAt?: string;
   updatedByName?: string;
   updatedByUsername?: string;
+  createdByUserId?: string;
+  createdByUsername?: string;
+  createdByName?: string;
   excelDuplicateCount?: number;
   excelDuplicateRows?: number[];
   excelRowNumber?: number;

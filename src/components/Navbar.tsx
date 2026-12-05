@@ -18,7 +18,9 @@ import {
   Send,
   KeyRound,
   Menu,
-  X
+  X,
+  Wrench,
+  FileSpreadsheet
 } from 'lucide-react';
 import { normalizePermissions, getFirstAccessibleTab, isCeoExecutiveUser } from '../utils/permissions';
 import { getDayIranCalendarInfo, getCurrentJalaliMonthEvents } from '../utils/iranCalendar';
@@ -77,17 +79,21 @@ export const Navbar: React.FC<NavbarProps> = ({
   const canViewPayroll = isAdmin || Boolean(perms.payroll?.view);
   const canViewKaraneh = isAdmin || Boolean(perms.karaneh?.view);
   const canViewFinalKaraneh = isAdmin || Boolean(perms.finalKaraneh?.view);
+  const canViewTools = isAdmin || Boolean(perms.tools?.view && perms.tools?.payrollExcelConverter);
   const canViewUsers = isAdmin || Boolean(perms.users?.view) || Boolean(perms.system?.securityLogs);
   const canViewBackup = isAdmin || Boolean(perms.system?.backupDatabase) || Boolean(perms.system?.restoreDatabase);
   const defaultTab = isCeoExec && !isAdmin && !perms.system?.dashboardStats ? 'ceo-dashboard' : getFirstAccessibleTab(perms, isAdmin);
 
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [unitMenuOpen, setUnitMenuOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unitMenuRect, setUnitMenuRect] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [toolsMenuRect, setToolsMenuRect] = useState<{ top: number; left: number; width: number } | null>(null);
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
   const calendarRef = useRef<HTMLDivElement | null>(null);
   const unitMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const tabButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -144,6 +150,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     ...(canViewFinalKaraneh
       ? [{ id: 'final-karaneh', label: 'کارانه نهایی ارسالی', icon: Send, accent: 'default' as const }]
       : []),
+    ...(canViewTools
+      ? [{ id: 'tools', label: 'ابزارها', icon: Wrench, accent: 'default' as const }]
+      : []),
     ...(canViewUsers
       ? [{ id: 'users', label: perms.users?.view || isAdmin ? 'کاربران و امنیت' : 'امنیت و گزارش عملکرد', icon: Shield, accent: 'default' as const }]
       : []),
@@ -152,18 +161,20 @@ export const Navbar: React.FC<NavbarProps> = ({
       : []),
   ];
 
+  const isToolsTab = activeTab === 'tools-payroll-excel';
+
   // Auto-center active navigation tab smoothly on mobile & tablet horizontal scroll bars
   useEffect(() => {
-    const key = isUnitOperationsTabId(activeTab) ? 'unit-operations' : activeTab;
+    const key = isUnitOperationsTabId(activeTab) ? 'unit-operations' : isToolsTab ? 'tools' : activeTab;
     const btn = tabButtonRefs.current[key];
     if (btn && typeof btn.scrollIntoView === 'function') {
       btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
-  }, [activeTab]);
+  }, [activeTab, isToolsTab]);
 
-  // Close Calendar, Unit Operations & Mobile Navigation popovers on outside click or Escape
+  // Close Calendar, Unit Operations, Tools & Mobile Navigation popovers on outside click or Escape
   useEffect(() => {
-    if (!calendarOpen && !unitMenuOpen && !mobileMenuOpen) return;
+    if (!calendarOpen && !unitMenuOpen && !toolsMenuOpen && !mobileMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as Node;
       if (calendarOpen && calendarRef.current && !calendarRef.current.contains(target)) {
@@ -179,6 +190,16 @@ export const Navbar: React.FC<NavbarProps> = ({
           setUnitMenuOpen(false);
         }
       }
+      if (toolsMenuOpen) {
+        const toolsBtn = tabButtonRefs.current['tools'];
+        if (
+          toolsMenuRef.current &&
+          !toolsMenuRef.current.contains(target) &&
+          (!toolsBtn || !toolsBtn.contains(target))
+        ) {
+          setToolsMenuOpen(false);
+        }
+      }
       if (mobileMenuOpen && mobileMenuRef.current && !mobileMenuRef.current.contains(target)) {
         setMobileMenuOpen(false);
       }
@@ -187,6 +208,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       if (e.key === 'Escape') {
         setCalendarOpen(false);
         setUnitMenuOpen(false);
+        setToolsMenuOpen(false);
         setMobileMenuOpen(false);
       }
     };
@@ -196,9 +218,10 @@ export const Navbar: React.FC<NavbarProps> = ({
       document.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [calendarOpen, unitMenuOpen, mobileMenuOpen]);
+  }, [calendarOpen, unitMenuOpen, toolsMenuOpen, mobileMenuOpen]);
 
   const handleUnitOperationsClick = () => {
+    setToolsMenuOpen(false);
     if (accessibleUnits.length === 1 && !allowAllUnitsSummary) {
       const singleTab = `${UNIT_TAB_PREFIX}${accessibleUnits[0].id}`;
       if (activeTab !== singleTab) {
@@ -216,6 +239,19 @@ export const Navbar: React.FC<NavbarProps> = ({
       setUnitMenuRect({ top: rect.bottom + 6, left: clampedLeft, width: menuW });
     }
     setUnitMenuOpen((prev) => !prev);
+  };
+
+  const handleToolsMenuClick = () => {
+    setUnitMenuOpen(false);
+    const btn = tabButtonRefs.current['tools'];
+    if (btn && typeof btn.getBoundingClientRect === 'function') {
+      const rect = btn.getBoundingClientRect();
+      const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1200;
+      const menuW = Math.min(320, Math.max(250, viewportW - 24));
+      const clampedLeft = Math.max(12, Math.min(rect.right - menuW, viewportW - menuW - 12));
+      setToolsMenuRect({ top: rect.bottom + 6, left: clampedLeft, width: menuW });
+    }
+    setToolsMenuOpen((prev) => !prev);
   };
 
   const getTabButtonClass = (isActive: boolean, accent: NavItemConfig['accent'] = 'default') => {
@@ -259,6 +295,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 onClick={() => {
                   setCalendarOpen(false);
                   setUnitMenuOpen(false);
+                  setToolsMenuOpen(false);
                   setMobileMenuOpen((v) => !v);
                 }}
                 aria-expanded={mobileMenuOpen}
@@ -496,11 +533,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {navItems.map((item) => {
                   const Icon = item.icon;
                   const isUnitItem = item.id === 'unit-operations';
-                  const isActive = isUnitItem ? isUnitOperationsTabId(activeTab) : activeTab === item.id;
+                  const isToolsItem = item.id === 'tools';
+                  const isActive = isUnitItem
+                    ? isUnitOperationsTabId(activeTab)
+                    : isToolsItem
+                    ? isToolsTab
+                    : activeTab === item.id;
                   const displayLabel = isUnitItem && activeUnitInfo
                     ? activeUnitInfo.mode === 'all'
                       ? 'عملیات واحدها · همه'
                       : `عملیات: ${activeUnitInfo.entry?.shortTitle || activeUnitInfo.unitName}`
+                    : isToolsItem && isToolsTab
+                    ? 'ابزارها · مبدل مقایسه حقوق اکسل'
                     : item.label;
                   return (
                     <button
@@ -512,23 +556,26 @@ export const Navbar: React.FC<NavbarProps> = ({
                       onClick={() => {
                         if (isUnitItem) {
                           handleUnitOperationsClick();
+                        } else if (isToolsItem) {
+                          handleToolsMenuClick();
                         } else {
                           setUnitMenuOpen(false);
+                          setToolsMenuOpen(false);
                           onSelectTab(item.id);
                         }
                       }}
                       aria-current={isActive ? 'page' : undefined}
-                      aria-expanded={isUnitItem ? unitMenuOpen : undefined}
-                      aria-haspopup={isUnitItem ? 'menu' : undefined}
+                      aria-expanded={isUnitItem ? unitMenuOpen : isToolsItem ? toolsMenuOpen : undefined}
+                      aria-haspopup={isUnitItem || isToolsItem ? 'menu' : undefined}
                       className={getTabButtonClass(isActive, item.accent)}
                     >
                       <Icon className={getIconClass(isActive, item.accent)} />
                       <span>{displayLabel}</span>
-                      {isUnitItem && (
+                      {(isUnitItem || isToolsItem) && (
                         <ChevronDown
                           className={`w-3 h-3 shrink-0 transition-transform ${
-                            unitMenuOpen ? 'rotate-180' : ''
-                          } ${isActive ? 'text-white' : 'text-emerald-700'}`}
+                            (isUnitItem ? unitMenuOpen : toolsMenuOpen) ? 'rotate-180' : ''
+                          } ${isActive ? 'text-white' : isUnitItem ? 'text-emerald-700' : 'text-slate-500'}`}
                         />
                       )}
                     </button>
@@ -632,6 +679,48 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       )}
 
+      {/* Tools Sub-menu Popover */}
+      {toolsMenuOpen && canViewTools && (
+        <div
+          ref={toolsMenuRef}
+          role="menu"
+          aria-label="زیرمنوی ابزارها"
+          style={
+            toolsMenuRect
+              ? { top: `${toolsMenuRect.top}px`, left: `${toolsMenuRect.left}px`, width: `${toolsMenuRect.width}px` }
+              : undefined
+          }
+          className="fixed z-50 bg-white border border-slate-200 rounded-2xl shadow-xl p-2.5 space-y-1.5 text-right"
+        >
+          <div className="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold text-slate-800">
+              ابزارهای کاربردی و پردازش اکسل
+            </span>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onSelectTab('tools-payroll-excel');
+              setToolsMenuOpen(false);
+            }}
+            className={`w-full text-right px-3 py-2.5 rounded-xl text-xs transition-colors flex items-start gap-2.5 cursor-pointer ${
+              activeTab === 'tools-payroll-excel'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-800 hover:bg-indigo-50 hover:text-indigo-950'
+            }`}
+          >
+            <FileSpreadsheet className={`w-4 h-4 shrink-0 mt-0.5 ${activeTab === 'tools-payroll-excel' ? 'text-white' : 'text-emerald-600'}`} />
+            <div className="min-w-0">
+              <div className="font-bold">مبدل مقایسه حقوق اکسل</div>
+              <div className={`text-[10.5px] mt-0.5 leading-relaxed ${activeTab === 'tools-payroll-excel' ? 'text-indigo-100' : 'text-slate-500'}`}>
+                ورود اکسل نمونه، انتخاب شیت مقصد، جایگزینی هوشمند اطلاعات اکسل جدید و دانلود فایل نهایی
+              </div>
+            </div>
+          </button>
+        </div>
+      )}
+
       {/* Mobile & Tablet Categorized Quick Drawer */}
       {mobileMenuOpen && (
         <div
@@ -655,7 +744,12 @@ export const Navbar: React.FC<NavbarProps> = ({
             {navItems.map((item) => {
               const Icon = item.icon;
               const isUnitItem = item.id === 'unit-operations';
-              const isActive = isUnitItem ? isUnitOperationsTabId(activeTab) : activeTab === item.id;
+              const isToolsItem = item.id === 'tools';
+              const isActive = isUnitItem
+                ? isUnitOperationsTabId(activeTab)
+                : isToolsItem
+                ? isToolsTab
+                : activeTab === item.id;
               return (
                 <button
                   key={`mob-${item.id}`}
@@ -664,6 +758,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                     if (isUnitItem) {
                       setMobileMenuOpen(false);
                       handleUnitOperationsClick();
+                    } else if (isToolsItem) {
+                      setMobileMenuOpen(false);
+                      onSelectTab('tools-payroll-excel');
                     } else {
                       setMobileMenuOpen(false);
                       onSelectTab(item.id);
@@ -679,7 +776,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                 >
                   <span className="flex items-center gap-2 truncate">
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate">
+                      {isToolsItem ? 'ابزارها · مبدل مقایسه حقوق اکسل' : item.label}
+                    </span>
                   </span>
                   {isUnitItem && (
                     <span className="text-[10px] opacity-80 persian-num shrink-0">

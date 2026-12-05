@@ -108,6 +108,10 @@ export function getFullAdminPermissions(): UserPermissions {
       deleteAll: true,
       exportExcel: true,
     },
+    tools: {
+      view: true,
+      payrollExcelConverter: true,
+    },
     canManagePersonnel: true,
     canManageKaraneh: true,
     canManageJobGroups: true,
@@ -220,6 +224,10 @@ export function getEmptyPermissions(): UserPermissions {
       delete: false,
       deleteAll: false,
       exportExcel: false,
+    },
+    tools: {
+      view: false,
+      payrollExcelConverter: false,
     },
     canManagePersonnel: false,
     canManageKaraneh: false,
@@ -334,6 +342,10 @@ export function getDefaultViewerPermissions(): UserPermissions {
       deleteAll: false,
       exportExcel: true,
     },
+    tools: {
+      view: true,
+      payrollExcelConverter: true,
+    },
     canManagePersonnel: false,
     canManageKaraneh: false,
     canManageJobGroups: false,
@@ -446,6 +458,10 @@ export function getCeoPermissions(): UserPermissions {
       delete: false,
       deleteAll: false,
       exportExcel: true,
+    },
+    tools: {
+      view: true,
+      payrollExcelConverter: true,
     },
     canManagePersonnel: false,
     canManageKaraneh: false,
@@ -560,6 +576,10 @@ export function getHrSpecialistPermissions(): UserPermissions {
       deleteAll: false,
       exportExcel: true,
     },
+    tools: {
+      view: true,
+      payrollExcelConverter: true,
+    },
     canManagePersonnel: true,
     canManageKaraneh: false,
     canManageJobGroups: true,
@@ -672,6 +692,10 @@ export function getKaranehSpecialistPermissions(): UserPermissions {
       delete: false,
       deleteAll: false,
       exportExcel: true,
+    },
+    tools: {
+      view: true,
+      payrollExcelConverter: true,
     },
     canManagePersonnel: false,
     canManageKaraneh: true,
@@ -847,7 +871,8 @@ export function normalizePermissions(raw?: any): UserPermissions {
     (raw.system && typeof raw.system === 'object') ||
     (raw.smartDashboard && typeof raw.smartDashboard === 'object') ||
     (raw.ceoDashboard && typeof raw.ceoDashboard === 'object') ||
-    (raw.unitOperations && typeof raw.unitOperations === 'object')
+    (raw.unitOperations && typeof raw.unitOperations === 'object') ||
+    (raw.tools && typeof raw.tools === 'object')
   );
 
   // Genuine legacy-only objects (no nested module sections): map ONLY explicit true booleans
@@ -962,6 +987,10 @@ export function normalizePermissions(raw?: any): UserPermissions {
         deleteAll: false,
         exportExcel: false,
       },
+      tools: {
+        view: lk || lp,
+        payrollExcelConverter: lk || lp,
+      },
     });
   }
 
@@ -977,8 +1006,10 @@ export function normalizePermissions(raw?: any): UserPermissions {
   const sd = raw.smartDashboard || {};
   const cd = raw.ceoDashboard || {};
   const uo = raw.unitOperations || {};
+  const tl = raw.tools;
 
   const b = (v: any) => v === true;
+  const fallbackToolsAccess = b(pr.view) || b(k.view) || b(fk.view) || b(p.view) || b(sd.view) || b(cd.view);
 
   return syncLegacyPermissionFlags({
     personnel: {
@@ -1081,6 +1112,15 @@ export function normalizePermissions(raw?: any): UserPermissions {
       deleteAll: b(fk.deleteAll),
       exportExcel: b(fk.exportExcel),
     },
+    tools: tl && typeof tl === 'object'
+      ? {
+          view: b(tl.view) || b(tl.payrollExcelConverter),
+          payrollExcelConverter: b(tl.payrollExcelConverter),
+        }
+      : {
+          view: fallbackToolsAccess,
+          payrollExcelConverter: fallbackToolsAccess,
+        },
   });
 }
 
@@ -1097,6 +1137,7 @@ export function countActivePermissions(perms: UserPermissions): { active: number
     perms.smartDashboard,
     perms.ceoDashboard,
     perms.unitOperations,
+    perms.tools,
   ];
   let active = 0;
   let total = 0;
@@ -1124,6 +1165,7 @@ export function getFirstAccessibleTab(perms: UserPermissions, isAdmin: boolean):
   if (perms.payroll?.view) return 'payroll';
   if (perms.jobGroups?.view) return 'job-groups';
   if (perms.commitments?.view) return 'commitments';
+  if (perms.tools?.view && perms.tools?.payrollExcelConverter) return 'tools-payroll-excel';
   if (perms.users?.view || perms.system?.securityLogs) return 'users';
   if (perms.system?.backupDatabase || perms.system?.restoreDatabase) return 'database';
   return 'dashboard';

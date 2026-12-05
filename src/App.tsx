@@ -19,6 +19,7 @@ const LocalHostDatabaseModule = lazy(() => import('./components/LocalHostDatabas
 const SmartPersonnelDashboard = lazy(() => import('./components/SmartPersonnelDashboard').then((m) => ({ default: m.SmartPersonnelDashboard })));
 const CeoDashboardModule = lazy(() => import('./components/CeoDashboardModule').then((m) => ({ default: m.CeoDashboardModule })));
 const UnitOperationsModule = lazy(() => import('./components/UnitOperationsModule').then((m) => ({ default: m.UnitOperationsModule })));
+const PayrollExcelConverterModule = lazy(() => import('./components/PayrollExcelConverterModule').then((m) => ({ default: m.PayrollExcelConverterModule })));
 import { api, isBatchImportActive } from './services/api';
 import {
   User,
@@ -901,6 +902,7 @@ export default function App() {
       (activeTab === 'payroll' && perms.payroll?.view) ||
       (activeTab === 'job-groups' && perms.jobGroups?.view) ||
       (activeTab === 'commitments' && perms.commitments?.view) ||
+      (activeTab === 'tools-payroll-excel' && Boolean(perms.tools?.view && perms.tools?.payrollExcelConverter)) ||
       (activeTab === 'users' && (perms.users?.view || perms.system?.securityLogs)) ||
       (activeTab === 'database' && (perms.system?.backupDatabase || perms.system?.restoreDatabase));
     if (!isPermitted) {
@@ -3516,6 +3518,17 @@ export default function App() {
                 <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-xs text-slate-600 space-y-2">
                   <div className="font-bold text-slate-800 text-sm">عدم دسترسی به اسناد تعهدات</div>
                   <p>مجوز دسترسی به بخش اسناد و تضامین پرسنلی برای شما تعریف نشده است.</p>
+                </div>
+              )
+            )}
+
+            {activeTab === 'tools-payroll-excel' && (
+              (isSuperAdmin || (userPerms.tools?.view && userPerms.tools?.payrollExcelConverter)) ? (
+                <PayrollExcelConverterModule />
+              ) : (
+                <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-xs text-slate-600 space-y-2">
+                  <div className="font-bold text-slate-800 text-sm">عدم دسترسی به ابزار مبدل مقایسه حقوق اکسل</div>
+                  <p>مجوز استفاده از بخش ابزارها برای حساب کاربری شما فعال نشده است.</p>
                 </div>
               )
             )}

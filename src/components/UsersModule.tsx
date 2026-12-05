@@ -256,7 +256,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
   };
 
   // Helper to toggle all in a module
-  const handleSetModuleAll = <M extends 'personnel' | 'karaneh' | 'finalKaraneh' | 'jobGroups' | 'commitments' | 'payroll' | 'users' | 'system' | 'smartDashboard' | 'ceoDashboard' | 'unitOperations'>(
+  const handleSetModuleAll = <M extends 'personnel' | 'karaneh' | 'finalKaraneh' | 'jobGroups' | 'commitments' | 'payroll' | 'users' | 'system' | 'smartDashboard' | 'ceoDashboard' | 'unitOperations' | 'tools'>(
     module: M,
     value: boolean
   ) => {
@@ -770,7 +770,8 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                 const sdCount = countModuleActive(norm.smartDashboard as any);
                 const cdCount = countModuleActive(norm.ceoDashboard as any);
                 const uoCount = countModuleActive(norm.unitOperations as any);
-                const totalActive = pCount.active + kCount.active + fkCount.active + jCount.active + cCount.active + prCount.active + uCount.active + sCount.active + sdCount.active + cdCount.active + uoCount.active;
+                const tlCount = countModuleActive(norm.tools as any);
+                const totalActive = pCount.active + kCount.active + fkCount.active + jCount.active + cCount.active + prCount.active + uCount.active + sCount.active + sdCount.active + cdCount.active + uoCount.active + tlCount.active;
 
                 const isSuper = u.username === 'javadabadiyan' || u.role === 'super_admin';
                 const selectable = isUserSelectable(u);
@@ -1221,6 +1222,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                   if (formData.permissions.payroll?.view) visibleTabs.push('حقوق و دستمزد');
                   if (formData.permissions.karaneh?.view) visibleTabs.push('کارانه');
                   if (formData.permissions.finalKaraneh?.view) visibleTabs.push('کارانه نهایی ارسالی');
+                  if (formData.permissions.tools?.view && formData.permissions.tools?.payrollExcelConverter) visibleTabs.push('ابزارها · مبدل مقایسه حقوق اکسل');
                   if (formData.permissions.users?.view) visibleTabs.push('مدیریت کاربران');
                   if (formData.permissions.system?.securityLogs) visibleTabs.push('امنیت و ردیابی ورود کاربران');
                   if (formData.permissions.system?.backupDatabase || formData.permissions.system?.restoreDatabase) visibleTabs.push('پشتیبان‌گیری و Cloudflare D1');
@@ -1949,6 +1951,51 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                             checked={(formData.permissions.finalKaraneh as any)?.[item.key] || false}
                             onChange={() => handleToggle('finalKaraneh', item.key as any)}
                             className="rounded-sm text-violet-600 focus:ring-violet-500 w-4 h-4"
+                          />
+                          <span className="text-slate-800 text-[11px]">{item.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 12. ابزارها و مبدل مقایسه حقوق اکسل */}
+                  <div className="bg-white p-4 rounded-xl border border-emerald-200 shadow-2xs space-y-3 md:col-span-2">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-900 text-xs">
+                          ۱۲. منوی «ابزارها» و مبدل مقایسه حقوق اکسل
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleSetModuleAll('tools', true)}
+                          className="text-[10px] text-emerald-700 hover:underline px-1"
+                        >
+                          همه
+                        </button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => handleSetModuleAll('tools', false)}
+                          className="text-[10px] text-slate-500 hover:underline px-1"
+                        >
+                          هیچ‌کدام
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {[
+                        { key: 'view', label: 'مشاهده منوی «ابزارها» در نوار بالای سامانه' },
+                        { key: 'payrollExcelConverter', label: 'استفاده از مبدل مقایسه حقوق اکسل (ورود اکسل نمونه، جایگزینی شیت و دانلود)' },
+                      ].map(item => (
+                        <label key={item.key} className="flex items-center gap-2.5 cursor-pointer select-none py-0.5 hover:text-emerald-700">
+                          <input
+                            type="checkbox"
+                            checked={(formData.permissions.tools as any)?.[item.key] || false}
+                            onChange={() => handleToggle('tools', item.key as any)}
+                            className="rounded-sm text-emerald-600 focus:ring-emerald-500 w-4 h-4"
                           />
                           <span className="text-slate-800 text-[11px]">{item.label}</span>
                         </label>

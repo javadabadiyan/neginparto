@@ -1697,7 +1697,7 @@ export const embeddedDb = {
     const existing = idx >= 0 ? db.karaneh[idx] : null;
     const allowedUnits = getKaranehAllowedUnitsEmb(auth);
     const targetDept = String(record.department || existing?.department || (allowedUnits[0] || 'عمومی')).trim();
-    if (!fullScope) {
+    if (!fullScope && !(hasFinalEdit && existing?.status === 'submitted')) {
       if (!isKaranehUnitAllowedEmb(auth, targetDept) || (existing && !isKaranehUnitAllowedEmb(auth, existing.department))) {
         return { success: false, message: 'امکان ثبت یا ویرایش کارانه برای واحد سازمانی دیگر وجود ندارد.' };
       }
@@ -1706,7 +1706,17 @@ export const embeddedDb = {
     const overtimeBonus = Number(record.overtimeBonus || 0);
     const deductions = Number(record.deductions || 0);
     const finalKaraneh = record.finalKaraneh !== undefined ? Number(record.finalKaraneh) : (baseKaraneh + overtimeBonus - deductions);
-    const nextStatus: 'draft' | 'submitted' = record.status === 'submitted' ? 'submitted' : (existing?.status === 'submitted' ? 'submitted' : 'draft');
+    const canKeepSubmitted = isSuperAdmin(auth) || hasFinalEdit;
+    const nextStatus: 'draft' | 'submitted' =
+      record.status === 'submitted' && canKeepSubmitted
+        ? 'submitted'
+        : record.status === 'draft'
+        ? 'draft'
+        : existing?.status === 'submitted' && canKeepSubmitted
+        ? 'submitted'
+        : existing?.status === 'submitted'
+        ? 'submitted'
+        : 'draft';
     const rawFull = String(record.fullName || existing?.fullName || '').trim();
     const rawParts = rawFull ? rawFull.split(/\s+/).filter(Boolean) : [];
     const firstName = String(record.firstName ?? existing?.firstName ?? '').trim() || rawParts[0] || '';
