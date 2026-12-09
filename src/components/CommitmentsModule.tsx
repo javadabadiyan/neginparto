@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   FileCheck,
   Plus,
@@ -16,7 +16,10 @@ import {
   CheckSquare,
   RefreshCw,
   AlertTriangle,
-  FileText
+  FileText,
+  Search,
+  ChevronDown,
+  UserCheck
 } from 'lucide-react';
 import {
   PersonnelCommitment,
@@ -87,6 +90,9 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingCommitment, setEditingCommitment] = useState<PersonnelCommitment | null>(null);
   const [formError, setFormError] = useState('');
+  const [personnelSearchQuery, setPersonnelSearchQuery] = useState('');
+  const [isPersonnelDropdownOpen, setIsPersonnelDropdownOpen] = useState(false);
+  const personnelPickerRef = useRef<HTMLDivElement | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PersonnelCommitment | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmBatchDeleteOpen, setConfirmBatchDeleteOpen] = useState(false);
@@ -280,18 +286,62 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
     [filtered, safePage, pageSize]
   );
 
+  useEffect(() => {
+    if (!isPersonnelDropdownOpen) return;
+    const handleClickOutside = (ev: MouseEvent) => {
+      if (personnelPickerRef.current && !personnelPickerRef.current.contains(ev.target as Node)) {
+        setIsPersonnelDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isPersonnelDropdownOpen]);
+
+  const normalizeForPersonnelSearch = (val: unknown) =>
+    toEnglishDigits(String(val ?? ''))
+      .replace(/ي/g, 'ی')
+      .replace(/ك/g, 'ک')
+      .replace(/\u200c/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
+  const selectedModalPersonnel = useMemo(() => {
+    if (formData.personnelId) {
+      const byId = personnelList.find((p) => p.id === formData.personnelId);
+      if (byId) return byId;
+    }
+    if (formData.personnelCode) {
+      const targetCode = normalizeDuplicateKey(formData.personnelCode);
+      return personnelList.find((p) => normalizeDuplicateKey(p.personnelCode) === targetCode) || null;
+    }
+    return null;
+  }, [personnelList, formData.personnelId, formData.personnelCode]);
+
+  const filteredModalPersonnel = useMemo(() => {
+    const q = normalizeForPersonnelSearch(personnelSearchQuery);
+    if (!q) return personnelList;
+    const tokens = q.split(' ').filter(Boolean);
+    return personnelList.filter((p) => {
+      const haystack = normalizeForPersonnelSearch(
+        `${p.personnelCode || ''} ${p.fullName || ''} ${p.nationalId || ''} ${p.department || ''} ${p.position || ''}`
+      );
+      return tokens.every((t) => haystack.includes(t));
+    });
+  }, [personnelList, personnelSearchQuery]);
+
   const handleOpenAdd = () => {
     setEditingCommitment(null);
     setFormError('');
-    const firstP = personnelList[0];
-    const prior = firstP ? getEmployeeExistingTotal(firstP.personnelCode) : 0;
+    setPersonnelSearchQuery('');
+    setIsPersonnelDropdownOpen(false);
     setFormData({
-      personnelCode: firstP ? firstP.personnelCode : '',
-      personnelName: firstP ? firstP.fullName : '',
-      personnelId: firstP ? firstP.id : '',
+      personnelCode: '',
+      personnelName: '',
+      personnelId: '',
       commitmentType: 'تعهد حسابداری',
       amount: 300000000,
-      previouslyTakenAmount: prior,
+      previouslyTakenAmount: 0,
       maxAllowedAmount: 1500000000,
       startDate: '1403/08/01',
       endDate: '1405/08/01',
@@ -306,6 +356,8 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
   const handleOpenEdit = (c: PersonnelCommitment) => {
     setEditingCommitment(c);
     setFormError('');
+    setPersonnelSearchQuery('');
+    setIsPersonnelDropdownOpen(false);
     setFormData({
       ...c,
       previouslyTakenAmount: c.previouslyTakenAmount ?? 0,
@@ -315,9 +367,7 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
     setIsFormOpen(true);
   };
 
-  const handleSelectPersonnel = (code: string) => {
-    const found = personnelList.find(p => p.personnelCode === code);
-    if (!found) return;
+  const handleSelectPersonnel = (found: Personnel) => {
     const prior = getEmployeeExistingTotal(found.personnelCode, editingCommitment?.id);
     setFormData(prev => ({
       ...prev,
@@ -326,6 +376,9 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
       personnelId: found.id,
       previouslyTakenAmount: prev.previouslyTakenAmount && editingCommitment ? prev.previouslyTakenAmount : prior
     }));
+    setPersonnelSearchQuery('');
+    setIsPersonnelDropdownOpen(false);
+    setFormError('');
   };
 
   const handleFormSubmit = async (e: React.FormEvent) => {
@@ -916,21 +969,160 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">انتخاب پرسنل *</label>
-                  <select
-                    value={formData.personnelCode}
-                    onChange={(e) => handleSelectPersonnel(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 persian-num"
-                    required
-                  >
-                    <option value="">انتخاب پرسنل</option>
-                    {personnelList.map(p => (
-                      <option key={p.id} value={p.personnelCode}>
-                        {toPersianDigits(p.personnelCode)} - {p.fullName} ({p.department})
-                      </option>
-                    ))}
-                  </select>
+                <div ref={personnelPickerRef}>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    جستجو و انتخاب پرسنل *
+                  </label>
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={personnelSearchQuery}
+                      onFocus={() => setIsPersonnelDropdownOpen(true)}
+                      onChange={(e) => {
+                        setPersonnelSearchQuery(e.target.value);
+                        setIsPersonnelDropdownOpen(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setIsPersonnelDropdownOpen(false);
+                        } else if (e.key === 'Enter' && isPersonnelDropdownOpen && filteredModalPersonnel.length > 0) {
+                          e.preventDefault();
+                          handleSelectPersonnel(filteredModalPersonnel[0]);
+                        }
+                      }}
+                      placeholder={
+                        selectedModalPersonnel || formData.personnelName
+                          ? `تغییر پرسنل (${formData.personnelName || selectedModalPersonnel?.fullName})...`
+                          : 'جستجو با نام، کد پرسنلی، کد ملی یا واحد...'
+                      }
+                      className="w-full pr-9 pl-14 py-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-400 rounded-lg text-slate-900 placeholder:text-slate-400 outline-none transition-colors persian-num"
+                    />
+                    <div className="absolute left-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                      {personnelSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPersonnelSearchQuery('');
+                            setIsPersonnelDropdownOpen(true);
+                          }}
+                          title="پاک کردن جستجو"
+                          className="p-0.5 text-slate-400 hover:text-slate-600 rounded cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setIsPersonnelDropdownOpen((prev) => !prev)}
+                        title="نمایش لیست پرسنل"
+                        className="p-0.5 text-slate-400 hover:text-indigo-600 rounded cursor-pointer"
+                      >
+                        <ChevronDown className={`w-4 h-4 transition-transform ${isPersonnelDropdownOpen ? 'rotate-180' : ''}`} />
+                      </button>
+                    </div>
+
+                    {/* Searchable Personnel Results Dropdown */}
+                    {isPersonnelDropdownOpen && (
+                      <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+                        <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[11px] text-slate-500 persian-num">
+                          <span>
+                            {toPersianDigits(filteredModalPersonnel.length)} پرسنل یافت شد
+                            {filteredModalPersonnel.length > 80 ? ` (نمایش ۸۰ مورد اول)` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setIsPersonnelDropdownOpen(false)}
+                            className="text-slate-500 hover:text-slate-800 font-semibold cursor-pointer"
+                          >
+                            بستن
+                          </button>
+                        </div>
+                        <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                          {filteredModalPersonnel.length === 0 ? (
+                            <div className="p-4 text-center text-slate-500 text-xs">
+                              پرسنلی با مشخصات «{personnelSearchQuery}» یافت نشد.
+                            </div>
+                          ) : (
+                            filteredModalPersonnel.slice(0, 80).map((p) => {
+                              const isSelected =
+                                (formData.personnelId && p.id === formData.personnelId) ||
+                                (formData.personnelCode && normalizeDuplicateKey(p.personnelCode) === normalizeDuplicateKey(formData.personnelCode));
+                              return (
+                                <button
+                                  key={p.id || p.personnelCode}
+                                  type="button"
+                                  onClick={() => handleSelectPersonnel(p)}
+                                  className={`w-full text-right px-3 py-2 flex items-center justify-between gap-2 hover:bg-indigo-50 transition-colors cursor-pointer persian-num ${
+                                    isSelected ? 'bg-indigo-50/90 text-indigo-900' : 'text-slate-800'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-xs truncate flex items-center gap-1.5">
+                                      <span>{p.fullName}</span>
+                                      {p.department && (
+                                        <span className="text-[10px] font-medium text-slate-500">
+                                          ({p.department})
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
+                                      <span>کد پرسنلی: {toPersianDigits(p.personnelCode)}</span>
+                                      {p.nationalId && <span>· کدملی: {toPersianDigits(p.nationalId)}</span>}
+                                      {p.position && <span>· {p.position}</span>}
+                                    </div>
+                                  </div>
+                                  {isSelected && (
+                                    <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Selected Personnel Pill */}
+                  {(selectedModalPersonnel || formData.personnelCode) && (
+                    <div className="mt-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between gap-2 text-[11px] text-emerald-950 persian-num">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <UserCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span className="font-bold truncate">
+                          {selectedModalPersonnel?.fullName || formData.personnelName}
+                        </span>
+                        <span className="text-emerald-700 shrink-0">
+                          (کد: {toPersianDigits(selectedModalPersonnel?.personnelCode || formData.personnelCode || '')})
+                        </span>
+                        {selectedModalPersonnel?.nationalId && (
+                          <span className="text-slate-500 hidden md:inline shrink-0">
+                            · کدملی: {toPersianDigits(selectedModalPersonnel.nationalId)}
+                          </span>
+                        )}
+                      </div>
+                      {!editingCommitment && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              personnelCode: '',
+                              personnelName: '',
+                              personnelId: '',
+                              previouslyTakenAmount: 0,
+                            }));
+                            setPersonnelSearchQuery('');
+                            setIsPersonnelDropdownOpen(true);
+                          }}
+                          title="حذف انتخاب و جستجوی مجدد"
+                          className="text-emerald-700 hover:text-rose-600 p-0.5 rounded shrink-0 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div>
