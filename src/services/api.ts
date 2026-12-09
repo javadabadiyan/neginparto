@@ -2004,9 +2004,13 @@ export const api = {
         const isSuper = Boolean(storedUser && (storedUser.role === 'super_admin' || storedUser.username === 'javadabadiyan'));
         const isCeoOrSuper = isSuper || isCeoExecutiveUser(storedUser);
         const perms = storedUser ? normalizePermissions(storedUser.permissions) : null;
+        const isHrMgr = Boolean(perms?.hrManager?.view);
         const can = (section: string, action = 'view') => {
           if (!perms) return true;
           if (isCeoOrSuper) return true;
+          if (isHrMgr && action === 'view' && ['personnel', 'karaneh', 'finalKaraneh', 'jobGroups', 'commitments', 'payroll'].includes(section)) {
+            return true;
+          }
           return Boolean((perms as any)?.[section]?.[action]);
         };
         const canKaranehAny = can('karaneh', 'view') || can('finalKaraneh', 'view');

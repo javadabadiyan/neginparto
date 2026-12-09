@@ -168,6 +168,7 @@ export interface UserPermissions {
   system: GranularSystemPermissions;
   smartDashboard?: GranularDashboardReportPermissions;
   ceoDashboard?: GranularDashboardReportPermissions;
+  hrManager?: GranularDashboardReportPermissions;
   unitOperations?: GranularUnitOperationsPermissions;
   finalKaraneh?: GranularFinalKaranehPermissions;
   tools?: GranularToolsPermissions;

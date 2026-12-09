@@ -392,6 +392,7 @@ function syncLegacyPermissions(perms: any) {
       perms.users.exportExcel ||
       perms.smartDashboard?.exportExcel ||
       perms.ceoDashboard?.exportExcel ||
+      perms.hrManager?.exportExcel ||
       perms.unitOperations?.exportExcel
     ),
     canImportExcel: Boolean(
@@ -420,7 +421,9 @@ function getFullAdminPermissions() {
     system: { dashboardStats: true, backupDatabase: true, restoreDatabase: true, securityLogs: true },
     smartDashboard: { view: true, exportExcel: true, print: true },
     ceoDashboard: { view: true, create: true, edit: true, delete: true, deleteAll: true, importExcel: true, exportExcel: true, print: true },
+    hrManager: { view: true, exportExcel: true, print: true },
     unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: true, importExcel: true, exportExcel: true, allowedUnits: [] },
+    tools: { view: true, payrollExcelConverter: true },
   });
 }
 
@@ -436,7 +439,9 @@ function getEmptyPermissions() {
     system: { dashboardStats: false, backupDatabase: false, restoreDatabase: false, securityLogs: false },
     smartDashboard: { view: false, exportExcel: false, print: false },
     ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
+    hrManager: { view: false, exportExcel: false, print: false },
     unitOperations: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, allowedUnits: [] },
+    tools: { view: false, payrollExcelConverter: false },
   });
 }
 
@@ -454,7 +459,9 @@ function normalizePermissions(raw?: any) {
     (raw.system && typeof raw.system === 'object') ||
     (raw.smartDashboard && typeof raw.smartDashboard === 'object') ||
     (raw.ceoDashboard && typeof raw.ceoDashboard === 'object') ||
-    (raw.unitOperations && typeof raw.unitOperations === 'object')
+    (raw.hrManager && typeof raw.hrManager === 'object') ||
+    (raw.unitOperations && typeof raw.unitOperations === 'object') ||
+    (raw.tools && typeof raw.tools === 'object')
   );
 
   if (!hasModernSchema) {
@@ -478,7 +485,9 @@ function normalizePermissions(raw?: any) {
       system: { dashboardStats: lp || lk || lj || lc || lu, backupDatabase: lb, restoreDatabase: lb, securityLogs: false },
       smartDashboard: { view: false, exportExcel: false, print: false },
       ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
+      hrManager: { view: false, exportExcel: false, print: false },
       unitOperations: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, allowedUnits: [] },
+      tools: { view: lk || lp, payrollExcelConverter: lk || lp },
     });
   }
 
@@ -492,8 +501,11 @@ function normalizePermissions(raw?: any) {
   const s = raw.system || {};
   const sd = raw.smartDashboard || {};
   const cd = raw.ceoDashboard || {};
+  const hm = raw.hrManager || {};
   const uo = raw.unitOperations || {};
+  const tl = raw.tools;
   const b = (v: any) => v === true;
+  const fallbackToolsAccess = b(pr.view) || b(k.view) || b(fk.view) || b(p.view) || b(sd.view) || b(cd.view);
 
   return syncLegacyPermissions({
     personnel: { view: b(p.view), create: b(p.create), edit: b(p.edit), delete: b(p.delete), deleteAll: b(p.deleteAll), importExcel: b(p.importExcel), exportExcel: b(p.exportExcel), viewSalary: b(p.viewSalary), documents: b(p.documents) },
@@ -524,7 +536,11 @@ function normalizePermissions(raw?: any) {
     system: { dashboardStats: b(s.dashboardStats), backupDatabase: b(s.backupDatabase), restoreDatabase: b(s.restoreDatabase), securityLogs: b(s.securityLogs) },
     smartDashboard: { view: b(sd.view), exportExcel: b(sd.exportExcel), print: b(sd.print) },
     ceoDashboard: { view: b(cd.view), create: b(cd.create), edit: b(cd.edit), delete: b(cd.delete), deleteAll: b(cd.deleteAll), importExcel: b(cd.importExcel), exportExcel: b(cd.exportExcel), print: b(cd.print) },
+    hrManager: { view: b(hm.view), exportExcel: b(hm.exportExcel), print: b(hm.print) },
     unitOperations: { view: b(uo.view), create: b(uo.create), edit: b(uo.edit), delete: b(uo.delete), deleteAll: b(uo.deleteAll), importExcel: b(uo.importExcel), exportExcel: b(uo.exportExcel), allowedUnits: Array.isArray(uo.allowedUnits) ? uo.allowedUnits.map(String) : [] },
+    tools: tl && typeof tl === 'object'
+      ? { view: b(tl.view) || b(tl.payrollExcelConverter), payrollExcelConverter: b(tl.payrollExcelConverter) }
+      : { view: fallbackToolsAccess, payrollExcelConverter: fallbackToolsAccess },
   });
 }
 
@@ -651,8 +667,22 @@ function isCeoExecutiveUser(user: any): boolean {
   return roleStr.includes('مدیر عامل') || roleStr.includes('مدیرعامل') || roleStr === 'ceo';
 }
 
+function isHrManagerUser(user: any): boolean {
+  if (!user || user.isActive === false) return false;
+  if (isSuperAdminUser(user)) return true;
+  return checkPermission(user, 'hrManager', 'view');
+}
+
 function canReadAllCompanyData(user: any, section: string, action = 'view'): boolean {
-  return checkPermission(user, section, action) || isCeoExecutiveUser(user);
+  if (checkPermission(user, section, action) || isCeoExecutiveUser(user)) return true;
+  if (
+    isHrManagerUser(user) &&
+    ['personnel', 'karaneh', 'finalKaraneh', 'jobGroups', 'commitments', 'payroll'].includes(section) &&
+    (action === 'view' || (section === 'personnel' && action === 'viewSalary'))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 const NON_ASCII_RE = /[^\x00-\x7F]/;
@@ -1639,20 +1669,21 @@ async function getSyncMeta(db: D1Database): Promise<{ syncVersion: string; lastS
 
 async function computeDatabaseStatus(db: D1Database, authUser: any, _lite = false) {
   const isCeoExec = isCeoExecutiveUser(authUser);
+  const isHrMgr = isHrManagerUser(authUser);
   const canStats =
     isCeoExec ||
     checkPermission(authUser, 'system', 'dashboardStats') ||
     checkPermission(authUser, 'system', 'backupDatabase') ||
     checkPermission(authUser, 'system', 'restoreDatabase');
-  const canPers = canStats || checkPermission(authUser, 'personnel', 'view');
-  const canKar = canStats || checkPermission(authUser, 'karaneh', 'view') || checkPermission(authUser, 'finalKaraneh', 'view');
-  const canPay = canStats || checkPermission(authUser, 'payroll', 'view');
+  const canPers = canStats || isHrMgr || checkPermission(authUser, 'personnel', 'view');
+  const canKar = canStats || isHrMgr || checkPermission(authUser, 'karaneh', 'view') || checkPermission(authUser, 'finalKaraneh', 'view');
+  const canPay = canStats || isHrMgr || checkPermission(authUser, 'payroll', 'view');
   const canUsers = canStats || checkPermission(authUser, 'users', 'view');
-  const canJg = canStats || checkPermission(authUser, 'jobGroups', 'view');
-  const canCmt = canStats || checkPermission(authUser, 'commitments', 'view');
+  const canJg = canStats || isHrMgr || checkPermission(authUser, 'jobGroups', 'view');
+  const canCmt = canStats || isHrMgr || checkPermission(authUser, 'commitments', 'view');
   const canMining = canStats || hasMiningOrUnitPerm(authUser, 'view');
   const canSecurityLogs = isCeoExec || checkPermission(authUser, 'system', 'securityLogs');
-  const fullKarScope = hasFullKaranehScope(authUser);
+  const fullKarScope = hasFullKaranehScope(authUser) || isHrMgr;
   const canFinalKarView = fullKarScope || checkPermission(authUser, 'finalKaraneh', 'view');
   const karScopeSql = canKar && !fullKarScope ? buildKaranehUserSqlFilter(authUser, canFinalKarView) : { clause: '', binds: [] as string[] };
 
@@ -1838,7 +1869,7 @@ async function computeDatabaseStatus(db: D1Database, authUser: any, _lite = fals
     isLocalHost: false,
     hostPlatform: 'cloudflare-workers-d1',
     authProtected: true,
-    schemaVersion: '5.3-negin-parto-nasr-cursor-cache',
+    schemaVersion: '5.4-negin-parto-nasr-hr-manager',
   };
 }
 
@@ -2429,16 +2460,17 @@ export default {
         const priority = url.searchParams.get('priority') || '';
         const isKaranehPriority = isLite && (priority === 'karaneh' || priority === 'final-karaneh');
         const isCeoOrSuper = isCeoExecutiveUser(authUser);
-        const canPers = isCeoOrSuper || checkPermission(authUser, 'personnel', 'view');
-        const hideSalary = canPers && !isCeoOrSuper && !checkPermission(authUser, 'personnel', 'viewSalary');
+        const isHrMgr = isHrManagerUser(authUser);
+        const canPers = isCeoOrSuper || isHrMgr || checkPermission(authUser, 'personnel', 'view');
+        const hideSalary = canPers && !isCeoOrSuper && !isHrMgr && !checkPermission(authUser, 'personnel', 'viewSalary');
         const hideDocs = canPers && ((!isCeoOrSuper && !checkPermission(authUser, 'personnel', 'documents')) || isLite);
-        const canKar = isCeoOrSuper || checkPermission(authUser, 'karaneh', 'view');
-        const canFinalKar = isCeoOrSuper || checkPermission(authUser, 'finalKaraneh', 'view');
+        const canKar = isCeoOrSuper || isHrMgr || checkPermission(authUser, 'karaneh', 'view');
+        const canFinalKar = isCeoOrSuper || isHrMgr || checkPermission(authUser, 'finalKaraneh', 'view');
         const canAnyKar = canKar || canFinalKar;
-        const canKarFull = canKar && hasFullKaranehScope(authUser);
-        const canPay = !isLite && (isCeoOrSuper || checkPermission(authUser, 'payroll', 'view'));
-        const canJg = isCeoOrSuper || checkPermission(authUser, 'jobGroups', 'view');
-        const canCmt = isCeoOrSuper || checkPermission(authUser, 'commitments', 'view');
+        const canKarFull = canKar && (hasFullKaranehScope(authUser) || isHrMgr);
+        const canPay = !isLite && (isCeoOrSuper || isHrMgr || checkPermission(authUser, 'payroll', 'view'));
+        const canJg = isCeoOrSuper || isHrMgr || checkPermission(authUser, 'jobGroups', 'view');
+        const canCmt = isCeoOrSuper || isHrMgr || checkPermission(authUser, 'commitments', 'view');
         const canMining = isCeoOrSuper || hasMiningOrUnitPerm(authUser, 'view');
         const canUsers = isCeoOrSuper || checkPermission(authUser, 'users', 'view');
 
@@ -3697,7 +3729,7 @@ export default {
         }
         const period = url.searchParams.get('period');
         const scope = url.searchParams.get('scope');
-        const fullScope = hasFullKaranehScope(authUser);
+        const fullScope = hasFullKaranehScope(authUser) || isHrManagerUser(authUser);
         const pg = parsePagination(url);
 
         if (fullScope || (scope === 'submitted' && canFinalView) || (!canKarView && canFinalView)) {
@@ -6211,10 +6243,10 @@ export default {
         });
 
         const meta = {
-          version: '5.2-negin-parto-nasr-audit-sync',
+          version: '5.4-negin-parto-nasr-hr-manager',
           exportedAt: new Date().toISOString(),
           engine: 'cloudflare-d1',
-          modules: ['personnel', 'relatives', 'documents', 'karaneh', 'finalKaraneh', 'karanehAnalytics', 'payroll', 'jobGroups', 'jobClassifications', 'commitments', 'users', 'permissionsV5', 'smartDashboard', 'ceoDashboard', 'unitOperations', 'miningVolumes', 'miningMachinery', 'unitReports', 'smartExcel', 'auditLogs'],
+          modules: ['personnel', 'relatives', 'documents', 'commitmentsPersonnel', 'karaneh', 'finalKaraneh', 'karanehAnalytics', 'payroll', 'jobGroups', 'jobClassifications', 'commitments', 'users', 'permissionsV5', 'smartDashboard', 'ceoDashboard', 'hrManager', 'tools', 'payrollExcelConverter', 'unitOperations', 'miningVolumes', 'miningMachinery', 'unitReports', 'smartExcel', 'auditLogs'],
           counts: {
             users: users.length,
             personnel: Number(countsAgg?.personnelCount || 0),

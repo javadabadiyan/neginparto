@@ -18,6 +18,7 @@ const PayrollModule = lazy(() => import('./components/PayrollModule').then((m) =
 const LocalHostDatabaseModule = lazy(() => import('./components/LocalHostDatabaseModule').then((m) => ({ default: m.LocalHostDatabaseModule })));
 const SmartPersonnelDashboard = lazy(() => import('./components/SmartPersonnelDashboard').then((m) => ({ default: m.SmartPersonnelDashboard })));
 const CeoDashboardModule = lazy(() => import('./components/CeoDashboardModule').then((m) => ({ default: m.CeoDashboardModule })));
+const HrManagerDashboard = lazy(() => import('./components/HrManagerDashboard').then((m) => ({ default: m.HrManagerDashboard })));
 const UnitOperationsModule = lazy(() => import('./components/UnitOperationsModule').then((m) => ({ default: m.UnitOperationsModule })));
 const PayrollExcelConverterModule = lazy(() => import('./components/PayrollExcelConverterModule').then((m) => ({ default: m.PayrollExcelConverterModule })));
 import { api, isBatchImportActive } from './services/api';
@@ -899,6 +900,7 @@ export default function App() {
       (activeTab === 'dashboard' && (perms.system?.dashboardStats || isCeoExec)) ||
       (activeTab === 'smart-dashboard' && (perms.smartDashboard?.view || isCeoExec)) ||
       (activeTab === 'ceo-dashboard' && (perms.ceoDashboard?.view || isCeoExec)) ||
+      (activeTab === 'hr-manager' && perms.hrManager?.view) ||
       (isUnitOperationsTabId(activeTab) && (isCeoExec || isUnitTabPermitted(activeTab, perms, isAdmin))) ||
       (activeTab === 'personnel' && perms.personnel?.view) ||
       (activeTab === 'karaneh' && perms.karaneh?.view) ||
@@ -917,11 +919,11 @@ export default function App() {
     }
   }, [currentUser, activeTab]);
 
-  // Lazy-load payroll slice ONLY when user navigates to payroll, ceo-dashboard, or smart-dashboard.
+  // Lazy-load payroll slice ONLY when user navigates to payroll, ceo-dashboard, smart-dashboard, or hr-manager.
   // Use fast lite=1 mode (stripping massive 226-column rawFields) for analytical dashboards so CPU/network stay fast.
   useEffect(() => {
     if (!currentUser?.id || isBatchImportActive()) return;
-    if (activeTab !== 'payroll' && activeTab !== 'ceo-dashboard' && activeTab !== 'smart-dashboard') return;
+    if (activeTab !== 'payroll' && activeTab !== 'ceo-dashboard' && activeTab !== 'smart-dashboard' && activeTab !== 'hr-manager') return;
     const needFullRaw = activeTab === 'payroll';
     if (payrollList.length > 0 && (!needFullRaw || hasFullPayrollRawRef.current)) return;
     const targetMode: 'lite' | 'full' = needFullRaw ? 'full' : 'lite';
@@ -931,7 +933,7 @@ export default function App() {
     const isAdmin = currentUser.role === 'super_admin' || currentUser.username === 'javadabadiyan';
     const isCeoExec = isCeoExecutiveUser(currentUser);
     const perms = isAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions);
-    if (!isAdmin && !isCeoExec && !perms.payroll?.view && !perms.ceoDashboard?.view && !perms.smartDashboard?.view) return;
+    if (!isAdmin && !isCeoExec && !perms.payroll?.view && !perms.ceoDashboard?.view && !perms.smartDashboard?.view && !perms.hrManager?.view) return;
     const uid = currentUser.id;
     payrollFetchModeRef.current = targetMode;
     api.getPayroll(undefined, { lite: !needFullRaw })
@@ -3303,6 +3305,7 @@ export default function App() {
                 canViewDashboardStats={isSuperAdmin || Boolean(userPerms.system?.dashboardStats)}
                 canViewSmartDashboard={isSuperAdmin || Boolean(userPerms.smartDashboard?.view)}
                 canViewCeoDashboard={isSuperAdmin || Boolean(userPerms.ceoDashboard?.view)}
+                canViewHrManager={isSuperAdmin || Boolean(userPerms.hrManager?.view)}
                 canViewUnitOperations={isSuperAdmin || Boolean(userPerms.unitOperations?.view)}
                 canViewPersonnel={isSuperAdmin || Boolean(userPerms.personnel?.view)}
                 canCreatePersonnel={isSuperAdmin || Boolean(userPerms.personnel?.create)}
@@ -3365,6 +3368,26 @@ export default function App() {
                 <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-xs text-slate-600 space-y-2">
                   <div className="font-bold text-slate-800 text-sm">دسترسی اختصاصی مدیر عامل</div>
                   <p>مجوز مشاهده داشبورد راهبردی مدیر عامل شرکت نگین پرتو نصر برای حساب کاربری شما تعریف نشده است.</p>
+                </div>
+              )
+            )}
+
+            {activeTab === 'hr-manager' && (
+              (isSuperAdmin || userPerms.hrManager?.view) ? (
+                <HrManagerDashboard
+                  personnel={personnelList}
+                  karanehList={karanehList}
+                  payrollList={payrollList}
+                  jobGroups={jobGroups}
+                  jobClassifications={jobClassifications}
+                  commitments={commitments}
+                  granularPermissions={userPerms.hrManager}
+                  isSuperAdmin={isSuperAdmin}
+                />
+              ) : (
+                <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-xs text-slate-600 space-y-2">
+                  <div className="font-bold text-slate-800 text-sm">عدم دسترسی به داشبورد مدیر منابع انسانی</div>
+                  <p>مجوز مشاهده آنالیزها و گزارش‌های جامع مدیر منابع انسانی برای حساب کاربری شما فعال نشده است.</p>
                 </div>
               )
             )}

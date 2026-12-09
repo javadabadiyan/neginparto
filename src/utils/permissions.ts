@@ -91,6 +91,11 @@ export function getFullAdminPermissions(): UserPermissions {
       exportExcel: true,
       print: true,
     },
+    hrManager: {
+      view: true,
+      exportExcel: true,
+      print: true,
+    },
     unitOperations: {
       view: true,
       create: true,
@@ -205,6 +210,11 @@ export function getEmptyPermissions(): UserPermissions {
       delete: false,
       deleteAll: false,
       importExcel: false,
+      exportExcel: false,
+      print: false,
+    },
+    hrManager: {
+      view: false,
       exportExcel: false,
       print: false,
     },
@@ -325,6 +335,11 @@ export function getDefaultViewerPermissions(): UserPermissions {
       exportExcel: false,
       print: false,
     },
+    hrManager: {
+      view: false,
+      exportExcel: false,
+      print: false,
+    },
     unitOperations: {
       view: false,
       create: false,
@@ -439,6 +454,11 @@ export function getCeoPermissions(): UserPermissions {
       delete: false,
       deleteAll: false,
       importExcel: true,
+      exportExcel: true,
+      print: true,
+    },
+    hrManager: {
+      view: true,
       exportExcel: true,
       print: true,
     },
@@ -559,6 +579,11 @@ export function getHrSpecialistPermissions(): UserPermissions {
       exportExcel: false,
       print: false,
     },
+    hrManager: {
+      view: true,
+      exportExcel: true,
+      print: true,
+    },
     unitOperations: {
       view: false,
       create: false,
@@ -676,6 +701,11 @@ export function getKaranehSpecialistPermissions(): UserPermissions {
       exportExcel: false,
       print: false,
     },
+    hrManager: {
+      view: false,
+      exportExcel: false,
+      print: false,
+    },
     unitOperations: {
       view: false,
       create: false,
@@ -780,12 +810,105 @@ export function canUserAccessWorkshop(
   return isCatalogUnitAllowed(perms, isAdmin, WORKSHOP_UNIT_NAME);
 }
 
+export function getHrManagerPermissions(): UserPermissions {
+  return {
+    ...getEmptyPermissions(),
+    personnel: {
+      view: true,
+      create: false,
+      edit: false,
+      delete: false,
+      deleteAll: false,
+      importExcel: false,
+      exportExcel: true,
+      viewSalary: true,
+      documents: false,
+    },
+    karaneh: {
+      view: true,
+      create: false,
+      edit: false,
+      delete: false,
+      deleteAll: false,
+      importExcel: false,
+      exportExcel: true,
+      viewAnalytics: true,
+      exportAnalytics: true,
+      submit: false,
+      allowedUnits: [],
+    },
+    finalKaraneh: {
+      view: true,
+      edit: false,
+      delete: false,
+      deleteAll: false,
+      exportExcel: true,
+    },
+    payroll: {
+      view: true,
+      create: false,
+      edit: false,
+      delete: false,
+      deleteAll: false,
+      importExcel: false,
+      exportExcel: true,
+    },
+    jobGroups: {
+      view: true,
+      create: false,
+      edit: false,
+      delete: false,
+      deleteAll: false,
+      importExcel: false,
+      exportExcel: true,
+    },
+    commitments: {
+      view: true,
+      create: false,
+      edit: false,
+      delete: false,
+      deleteAll: false,
+      print: true,
+      archive: false,
+      importExcel: false,
+      exportExcel: true,
+    },
+    system: {
+      dashboardStats: true,
+      backupDatabase: false,
+      restoreDatabase: false,
+      securityLogs: false,
+    },
+    smartDashboard: {
+      view: true,
+      exportExcel: true,
+      print: true,
+    },
+    hrManager: {
+      view: true,
+      exportExcel: true,
+      print: true,
+    },
+    tools: {
+      view: true,
+      payrollExcelConverter: true,
+    },
+    canExportExcel: true,
+  };
+}
+
 export function isCeoExecutiveUser(user: { role?: string; username?: string; permissions?: UserPermissions; isActive?: boolean } | null | undefined): boolean {
   if (!user || user.isActive === false) return false;
   if (user.role === 'super_admin' || user.username === 'javadabadiyan') return true;
   if (user.permissions?.ceoDashboard?.view) return true;
   const r = String(user.role || '').replace(/\u200c/g, ' ').trim().toLowerCase();
   return r.includes('مدیر عامل') || r.includes('مدیرعامل') || r === 'ceo';
+}
+
+export function isHrManagerUser(user: { role?: string; username?: string; permissions?: UserPermissions; isActive?: boolean } | null | undefined): boolean {
+  if (!user || user.isActive === false) return false;
+  if (user.role === 'super_admin' || user.username === 'javadabadiyan') return true;
+  return Boolean(user.permissions?.hrManager?.view);
 }
 
 export function canUserAccessKaranehUnit(
@@ -841,6 +964,7 @@ function syncLegacyPermissionFlags(perms: Omit<UserPermissions,
       perms.users.exportExcel ||
       perms.smartDashboard?.exportExcel ||
       perms.ceoDashboard?.exportExcel ||
+      perms.hrManager?.exportExcel ||
       perms.unitOperations?.exportExcel
     ),
     canImportExcel: Boolean(
@@ -871,6 +995,7 @@ export function normalizePermissions(raw?: any): UserPermissions {
     (raw.system && typeof raw.system === 'object') ||
     (raw.smartDashboard && typeof raw.smartDashboard === 'object') ||
     (raw.ceoDashboard && typeof raw.ceoDashboard === 'object') ||
+    (raw.hrManager && typeof raw.hrManager === 'object') ||
     (raw.unitOperations && typeof raw.unitOperations === 'object') ||
     (raw.tools && typeof raw.tools === 'object')
   );
@@ -970,6 +1095,11 @@ export function normalizePermissions(raw?: any): UserPermissions {
         exportExcel: false,
         print: false,
       },
+      hrManager: {
+        view: false,
+        exportExcel: false,
+        print: false,
+      },
       unitOperations: {
         view: false,
         create: false,
@@ -1005,6 +1135,7 @@ export function normalizePermissions(raw?: any): UserPermissions {
   const s = raw.system || {};
   const sd = raw.smartDashboard || {};
   const cd = raw.ceoDashboard || {};
+  const hm = raw.hrManager || {};
   const uo = raw.unitOperations || {};
   const tl = raw.tools;
 
@@ -1095,6 +1226,11 @@ export function normalizePermissions(raw?: any): UserPermissions {
       exportExcel: b(cd.exportExcel),
       print: b(cd.print),
     },
+    hrManager: {
+      view: b(hm.view),
+      exportExcel: b(hm.exportExcel),
+      print: b(hm.print),
+    },
     unitOperations: {
       view: b(uo.view),
       create: b(uo.create),
@@ -1136,6 +1272,7 @@ export function countActivePermissions(perms: UserPermissions): { active: number
     perms.system,
     perms.smartDashboard,
     perms.ceoDashboard,
+    perms.hrManager,
     perms.unitOperations,
     perms.tools,
   ];
@@ -1157,6 +1294,7 @@ export function countActivePermissions(perms: UserPermissions): { active: number
 export function getFirstAccessibleTab(perms: UserPermissions, isAdmin: boolean): string {
   if (isAdmin || perms.system?.dashboardStats) return 'dashboard';
   if (perms.ceoDashboard?.view) return 'ceo-dashboard';
+  if (perms.hrManager?.view) return 'hr-manager';
   if (perms.unitOperations?.view) return getFirstAccessibleUnitTab(perms, isAdmin);
   if (perms.smartDashboard?.view) return 'smart-dashboard';
   if (perms.personnel?.view) return 'personnel';

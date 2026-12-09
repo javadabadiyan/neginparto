@@ -16,7 +16,8 @@ import {
   BarChart3,
   Crown,
   Layers,
-  Send
+  Send,
+  UserCog
 } from 'lucide-react';
 import { Personnel, KaranehRecord, PersonnelCommitment, DatabaseStatus } from '../types';
 import { formatRial, formatPercent, toPersianDigits } from '../utils/persian';
@@ -31,6 +32,7 @@ interface DashboardOverviewProps {
   canViewDashboardStats?: boolean;
   canViewSmartDashboard?: boolean;
   canViewCeoDashboard?: boolean;
+  canViewHrManager?: boolean;
   canViewUnitOperations?: boolean;
   canViewPersonnel?: boolean;
   canCreatePersonnel?: boolean;
@@ -59,6 +61,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   canViewDashboardStats = false,
   canViewSmartDashboard = false,
   canViewCeoDashboard = false,
+  canViewHrManager = false,
   canViewUnitOperations = false,
   canViewPersonnel = false,
   canCreatePersonnel = false,
@@ -116,6 +119,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const accessibleModules = [
     { key: 'smart-dashboard', allowed: isAdmin || canViewSmartDashboard, title: 'گزارش‌گیری هوشمند پرسنل', desc: 'مشاهده نمودارهای تحلیلی و گزارش‌های چاپی', icon: BarChart3, color: 'bg-sky-50 text-sky-700 border-sky-200' },
     { key: 'ceo-dashboard', allowed: isAdmin || canViewCeoDashboard, title: 'داشبورد راهبردی مدیر عامل', desc: 'پایش جامع واحدهای معدن، ماشین‌آلات و منابع انسانی', icon: Crown, color: 'bg-slate-900 text-amber-300 border-slate-700' },
+    { key: 'hr-manager', allowed: isAdmin || canViewHrManager, title: 'داشبورد جامع مدیر منابع انسانی', desc: 'آنالیز کامل ماهانه، مقایسه دو ماه، نمودارهای تخصصی و خروجی چاپی/PDF', icon: UserCog, color: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
     { key: unitOperationsTargetTab || 'unit-operations', allowed: isAdmin || canViewUnitOperations, title: 'عملیات واحدها', desc: 'بخش مجزای دیسپچینگ، تعمیرگاه و زیرشاخه اختصاصی هر واحد عملیاتی', icon: Layers, color: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
     { key: 'personnel', allowed: allowPersonnel, title: 'پرونده پرسنلی و بستگان', desc: 'مشاهده و مدیریت سوابق کارگزینی و مدارک', icon: Users, color: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
     { key: 'commitments', allowed: allowCommitments, title: 'تعهدات و تضامین پرسنلی', desc: 'پیگیری سفته‌ها، تعهدات حسابداری و بایگانی', icon: FileCheck, color: 'bg-amber-50 text-amber-700 border-amber-200' },
@@ -183,6 +187,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               >
                 <Crown className="w-4 h-4" />
                 <span>داشبورد مدیر عامل نگین پرتو نصر</span>
+              </button>
+            )}
+            {(isAdmin || canViewHrManager) && (
+              <button
+                onClick={() => onNavigate('hr-manager')}
+                className="flex items-center gap-2 px-3.5 py-2.5 min-h-[40px] bg-indigo-500/90 hover:bg-indigo-400 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
+              >
+                <UserCog className="w-4 h-4" />
+                <span>پنل مدیر منابع انسانی</span>
               </button>
             )}
             {(isAdmin || canViewUnitOperations) && (

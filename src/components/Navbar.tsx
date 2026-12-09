@@ -20,7 +20,8 @@ import {
   Menu,
   X,
   Wrench,
-  FileSpreadsheet
+  FileSpreadsheet,
+  UserCog
 } from 'lucide-react';
 import { normalizePermissions, getFirstAccessibleTab, isCeoExecutiveUser } from '../utils/permissions';
 import { getDayIranCalendarInfo, getCurrentJalaliMonthEvents } from '../utils/iranCalendar';
@@ -72,6 +73,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const canViewDashboard = isAdmin || Boolean(perms.system?.dashboardStats);
   const canViewSmartDashboard = isAdmin || Boolean(perms.smartDashboard?.view);
   const canViewCeoDashboard = isAdmin || isCeoExec || Boolean(perms.ceoDashboard?.view);
+  const canViewHrManager = isAdmin || Boolean(perms.hrManager?.view);
   const canViewUnitOperations = isAdmin || Boolean(perms.unitOperations?.view);
   const canViewPersonnel = isAdmin || Boolean(perms.personnel?.view);
   const canViewCommitments = isAdmin || Boolean(perms.commitments?.view);
@@ -128,6 +130,9 @@ export const Navbar: React.FC<NavbarProps> = ({
       : []),
     ...(canViewCeoDashboard
       ? [{ id: 'ceo-dashboard', label: 'مدیر عامل', icon: Pickaxe, accent: 'ceo' as const }]
+      : []),
+    ...(canViewHrManager
+      ? [{ id: 'hr-manager', label: 'مدیر منابع انسانی', icon: UserCog, accent: 'default' as const }]
       : []),
     ...(canViewUnitOperations
       ? [{ id: 'unit-operations', label: 'عملیات واحدها', icon: Layers, accent: 'emerald' as const }]

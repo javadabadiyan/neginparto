@@ -28,7 +28,8 @@ import {
   Send,
   FileSpreadsheet,
   Building2,
-  RefreshCw
+  RefreshCw,
+  UserCog
 } from 'lucide-react';
 import {
   User,
@@ -41,6 +42,7 @@ import {
   getEmptyPermissions,
   getDefaultViewerPermissions,
   getHrSpecialistPermissions,
+  getHrManagerPermissions,
   getKaranehSpecialistPermissions,
   getCeoPermissions,
   getUnitSupervisorPermissions,
@@ -256,7 +258,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
   };
 
   // Helper to toggle all in a module
-  const handleSetModuleAll = <M extends 'personnel' | 'karaneh' | 'finalKaraneh' | 'jobGroups' | 'commitments' | 'payroll' | 'users' | 'system' | 'smartDashboard' | 'ceoDashboard' | 'unitOperations' | 'tools'>(
+  const handleSetModuleAll = <M extends 'personnel' | 'karaneh' | 'finalKaraneh' | 'jobGroups' | 'commitments' | 'payroll' | 'users' | 'system' | 'smartDashboard' | 'ceoDashboard' | 'hrManager' | 'unitOperations' | 'tools'>(
     module: M,
     value: boolean
   ) => {
@@ -412,12 +414,13 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
 
   // Preset handlers
   const applyPreset = (
-    presetType: 'empty' | 'admin' | 'ceo' | 'hr' | 'karaneh' | 'dispatching' | 'workshop' | 'unit_supervisor' | 'unit_karaneh' | 'viewer'
+    presetType: 'empty' | 'admin' | 'ceo' | 'hr_manager' | 'hr' | 'karaneh' | 'dispatching' | 'workshop' | 'unit_supervisor' | 'unit_karaneh' | 'viewer'
   ) => {
     let perms: UserPermissions;
     if (presetType === 'empty') perms = getEmptyPermissions();
     else if (presetType === 'admin') perms = getFullAdminPermissions();
     else if (presetType === 'ceo') perms = getCeoPermissions();
+    else if (presetType === 'hr_manager') perms = getHrManagerPermissions();
     else if (presetType === 'hr') perms = getHrSpecialistPermissions();
     else if (presetType === 'karaneh') perms = getKaranehSpecialistPermissions();
     else if (presetType === 'dispatching') perms = getDispatchingOfficerPermissions();
@@ -769,9 +772,10 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                 const sCount = countModuleActive(norm.system as any);
                 const sdCount = countModuleActive(norm.smartDashboard as any);
                 const cdCount = countModuleActive(norm.ceoDashboard as any);
+                const hmCount = countModuleActive(norm.hrManager as any);
                 const uoCount = countModuleActive(norm.unitOperations as any);
                 const tlCount = countModuleActive(norm.tools as any);
-                const totalActive = pCount.active + kCount.active + fkCount.active + jCount.active + cCount.active + prCount.active + uCount.active + sCount.active + sdCount.active + cdCount.active + uoCount.active + tlCount.active;
+                const totalActive = pCount.active + kCount.active + fkCount.active + jCount.active + cCount.active + prCount.active + uCount.active + sCount.active + sdCount.active + cdCount.active + hmCount.active + uoCount.active + tlCount.active;
 
                 const isSuper = u.username === 'javadabadiyan' || u.role === 'super_admin';
                 const selectable = isUserSelectable(u);
@@ -875,6 +879,11 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                             داشبورد مدیرعامل ({toPersianDigits(cdCount.active)})
                           </span>
                         )}
+                        {norm.hrManager?.view && (
+                          <span className="bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded font-bold persian-num">
+                            مدیر منابع انسانی ({toPersianDigits(hmCount.active)})
+                          </span>
+                        )}
                         {norm.unitOperations?.view && (
                           <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded font-bold persian-num">
                             عملیات واحدها ({toPersianDigits(uoCount.active)})
@@ -883,6 +892,11 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                                 ? ` · ${norm.unitOperations.allowedUnits.join('، ')}`
                                 : ` · ${toPersianDigits(norm.unitOperations.allowedUnits.length)} صفحه واحد`
                               : ' · تمام ۱۳ واحد'}
+                          </span>
+                        )}
+                        {norm.tools?.view && (
+                          <span className="bg-teal-50 text-teal-800 border border-teal-200 px-1.5 py-0.5 rounded font-bold persian-num">
+                            ابزارها ({toPersianDigits(tlCount.active)})
                           </span>
                         )}
                         {norm.users.view && (
@@ -1165,6 +1179,13 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => applyPreset('hr_manager')}
+                      className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 rounded-lg text-[11px] font-bold transition-colors border border-indigo-200 cursor-pointer"
+                    >
+                      الگوی مدیر منابع انسانی
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => applyPreset('hr')}
                       className="px-2.5 py-1 bg-teal-50 hover:bg-teal-100 text-teal-800 rounded-lg text-[11px] font-bold transition-colors border border-teal-200 cursor-pointer"
                     >
@@ -1207,6 +1228,7 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                   if (formData.permissions.system?.dashboardStats) visibleTabs.push('داشبورد کلان');
                   if (formData.permissions.smartDashboard?.view) visibleTabs.push('گزارش هوشمند');
                   if (formData.permissions.ceoDashboard?.view) visibleTabs.push('داشبورد راهبردی مدیرعامل');
+                  if (formData.permissions.hrManager?.view) visibleTabs.push('مدیر منابع انسانی');
                   if (formData.permissions.unitOperations?.view) {
                     visibleTabs.push(
                       accessibleUnitEntries.length === 0
@@ -1996,6 +2018,53 @@ export const UsersModule: React.FC<UsersModuleProps> = ({
                             checked={(formData.permissions.tools as any)?.[item.key] || false}
                             onChange={() => handleToggle('tools', item.key as any)}
                             className="rounded-sm text-emerald-600 focus:ring-emerald-500 w-4 h-4"
+                          />
+                          <span className="text-slate-800 text-[11px]">{item.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 13. منوی مدیر منابع انسانی */}
+                  <div className="bg-white p-4 rounded-xl border border-indigo-200 shadow-2xs space-y-3 md:col-span-2">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                      <div className="flex items-center gap-2">
+                        <UserCog className="w-4 h-4 text-indigo-600 shrink-0" />
+                        <span className="font-bold text-slate-900 text-xs">
+                          ۱۳. منوی «مدیر منابع انسانی» (آنالیز جامع، مقایسه ماهانه، نمودارها و چاپ A4 / PDF)
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleSetModuleAll('hrManager', true)}
+                          className="text-[10px] text-indigo-700 hover:underline px-1"
+                        >
+                          همه
+                        </button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => handleSetModuleAll('hrManager', false)}
+                          className="text-[10px] text-slate-500 hover:underline px-1"
+                        >
+                          هیچ‌کدام
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {[
+                        { key: 'view', label: 'مشاهده منو و تمامی تحلیل‌ها و نمودارهای منابع انسانی' },
+                        { key: 'exportExcel', label: 'خروجی اکسل چندشیتی گزارش‌های منابع انسانی' },
+                        { key: 'print', label: 'چاپ رسمی A4 و خروجی PDF گزارش‌های مدیر منابع انسانی' },
+                      ].map(item => (
+                        <label key={item.key} className="flex items-center gap-2.5 cursor-pointer select-none py-0.5 hover:text-indigo-700">
+                          <input
+                            type="checkbox"
+                            checked={(formData.permissions.hrManager as any)?.[item.key] || false}
+                            onChange={() => handleToggle('hrManager', item.key as any)}
+                            className="rounded-sm text-indigo-600 focus:ring-indigo-500 w-4 h-4"
                           />
                           <span className="text-slate-800 text-[11px]">{item.label}</span>
                         </label>

@@ -196,7 +196,9 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false, securityLogs: true },
       smartDashboard: { view: true, exportExcel: true, print: true },
       ceoDashboard: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, print: true },
+      hrManager: { view: true, exportExcel: true, print: true },
       unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, allowedUnits: [] },
+      tools: { view: true, payrollExcelConverter: true },
       canManagePersonnel: false, canManageKaraneh: false, canManageJobGroups: false, canManageCommitments: false,
       canManageUsers: false, canExportExcel: true, canImportExcel: false, canBackupRestore: false,
     };
@@ -213,7 +215,9 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false, securityLogs: false },
       smartDashboard: { view: false, exportExcel: false, print: false },
       ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
+      hrManager: { view: false, exportExcel: false, print: false },
       unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, allowedUnits: ['واحد دیسپچینگ و کنترل تولید'] },
+      tools: { view: false, payrollExcelConverter: false },
       canManagePersonnel: false, canManageKaraneh: false, canManageJobGroups: false, canManageCommitments: false,
       canManageUsers: false, canExportExcel: true, canImportExcel: true, canBackupRestore: false,
     };
@@ -230,7 +234,9 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false, securityLogs: false },
       smartDashboard: { view: false, exportExcel: false, print: false },
       ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
+      hrManager: { view: false, exportExcel: false, print: false },
       unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, allowedUnits: ['تعمیرگاه و ماشین‌آلات سنگین'] },
+      tools: { view: false, payrollExcelConverter: false },
       canManagePersonnel: false, canManageKaraneh: false, canManageJobGroups: false, canManageCommitments: false,
       canManageUsers: false, canExportExcel: true, canImportExcel: true, canBackupRestore: false,
     };
@@ -247,7 +253,9 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false, securityLogs: false },
       smartDashboard: { view: false, exportExcel: false, print: false },
       ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
+      hrManager: { view: false, exportExcel: false, print: false },
       unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: false, importExcel: true, exportExcel: true, allowedUnits: [] },
+      tools: { view: false, payrollExcelConverter: false },
       canManagePersonnel: false, canManageKaraneh: false, canManageJobGroups: false, canManageCommitments: false,
       canManageUsers: false, canExportExcel: true, canImportExcel: true, canBackupRestore: false,
     };
@@ -264,10 +272,29 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: false, backupDatabase: false, restoreDatabase: false, securityLogs: false },
       smartDashboard: { view: false, exportExcel: false, print: false },
       ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
+      hrManager: { view: false, exportExcel: false, print: false },
       unitOperations: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, allowedUnits: [] },
+      tools: { view: false, payrollExcelConverter: false },
       canManagePersonnel: false, canManageKaraneh: true, canManageJobGroups: false, canManageCommitments: false,
       canManageUsers: false, canExportExcel: true, canImportExcel: true, canBackupRestore: false,
     };
+  }
+  if (p.includes('منابع انسانی')) {
+    return normalizePermissions({
+      personnel: { view: true, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: true, viewSalary: true, documents: false },
+      karaneh: { view: true, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: true, viewAnalytics: true, exportAnalytics: true, submit: false, allowedUnits: [] },
+      finalKaraneh: { view: true, edit: false, delete: false, deleteAll: false, exportExcel: true },
+      jobGroups: { view: true, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: true },
+      commitments: { view: true, create: false, edit: false, delete: false, deleteAll: false, print: true, archive: false, importExcel: false, exportExcel: true },
+      payroll: { view: true, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: true },
+      users: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false },
+      system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false, securityLogs: false },
+      smartDashboard: { view: true, exportExcel: true, print: true },
+      ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
+      hrManager: { view: true, exportExcel: true, print: true },
+      unitOperations: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, allowedUnits: [] },
+      tools: { view: true, payrollExcelConverter: true },
+    });
   }
   if (p.includes('مدیر')) {
     return {
@@ -281,7 +308,9 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: true, backupDatabase: true, restoreDatabase: true, securityLogs: true },
       smartDashboard: { view: true, exportExcel: true, print: true },
       ceoDashboard: { view: true, create: true, edit: true, delete: true, deleteAll: true, importExcel: true, exportExcel: true, print: true },
+      hrManager: { view: true, exportExcel: true, print: true },
       unitOperations: { view: true, create: true, edit: true, delete: true, deleteAll: true, importExcel: true, exportExcel: true, allowedUnits: [] },
+      tools: { view: true, payrollExcelConverter: true },
       canManagePersonnel: true, canManageKaraneh: true, canManageJobGroups: true, canManageCommitments: true,
       canManageUsers: true, canExportExcel: true, canImportExcel: true, canBackupRestore: true,
     };
@@ -298,7 +327,9 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false },
       smartDashboard: { view: true, exportExcel: true, print: true },
       ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
+      hrManager: { view: true, exportExcel: true, print: true },
       unitOperations: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, allowedUnits: [] },
+      tools: { view: true, payrollExcelConverter: true },
       canManagePersonnel: true, canManageKaraneh: false, canManageJobGroups: true, canManageCommitments: true,
       canManageUsers: false, canExportExcel: true, canImportExcel: true, canBackupRestore: false,
     });
@@ -315,7 +346,9 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false },
       smartDashboard: { view: true, exportExcel: true, print: false },
       ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
+      hrManager: { view: false, exportExcel: false, print: false },
       unitOperations: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, allowedUnits: [] },
+      tools: { view: true, payrollExcelConverter: true },
       canManagePersonnel: false, canManageKaraneh: true, canManageJobGroups: false, canManageCommitments: false,
       canManageUsers: false, canExportExcel: true, canImportExcel: true, canBackupRestore: false,
     });
@@ -332,7 +365,9 @@ function buildPresetPermissions(presetName: string): any {
       system: { dashboardStats: true, backupDatabase: false, restoreDatabase: false },
       smartDashboard: { view: true, exportExcel: true, print: true },
       ceoDashboard: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, print: false },
+      hrManager: { view: false, exportExcel: false, print: false },
       unitOperations: { view: false, create: false, edit: false, delete: false, deleteAll: false, importExcel: false, exportExcel: false, allowedUnits: [] },
+      tools: { view: true, payrollExcelConverter: true },
       canManagePersonnel: false, canManageKaraneh: false, canManageJobGroups: false, canManageCommitments: false,
       canManageUsers: false, canExportExcel: true, canImportExcel: false, canBackupRestore: false,
     });
@@ -607,8 +642,22 @@ function isCeoExecutiveUserEmb(user: User | null): boolean {
   return roleStr.includes('مدیر عامل') || roleStr.includes('مدیرعامل') || roleStr === 'ceo';
 }
 
+function isHrManagerUserEmb(user: User | null): boolean {
+  if (!user || !user.isActive) return false;
+  if (isSuperAdmin(user)) return true;
+  return hasPerm(user, 'hrManager', 'view');
+}
+
 function canReadAllCompanyDataEmb(user: User | null, section: string, action = 'view'): boolean {
-  return hasPerm(user, section, action) || isCeoExecutiveUserEmb(user);
+  if (hasPerm(user, section, action) || isCeoExecutiveUserEmb(user)) return true;
+  if (
+    isHrManagerUserEmb(user) &&
+    ['personnel', 'karaneh', 'finalKaraneh', 'jobGroups', 'commitments', 'payroll'].includes(section) &&
+    (action === 'view' || (section === 'personnel' && action === 'viewSalary'))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function getAllowedUnitsEmb(user: User | null): string[] {
@@ -1565,14 +1614,16 @@ export const embeddedDb = {
     const canFinalView = canReadAllCompanyDataEmb(auth, 'finalKaraneh', 'view');
     if (!canKarView && !canFinalView) return [];
     let rows = period ? db.karaneh.filter((k) => k.period === period) : db.karaneh;
+    const isHrMgr = isHrManagerUserEmb(auth);
+    const fullKarScope = hasFullKaranehScopeEmb(auth) || isHrMgr;
     if (scope === 'submitted') {
       rows =
-        canFinalView || hasFullKaranehScopeEmb(auth)
+        canFinalView || fullKarScope
           ? rows.filter((k) => k.status === 'submitted')
           : rows.filter((k) => k.status === 'submitted' && isOwnKaranehRecordEmb(k, auth) && isKaranehUnitAllowedEmb(auth, k.department));
       return rows;
     }
-    if (!hasFullKaranehScopeEmb(auth)) {
+    if (!fullKarScope) {
       rows = rows.filter(
         (k) =>
           (canKarView && isOwnKaranehRecordEmb(k, auth) && isKaranehUnitAllowedEmb(auth, k.department)) ||
@@ -3259,13 +3310,14 @@ export const embeddedDb = {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);
     const isCeoExec = isCeoExecutiveUserEmb(auth);
+    const isHrMgr = isHrManagerUserEmb(auth);
     const canStats = isCeoExec || hasPerm(auth, 'system', 'dashboardStats') || hasPerm(auth, 'system', 'backupDatabase') || hasPerm(auth, 'system', 'restoreDatabase');
-    const canPers = canStats || hasPerm(auth, 'personnel', 'view');
-    const canKar = canStats || hasPerm(auth, 'karaneh', 'view') || hasPerm(auth, 'finalKaraneh', 'view');
-    const canPay = canStats || hasPerm(auth, 'payroll', 'view');
+    const canPers = canStats || isHrMgr || hasPerm(auth, 'personnel', 'view');
+    const canKar = canStats || isHrMgr || hasPerm(auth, 'karaneh', 'view') || hasPerm(auth, 'finalKaraneh', 'view');
+    const canPay = canStats || isHrMgr || hasPerm(auth, 'payroll', 'view');
     const canUsers = canStats || hasPerm(auth, 'users', 'view');
-    const canJg = canStats || hasPerm(auth, 'jobGroups', 'view');
-    const canCmt = canStats || hasPerm(auth, 'commitments', 'view');
+    const canJg = canStats || isHrMgr || hasPerm(auth, 'jobGroups', 'view');
+    const canCmt = canStats || isHrMgr || hasPerm(auth, 'commitments', 'view');
     const canMining = canStats || hasMiningOrUnitPermEmb(auth, 'view');
     const canAudit = isCeoExec || hasPerm(auth, 'system', 'securityLogs');
     const approxBytes = canStats ? utf8Bytes(JSON.stringify(db)).length : 0;
@@ -3308,7 +3360,7 @@ export const embeddedDb = {
       authProtected: true,
       firebaseProjectId: 'modern-xyston-gv0ns',
       firestoreDatabaseId: 'ai-studio-b445490f-35ad-4b58-ad86-c952f46a7166',
-      schemaVersion: '5.1-negin-parto-nasr-full-sync',
+      schemaVersion: '5.4-negin-parto-nasr-hr-manager',
     };
   },
 
@@ -3327,9 +3379,9 @@ export const embeddedDb = {
     const backupPayload = {
       ...db,
       _backupMetadata: {
-        version: '5.1-negin-parto-nasr-full-sync',
+        version: '5.4-negin-parto-nasr-hr-manager',
         exportedAt: new Date().toISOString(),
-        modules: ['personnel', 'relatives', 'documents', 'karaneh', 'finalKaraneh', 'karanehAnalytics', 'payroll', 'jobGroups', 'jobClassifications', 'commitments', 'users', 'permissionsV5', 'smartDashboard', 'ceoDashboard', 'unitOperations', 'miningVolumes', 'miningMachinery', 'unitReports', 'smartExcel', 'auditLogs'],
+        modules: ['personnel', 'relatives', 'documents', 'commitmentsPersonnel', 'karaneh', 'finalKaraneh', 'karanehAnalytics', 'payroll', 'jobGroups', 'jobClassifications', 'commitments', 'users', 'permissionsV5', 'smartDashboard', 'ceoDashboard', 'hrManager', 'tools', 'payrollExcelConverter', 'unitOperations', 'miningVolumes', 'miningMachinery', 'unitReports', 'smartExcel', 'auditLogs'],
         counts: {
           users: db.users.length,
           personnel: db.personnel.length,
