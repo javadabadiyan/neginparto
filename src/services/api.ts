@@ -584,7 +584,7 @@ async function sendBatchInChunks(
 
   const totalRows = nonEmptyItems.length;
   const initialChunkSize = Math.max(1, Math.min(chunkSize, totalRows));
-  const minChunkSize = Math.min(initialChunkSize, 10);
+  const minChunkSize = Math.min(initialChunkSize, 5);
   const maxConcurrency = Math.max(1, Math.min(4, concurrency));
   let totalInserted = 0;
   let totalUpdated = 0;
@@ -595,6 +595,7 @@ async function sendBatchInChunks(
   let totalAddedRelatives = 0;
   let processedRows = 0;
   let completedChunks = 0;
+  let dispatchedChunks = 0;
   const failedRows = 0;
   let lastMessage = '';
   let lastFailureMessage = '';
@@ -744,7 +745,7 @@ async function sendBatchInChunks(
 
         const slice = nonEmptyItems.slice(range.start, range.end);
         const estTotal = estimateTotalChunks();
-        const chunkIdx = completedChunks;
+        const chunkIdx = dispatchedChunks++;
 
         let res: any;
         try {
@@ -850,13 +851,13 @@ async function sendBatchInChunks(
           continue;
         }
 
-        if (isRetryable(res) && range.retries < 5) {
-          const backoffMs = Math.min(4500, 750 * nextRetry);
+        if (isRetryable(res) && range.retries < 6) {
+          const backoffMs = Math.min(6000, 700 * nextRetry);
           pendingRanges.unshift({
             start: range.start,
             end: range.end,
             retries: nextRetry,
-            disableCompress: range.disableCompress || nextRetry >= 2,
+            disableCompress: range.disableCompress || nextRetry >= 1,
             notBefore: Date.now() + backoffMs,
           });
           continue;
@@ -1286,17 +1287,22 @@ export const api = {
     const engine = await detectStorageEngine();
     if (engine === 'indexeddb') return runEmbeddedBatchWithProgress(items, () => embeddedDb.batchImportPersonnel(items));
     const compacted = Array.isArray(items) ? items.map(compactRowForUpload) : items;
+    const totalCount = Array.isArray(compacted) ? compacted.length : 0;
     return sendBatchInChunks(
       compacted,
-      160,
-      (chunk, _i, _t, meta) =>
+      50,
+      (chunk, chunkIdx) =>
         callBackend('/personnel/batch-import', {
           method: 'POST',
-          body: buildFastBatchBody(engine, chunk),
+          body: buildFastBatchBody(
+            engine,
+            chunk,
+            chunkIdx === 0 ? { totalImportRows: totalCount } : { skipAudit: true }
+          ),
           timeoutMs: 45000,
-          compress: !meta?.disableCompress,
+          compress: false,
         }),
-      2
+      1
     );
   },
 
@@ -1318,15 +1324,15 @@ export const api = {
     const compacted = Array.isArray(items) ? items.map(compactRowForUpload) : items;
     return sendBatchInChunks(
       compacted,
-      150,
-      (chunk, _i, _t, meta) =>
+      55,
+      (chunk) =>
         callBackend('/personnel/relatives/batch-import', {
           method: 'POST',
           body: buildFastBatchBody(engine, chunk),
           timeoutMs: 45000,
-          compress: !meta?.disableCompress,
+          compress: false,
         }),
-      2
+      1
     );
   },
 

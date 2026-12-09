@@ -1595,9 +1595,10 @@ function buildMultiRowUpsertStmts(
   customUpdateSql?: string
 ): D1PreparedStatement[] {
   if (rows.length === 0) return [];
-  const maxRowsPerStmt = Math.max(1, Math.floor(96 / columns.length));
+  const rawMaxRows = Math.max(1, Math.floor(96 / columns.length));
+  const maxRowsPerStmt = customUpdateSql ? Math.min(rawMaxRows, 14) : rawMaxRows;
   // D1 limits bound SQL statements to ~100KB UTF-8 bytes; stay well below to prevent SQLITE_TOOBIG with Persian JSON
-  const MAX_STMT_BYTES = 58_000;
+  const MAX_STMT_BYTES = customUpdateSql ? 42_000 : 58_000;
   const colList = columns.join(', ');
   const rowPlaceholder = `(${columns.map(() => '?').join(',')})`;
   const updateSql = customUpdateSql || updateCols.map((c) => `${c} = excluded.${c}`).join(', ');
@@ -3214,18 +3215,24 @@ export default {
         const items = unpackBatchItems(body);
         if (items.length === 0) return jsonRes(request, env, { success: false, message: 'هیچ رکوردی برای بارگذاری ارسال نشده است.' }, 400);
 
+        const fastField = (row: any, key: string, ...aliases: string[]) => {
+          const direct = row?.[key];
+          if (direct !== undefined && direct !== null && direct !== '') return direct;
+          return getVal(row, key, ...aliases);
+        };
+
         const incomingCodes: string[] = Array.from(
           new Set<string>(
             items
-              .map((row: any) => toAsciiDigits(getVal(row, 'personnelCode', 'كد پرسنلي', 'کد پرسنلی', 'شماره پرسنلی') || '').trim())
+              .map((row: any) => toAsciiDigits(fastField(row, 'personnelCode', 'كد پرسنلي', 'کد پرسنلی', 'شماره پرسنلی') || '').trim())
               .filter((v: string) => Boolean(v))
           )
         );
 
         const byCode = new Map<string, any>();
         const lookupSlices: string[][] = [];
-        for (let i = 0; i < incomingCodes.length; i += 90) {
-          lookupSlices.push(incomingCodes.slice(i, i + 90));
+        for (let i = 0; i < incomingCodes.length; i += 55) {
+          lookupSlices.push(incomingCodes.slice(i, i + 55));
         }
         const lookupResponses = await Promise.all(
           lookupSlices.map((slice) => {
@@ -3258,51 +3265,51 @@ export default {
         const todayDate = faDate();
 
         for (const row of items) {
-          const code = toAsciiDigits(getVal(row, 'personnelCode', 'كد پرسنلي', 'کد پرسنلی', 'شماره پرسنلی') || '').trim();
+          const code = toAsciiDigits(fastField(row, 'personnelCode', 'كد پرسنلي', 'کد پرسنلی', 'شماره پرسنلی') || '').trim();
           if (!code) {
             skipped++;
             continue;
           }
           const existing = byCode.get(code);
-          const firstName = String(getVal(row, 'firstName', 'نام') || '').trim();
-          const lastName = String(getVal(row, 'lastName', 'نام خانوادگي', 'نام خانوادگی') || '').trim();
-          const fullNameRaw = String(getVal(row, 'fullName', 'نام و نام خانوادگي', 'نام و نام خانوادگی') || '').trim();
+          const firstName = String(fastField(row, 'firstName', 'نام') || '').trim();
+          const lastName = String(fastField(row, 'lastName', 'نام خانوادگي', 'نام خانوادگی') || '').trim();
+          const fullNameRaw = String(fastField(row, 'fullName', 'نام و نام خانوادگي', 'نام و نام خانوادگی') || '').trim();
           const fullName = `${firstName} ${lastName}`.trim() || fullNameRaw || existing?.fullName || 'پرسنل';
 
           const itemData: Record<string, any> = {
-            employeeId: String(getVal(row, 'employeeId', 'شناسه كارمند', 'شناسه کارمند') ?? existing?.employeeId ?? ''),
+            employeeId: String(fastField(row, 'employeeId', 'شناسه كارمند', 'شناسه کارمند') ?? existing?.employeeId ?? ''),
             personnelCode: code,
             firstName: firstName || fullName.split(' ')[0] || '',
             lastName: lastName || fullName.split(' ').slice(1).join(' ') || '',
             fullName,
-            fatherName: String(getVal(row, 'fatherName', 'نام پدر') ?? existing?.fatherName ?? ''),
-            shenasnamehNumber: String(getVal(row, 'shenasnamehNumber', 'شماره شناسنامه') ?? existing?.shenasnamehNumber ?? ''),
-            nationalId: toAsciiDigits(getVal(row, 'nationalId', 'كد ملي', 'کد ملی') ?? existing?.nationalId ?? '').trim(),
-            nationality: String(getVal(row, 'nationality', 'مليت', 'ملیت') ?? existing?.nationality ?? 'ایرانی'),
-            citizenship: String(getVal(row, 'citizenship', 'تابعيت', 'تابعیت') ?? existing?.citizenship ?? 'جمهوری اسلامی ایران'),
-            gender: String(getVal(row, 'gender', 'جنسيت', 'جنسیت') ?? existing?.gender ?? ''),
-            phone: toAsciiDigits(getVal(row, 'phone', 'تلفن همراه', 'شماره تماس', 'تلفن') ?? existing?.phone ?? '').trim(),
-            email: String(getVal(row, 'email', 'پست الكترونيك', 'پست الکترونیک', 'ایمیل') ?? existing?.email ?? ''),
-            birthPlace: String(getVal(row, 'birthPlace', 'محل تولد') ?? existing?.birthPlace ?? ''),
-            issuePlace: String(getVal(row, 'issuePlace', 'محل صدور') ?? existing?.issuePlace ?? ''),
-            birthDate: toAsciiDigits(getVal(row, 'birthDate', 'تاريخ تولد', 'تاریخ تولد') ?? existing?.birthDate ?? '').trim(),
-            issueDate: toAsciiDigits(getVal(row, 'issueDate', 'تاريخ صدور', 'تاریخ صدور') ?? existing?.issueDate ?? '').trim(),
-            maritalStatus: String(getVal(row, 'maritalStatus', 'وضعيت تاهل', 'وضعیت تاهل', 'وضعیت تأهل') ?? existing?.maritalStatus ?? ''),
-            militaryStatus: String(getVal(row, 'militaryStatus', 'وضعيت نظام وظيفه', 'وضعیت نظام وظیفه') ?? existing?.militaryStatus ?? ''),
-            education: String(getVal(row, 'education', 'مدرك تحصيلي', 'مدرک تحصیلی', 'تحصیلات') ?? existing?.education ?? ''),
-            fieldOfStudy: String(getVal(row, 'fieldOfStudy', 'رشته تحصيلي', 'رشته تحصیلی') ?? existing?.fieldOfStudy ?? ''),
-            hireDate: toAsciiDigits(getVal(row, 'hireDate', 'تاريخ استخدام', 'تاریخ استخدام') ?? existing?.hireDate ?? '1403/01/01').trim(),
-            workLocation: String(getVal(row, 'workLocation', 'محل خدمت') ?? existing?.workLocation ?? ''),
-            department: String(getVal(row, 'department', 'واحد سازماني', 'واحد سازمانی', 'واحد') ?? existing?.department ?? 'عمومی'),
-            jobTitle: String(getVal(row, 'jobTitle', 'شغل') ?? existing?.jobTitle ?? ''),
-            jobCode: String(getVal(row, 'jobCode', 'كد شغل', 'کد شغل') ?? existing?.jobCode ?? ''),
-            position: String(getVal(row, 'position', 'پست', 'پست و سمت', 'پست سازمانی') ?? existing?.position ?? 'کارشناس'),
-            positionCode: String(getVal(row, 'positionCode', 'كد پست', 'کد پست') ?? existing?.positionCode ?? ''),
-            employmentType: String(getVal(row, 'employmentType', 'نوع استخدام') ?? existing?.employmentType ?? 'قراردادی'),
-            jobGroupId: String(getVal(row, 'jobGroupId') ?? existing?.jobGroupId ?? ''),
-            status: String(getVal(row, 'status', 'وضعیت') ?? existing?.status ?? 'فعال'),
-            baseSalary: parseNum(getVal(row, 'baseSalary', 'حقوق پایه', 'حقوق پایه (ریال)') ?? existing?.baseSalary ?? 0),
-            notes: String(getVal(row, 'notes', 'یادداشت', 'توضیحات') ?? existing?.notes ?? ''),
+            fatherName: String(fastField(row, 'fatherName', 'نام پدر') ?? existing?.fatherName ?? ''),
+            shenasnamehNumber: String(fastField(row, 'shenasnamehNumber', 'شماره شناسنامه') ?? existing?.shenasnamehNumber ?? ''),
+            nationalId: toAsciiDigits(fastField(row, 'nationalId', 'كد ملي', 'کد ملی') ?? existing?.nationalId ?? '').trim(),
+            nationality: String(fastField(row, 'nationality', 'مليت', 'ملیت') ?? existing?.nationality ?? 'ایرانی'),
+            citizenship: String(fastField(row, 'citizenship', 'تابعيت', 'تابعیت') ?? existing?.citizenship ?? 'جمهوری اسلامی ایران'),
+            gender: String(fastField(row, 'gender', 'جنسيت', 'جنسیت') ?? existing?.gender ?? ''),
+            phone: toAsciiDigits(fastField(row, 'phone', 'تلفن همراه', 'شماره تماس', 'تلفن') ?? existing?.phone ?? '').trim(),
+            email: String(fastField(row, 'email', 'پست الكترونيك', 'پست الکترونیک', 'ایمیل') ?? existing?.email ?? ''),
+            birthPlace: String(fastField(row, 'birthPlace', 'محل تولد') ?? existing?.birthPlace ?? ''),
+            issuePlace: String(fastField(row, 'issuePlace', 'محل صدور') ?? existing?.issuePlace ?? ''),
+            birthDate: toAsciiDigits(fastField(row, 'birthDate', 'تاريخ تولد', 'تاریخ تولد') ?? existing?.birthDate ?? '').trim(),
+            issueDate: toAsciiDigits(fastField(row, 'issueDate', 'تاريخ صدور', 'تاریخ صدور') ?? existing?.issueDate ?? '').trim(),
+            maritalStatus: String(fastField(row, 'maritalStatus', 'وضعيت تاهل', 'وضعیت تاهل', 'وضعیت تأهل') ?? existing?.maritalStatus ?? ''),
+            militaryStatus: String(fastField(row, 'militaryStatus', 'وضعيت نظام وظيفه', 'وضعیت نظام وظیفه') ?? existing?.militaryStatus ?? ''),
+            education: String(fastField(row, 'education', 'مدرك تحصيلي', 'مدرک تحصیلی', 'تحصیلات') ?? existing?.education ?? ''),
+            fieldOfStudy: String(fastField(row, 'fieldOfStudy', 'رشته تحصيلي', 'رشته تحصیلی') ?? existing?.fieldOfStudy ?? ''),
+            hireDate: toAsciiDigits(fastField(row, 'hireDate', 'تاريخ استخدام', 'تاریخ استخدام') ?? existing?.hireDate ?? '1403/01/01').trim(),
+            workLocation: String(fastField(row, 'workLocation', 'محل خدمت') ?? existing?.workLocation ?? ''),
+            department: String(fastField(row, 'department', 'واحد سازماني', 'واحد سازمانی', 'واحد') ?? existing?.department ?? 'عمومی'),
+            jobTitle: String(fastField(row, 'jobTitle', 'شغل') ?? existing?.jobTitle ?? ''),
+            jobCode: String(fastField(row, 'jobCode', 'كد شغل', 'کد شغل') ?? existing?.jobCode ?? ''),
+            position: String(fastField(row, 'position', 'پست', 'پست و سمت', 'پست سازمانی') ?? existing?.position ?? 'کارشناس'),
+            positionCode: String(fastField(row, 'positionCode', 'كد پست', 'کد پست') ?? existing?.positionCode ?? ''),
+            employmentType: String(fastField(row, 'employmentType', 'نوع استخدام') ?? existing?.employmentType ?? 'قراردادی'),
+            jobGroupId: String(fastField(row, 'jobGroupId') ?? existing?.jobGroupId ?? ''),
+            status: String(fastField(row, 'status', 'وضعیت') ?? existing?.status ?? 'فعال'),
+            baseSalary: parseNum(fastField(row, 'baseSalary', 'حقوق پایه', 'حقوق پایه (ریال)') ?? existing?.baseSalary ?? 0),
+            notes: String(fastField(row, 'notes', 'یادداشت', 'توضیحات') ?? existing?.notes ?? ''),
             ...editorMeta,
           };
 
@@ -3344,12 +3351,18 @@ export default {
           "personnel_code = excluded.personnel_code, data_json = CASE WHEN personnel.data_json LIKE '%\"documents\":%' AND json_valid(personnel.data_json) AND json_type(personnel.data_json, '$.documents') IS NOT NULL THEN json_set(excluded.data_json, '$.documents', json_extract(personnel.data_json, '$.documents')) ELSE excluded.data_json END, updated_at = excluded.updated_at"
         );
         await batchExecuteAndTouch(env.DB, stmts);
-        await recordAuditLog(env.DB, authUser, {
-          module: 'personnel',
-          action: 'import_excel',
-          summary: `بارگذاری اکسل پرسنل (${added} جدید، ${updated} به‌روزرسانی)`,
-          recordCount: added + updated,
-        });
+        if (!body?.skipAudit) {
+          const totalImportRows = Number(body?.totalImportRows || 0);
+          await recordAuditLog(env.DB, authUser, {
+            module: 'personnel',
+            action: 'import_excel',
+            summary:
+              totalImportRows > added + updated
+                ? `بارگذاری گروهی اکسل پرسنل (${totalImportRows} ردیف)`
+                : `بارگذاری اکسل پرسنل (${added} جدید، ${updated} به‌روزرسانی)`,
+            recordCount: totalImportRows > 0 ? totalImportRows : added + updated,
+          });
+        }
         return jsonRes(request, env, {
           success: true,
           added,

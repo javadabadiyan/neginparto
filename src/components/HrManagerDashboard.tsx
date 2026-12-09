@@ -32,6 +32,7 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Minus,
+  Coins,
 } from 'lucide-react';
 import {
   Personnel,
@@ -67,7 +68,7 @@ interface HrManagerDashboardProps {
   isSuperAdmin?: boolean;
 }
 
-type HrSectionTab = 'overview' | 'payroll' | 'karaneh' | 'workforce' | 'commitments';
+type HrSectionTab = 'overview' | 'benefits' | 'payroll' | 'karaneh' | 'workforce' | 'commitments';
 
 const PALETTE = [
   '#4338ca', // indigo-700
@@ -284,6 +285,8 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
         totalOvertime,
         totalBaseOrder,
         benefitsM: formatMillion(totalBenefits),
+        avgBenefits: payRows.length > 0 ? Math.round(totalBenefits / payRows.length) : 0,
+        avgBenefitsM: payRows.length > 0 ? formatMillion(Math.round(totalBenefits / payRows.length)) : 0,
         netM: formatMillion(totalNet),
         karanehCount: karRows.length,
         submittedKaranehCount: karSubmitted.length,
@@ -293,6 +296,7 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
         karanehM: formatMillion(totalKaraneh),
         karanehSubmittedM: formatMillion(totalKaranehSubmitted),
         karanehDraftM: formatMillion(totalKaranehDraft),
+        benefitsGrowthVsPrev: 0,
         netGrowthVsPrev: 0,
         karanehGrowthVsPrev: 0,
       };
@@ -301,6 +305,7 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
       const prev = arr[idx - 1];
       return {
         ...row,
+        benefitsGrowthVsPrev: calcGrowth(row.totalBenefits, prev.totalBenefits),
         netGrowthVsPrev: calcGrowth(row.totalNet, prev.totalNet),
         karanehGrowthVsPrev: calcGrowth(row.totalKaraneh, prev.totalKaraneh),
       };
@@ -436,9 +441,16 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
         row.prevNet += num(r.netPayable);
       }
     }
-    return Array.from(map.values())
+    const rows = Array.from(map.values());
+    const grandCurrBenefits = rows.reduce((s, r) => s + r.currBenefits, 0);
+    return rows
       .map((r) => ({
         ...r,
+        currBenefitsM: formatMillion(r.currBenefits),
+        prevBenefitsM: formatMillion(r.prevBenefits),
+        avgBenefits: r.currCount > 0 ? Math.round(r.currBenefits / r.currCount) : 0,
+        benefitsDiff: r.currBenefits - r.prevBenefits,
+        benefitsSharePct: grandCurrBenefits > 0 ? Number(((r.currBenefits / grandCurrBenefits) * 100).toFixed(1)) : 0,
         avgNet: r.currCount > 0 ? Math.round(r.currNet / r.currCount) : 0,
         netDiff: r.currNet - r.prevNet,
         netGrowthPct: calcGrowth(r.currNet, r.prevNet),
@@ -447,9 +459,19 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
       .sort((a, b) => b.currNet - a.currNet);
   }, [filteredPayroll, currentPeriod, baselinePeriod, hasBaseline, personnelMap]);
 
+  const benefitsUnitSorted = useMemo(
+    () => [...payrollUnitComparison].sort((a, b) => b.currBenefits - a.currBenefits),
+    [payrollUnitComparison]
+  );
+
   const payrollRoleTierStats = useMemo(() => {
-    const map = new Map<string, { tier: string; currCount: number; currNet: number; prevNet: number }>();
-    ROLE_TIER_ORDER.forEach((t) => map.set(t, { tier: t, currCount: 0, currNet: 0, prevNet: 0 }));
+    const map = new Map<
+      string,
+      { tier: string; currCount: number; currBenefits: number; prevBenefits: number; currNet: number; prevNet: number }
+    >();
+    ROLE_TIER_ORDER.forEach((t) =>
+      map.set(t, { tier: t, currCount: 0, currBenefits: 0, prevBenefits: 0, currNet: 0, prevNet: 0 })
+    );
     for (const r of filteredPayroll) {
       const per = toEnglishDigits(r.period || '').trim();
       if (per !== currentPeriod && (!hasBaseline || per !== baselinePeriod)) continue;
@@ -457,19 +479,62 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
       const entry = map.get(tier)!;
       if (per === currentPeriod) {
         entry.currCount++;
+        entry.currBenefits += num(r.totalBenefits);
         entry.currNet += num(r.netPayable);
       } else if (hasBaseline && per === baselinePeriod) {
+        entry.prevBenefits += num(r.totalBenefits);
         entry.prevNet += num(r.netPayable);
       }
     }
-    return Array.from(map.values())
-      .filter((x) => x.currCount > 0 || x.prevNet > 0)
-      .map((x) => ({
-        ...x,
-        avgNet: x.currCount > 0 ? Math.round(x.currNet / x.currCount) : 0,
-        growthPct: calcGrowth(x.currNet, x.prevNet),
-      }));
+    const activeRows = Array.from(map.values()).filter((x) => x.currCount > 0 || x.prevNet > 0 || x.prevBenefits > 0);
+    const totalCurrBenefits = activeRows.reduce((s, x) => s + x.currBenefits, 0);
+    return activeRows.map((x) => ({
+      ...x,
+      avgBenefits: x.currCount > 0 ? Math.round(x.currBenefits / x.currCount) : 0,
+      benefitsDiff: x.currBenefits - x.prevBenefits,
+      benefitsGrowthPct: calcGrowth(x.currBenefits, x.prevBenefits),
+      benefitsSharePct: totalCurrBenefits > 0 ? Number(((x.currBenefits / totalCurrBenefits) * 100).toFixed(1)) : 0,
+      avgNet: x.currCount > 0 ? Math.round(x.currNet / x.currCount) : 0,
+      growthPct: calcGrowth(x.currNet, x.prevNet),
+    }));
   }, [filteredPayroll, currentPeriod, baselinePeriod, hasBaseline]);
+
+  const topBenefitsEmployees = useMemo(() => {
+    if (!currentPeriod) return [];
+    const prevByCode = new Map<string, PayrollRecord>();
+    if (hasBaseline) {
+      for (const r of filteredPayroll) {
+        if (toEnglishDigits(r.period || '').trim() === baselinePeriod) {
+          const c = toEnglishDigits(r.personnelCode || '').trim();
+          if (c) prevByCode.set(c, r);
+        }
+      }
+    }
+    return filteredPayroll
+      .filter((r) => toEnglishDigits(r.period || '').trim() === currentPeriod)
+      .map((r) => {
+        const code = toEnglishDigits(r.personnelCode || '').trim();
+        const prev = code ? prevByCode.get(code) : undefined;
+        const currBenefits = num(r.totalBenefits);
+        const prevBenefits = prev ? num(prev.totalBenefits) : 0;
+        return {
+          id: r.id,
+          personnelCode: r.personnelCode,
+          fullName: r.fullName,
+          department: resolveDept(r.department, r.personnelCode),
+          position: r.position || r.jobTitle || '—',
+          baseSalaryOrder: num(r.baseSalaryOrder),
+          overtimeAmount: num(r.overtimeAmount),
+          currBenefits,
+          prevBenefits,
+          benefitsDiff: currBenefits - prevBenefits,
+          benefitsGrowthPct: calcGrowth(currBenefits, prevBenefits),
+          netPayable: num(r.netPayable),
+        };
+      })
+      .sort((a, b) => b.currBenefits - a.currBenefits)
+      .slice(0, 20);
+  }, [filteredPayroll, currentPeriod, baselinePeriod, hasBaseline, personnelMap]);
 
   // ---------------- 3. KARANEH UNIT & VARIANCE ANALYTICS ----------------
   const karanehUnitComparison = useMemo(() => {
@@ -738,6 +803,8 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
         'ماه': m.periodLabel,
         'تعداد پرسنل حقوق‌بگیر': m.payrollCount,
         'جمع مزایا (ریال)': m.totalBenefits,
+        'سرانه جمع مزایا (ریال)': m.avgBenefits,
+        'رشد جمع مزایا (٪)': m.benefitsGrowthVsPrev,
         'خالص پرداختی (ریال)': m.totalNet,
         'جمع کسورات (ریال)': m.totalDeductions,
         'تعداد پرسنل کارانه': m.karanehCount,
@@ -748,6 +815,22 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
       }))
     );
     XLSX.utils.book_append_sheet(wb, timelineSheet, 'روند ماهانه منابع انسانی');
+
+    const benefitsUnitSheet = XLSX.utils.json_to_sheet(
+      benefitsUnitSorted.map((u, idx) => ({
+        'ردیف': idx + 1,
+        'واحد سازمانی': u.unit,
+        'پرسنل جاری': u.currCount,
+        'پرسنل مبنا': u.prevCount,
+        'جمع مزایا حقوق جاری (ریال)': u.currBenefits,
+        'جمع مزایا حقوق مبنا (ریال)': u.prevBenefits,
+        'اختلاف ریالی مزایا': u.benefitsDiff,
+        'میانگین سرانه مزایا (ریال)': u.avgBenefits,
+        'سهم از کل مزایا (٪)': u.benefitsSharePct,
+        'درصد رشد مزایا': u.benefitsGrowthPct,
+      }))
+    );
+    XLSX.utils.book_append_sheet(wb, benefitsUnitSheet, 'گزارش جمع مزایا حقوق');
 
     const payUnitSheet = XLSX.utils.json_to_sheet(
       payrollUnitComparison.map((u) => ({
@@ -844,6 +927,49 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
       ]),
     };
 
+    const benefitsUnitBlock = {
+      heading: `گزارش واحدهای سازمانی بر اساس جمع مزایا حقوق (${currentPeriod ? getPeriodLabel(currentPeriod) : ''})`,
+      columns: ['واحد سازمانی', 'تعداد (جاری/مبنا)', 'جمع مزایا جاری (ریال)', 'جمع مزایا مبنا (ریال)', 'اختلاف ریالی', 'سرانه مزایا', 'سهم کل', 'رشد'],
+      rows: benefitsUnitSorted.map((u) => [
+        u.unit,
+        `${toPersianDigits(u.currCount)} / ${toPersianDigits(u.prevCount)}`,
+        formatRial(u.currBenefits),
+        formatRial(u.prevBenefits),
+        formatRial(u.benefitsDiff),
+        formatRial(u.avgBenefits),
+        formatPercent(u.benefitsSharePct),
+        hasBaseline ? formatPercent(u.benefitsGrowthPct) : '—',
+      ]),
+    };
+
+    const benefitsTierBlock = {
+      heading: 'توزیع جمع مزایا حقوق بر اساس رده سازمانی',
+      columns: ['رده سازمانی', 'نفر', 'جمع مزایا جاری', 'جمع مزایا مبنا', 'سرانه مزایا', 'سهم کل', 'رشد'],
+      rows: payrollRoleTierStats.map((t) => [
+        t.tier,
+        toPersianDigits(t.currCount),
+        formatRial(t.currBenefits),
+        formatRial(t.prevBenefits),
+        formatRial(t.avgBenefits),
+        formatPercent(t.benefitsSharePct),
+        hasBaseline ? formatPercent(t.benefitsGrowthPct) : '—',
+      ]),
+    };
+
+    const benefitsTopBlock = {
+      heading: `فهرست نفرات برتر بر اساس جمع مزایا حقوق (${currentPeriod ? getPeriodLabel(currentPeriod) : ''})`,
+      columns: ['کد پرسنلی', 'نام و نام خانوادگی', 'واحد سازمانی', 'حقوق پایه حکم', 'جمع مزایا جاری', 'جمع مزایا مبنا', 'رشد'],
+      rows: topBenefitsEmployees.map((emp) => [
+        toPersianDigits(emp.personnelCode),
+        emp.fullName,
+        emp.department,
+        formatRial(emp.baseSalaryOrder),
+        formatRial(emp.currBenefits),
+        formatRial(emp.prevBenefits),
+        hasBaseline ? formatPercent(emp.benefitsGrowthPct) : '—',
+      ]),
+    };
+
     const payrollBlock = {
       heading: `مقایسه واحدهای سازمانی در حقوق و دستمزد (${currentPeriod ? getPeriodLabel(currentPeriod) : ''})`,
       columns: ['واحد سازمانی', 'تعداد جاری / مبنا', 'جمع مزایا جاری', 'خالص پرداختی جاری', 'خالص ماه مبنا', 'میانگین سرانه خالص', 'رشد'],
@@ -914,6 +1040,7 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
     const titleMap: Record<'all' | HrSectionTab, string> = {
       all: 'گزارش جامع و تحلیلی مدیر منابع انسانی',
       overview: 'گزارش روند ماه‌ها و خلاصه کلان منابع انسانی',
+      benefits: 'گزارش تحلیلی و مقایسه‌ای بر اساس جمع مزایا حقوق',
       payroll: 'گزارش تحلیلی مقایسه ماهانه حقوق و مزایا',
       karaneh: 'گزارش جامع آنالیز کارانه و رشد واحدها',
       workforce: 'گزارش ترکیب نیروی انسانی و طبقه‌بندی مشاغل',
@@ -922,9 +1049,11 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
 
     const tables =
       target === 'all'
-        ? [timelineBlock, payrollBlock, karanehBlock, workforceBlock, jobGroupBlock, commitmentsBlock]
+        ? [timelineBlock, benefitsUnitBlock, payrollBlock, karanehBlock, workforceBlock, jobGroupBlock, commitmentsBlock]
         : target === 'overview'
         ? [timelineBlock]
+        : target === 'benefits'
+        ? [benefitsUnitBlock, benefitsTierBlock, benefitsTopBlock]
         : target === 'payroll'
         ? [payrollBlock]
         : target === 'karaneh'
@@ -946,6 +1075,7 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
 
   const sectionTabs: { id: HrSectionTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'overview', label: 'خلاصه و روند ماه‌ها', icon: Layers },
+    { id: 'benefits', label: 'گزارش جمع مزایا حقوق', icon: Coins },
     { id: 'payroll', label: 'مقایسه ماهانه حقوق', icon: Wallet },
     { id: 'karaneh', label: 'تحلیل کارانه واحدها', icon: TrendingUp },
     { id: 'workforce', label: 'نیروی انسانی و مشاغل', icon: Users },
@@ -1291,6 +1421,326 @@ export const HrManagerDashboard: React.FC<HrManagerDashboardProps> = ({
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 1B: TOTAL PAYROLL BENEFITS REPORT (جمع مزایا حقوق) */}
+      {activeSection === 'benefits' && (
+        <div className="space-y-5">
+          {/* 4 Focused Benefits KPIs */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+            <div className="bg-white border border-indigo-200 rounded-2xl p-4 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-slate-600 font-semibold">
+                <span>کل جمع مزایا حقوق ({currentPeriod ? getPeriodLabel(currentPeriod) : '—'})</span>
+                <Coins className="w-4 h-4 text-indigo-600" />
+              </div>
+              <div className="text-lg font-extrabold text-indigo-900 persian-num tabular-nums">
+                {formatRial(periodStats.curr.totalBenefits)}
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-600 persian-num">
+                <span>{toPersianDigits(periodStats.curr.payrollCount)} فیش حقوق ثبت‌شده</span>
+                <DeltaBadge
+                  value={calcGrowth(periodStats.curr.totalBenefits, periodStats.prev.totalBenefits)}
+                  hasBaseline={hasBaseline}
+                />
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-1.5">
+              <div className="text-xs text-slate-500 font-semibold">میانگین سرانه جمع مزایا (به‌ازای هر نفر)</div>
+              <div className="text-lg font-extrabold text-teal-800 persian-num tabular-nums">
+                {formatRial(periodStats.curr.avgBenefits)}
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-600 persian-num">
+                <span>سرانه مبنا: {hasBaseline ? formatRial(periodStats.prev.avgBenefits) : '—'}</span>
+                <DeltaBadge
+                  value={calcGrowth(periodStats.curr.avgBenefits, periodStats.prev.avgBenefits)}
+                  hasBaseline={hasBaseline}
+                />
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-1.5">
+              <div className="text-xs text-slate-500 font-semibold">
+                جمع مزایای ماه مبنا ({hasBaseline ? getPeriodLabel(baselinePeriod) : 'انتخاب‌نشده'})
+              </div>
+              <div className="text-lg font-extrabold text-slate-900 persian-num tabular-nums">
+                {hasBaseline ? formatRial(periodStats.prev.totalBenefits) : '—'}
+              </div>
+              <div className="text-[11px] text-slate-600 persian-num">
+                اختلاف دو ماه:{' '}
+                <b className={periodStats.curr.totalBenefits - periodStats.prev.totalBenefits >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                  {hasBaseline ? formatRial(periodStats.curr.totalBenefits - periodStats.prev.totalBenefits) : '—'}
+                </b>
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-1.5">
+              <div className="text-xs text-slate-500 font-semibold">بیشترین سهم جمع مزایا در واحدها</div>
+              <div className="text-base font-extrabold text-slate-900 truncate">
+                {benefitsUnitSorted[0]?.unit || '—'}
+              </div>
+              <div className="text-[11px] text-slate-600 persian-num flex items-center justify-between">
+                <span>{benefitsUnitSorted[0] ? formatRial(benefitsUnitSorted[0].currBenefits) : '—'}</span>
+                <span className="font-bold text-indigo-700">
+                  {benefitsUnitSorted[0] ? formatPercent(benefitsUnitSorted[0].benefitsSharePct) : '۰٪'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Dual Charts: Monthly Benefits Trend + Unit Benefits Comparison */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    روند ماه‌به‌ماه جمع مزایا حقوق (میلیون ریال)
+                  </h2>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    جمع کل مزایا در کنار میانگین سرانه مزایا در طول ماه‌های ثبت‌شده
+                  </p>
+                </div>
+              </div>
+              {monthlyTimeline.length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                  اطلاعات حقوقی برای نمایش روند جمع مزایا ثبت نشده است.
+                </div>
+              ) : (
+                <div className="h-[290px] w-full" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ComposedChart data={monthlyTimeline} margin={{ top: 10, right: 16, left: 8, bottom: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <XAxis dataKey="periodLabel" tick={{ fontSize: 11, fill: '#334155' }} />
+                      <YAxis yAxisId="left" tick={{ fontSize: 11, fill: '#334155' }} />
+                      <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11, fill: '#0d9488' }} />
+                      <Tooltip
+                        formatter={(val: any, name: any) => [
+                          `${toPersianDigits(Number(val).toLocaleString('en-US'))} م.ر`,
+                          name,
+                        ]}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      <Bar yAxisId="left" dataKey="benefitsM" name="جمع مزایا (م.ر)" fill="#4338ca" radius={[4, 4, 0, 0]} />
+                      <Line yAxisId="right" type="monotone" dataKey="avgBenefitsM" name="میانگین سرانه مزایا (م.ر)" stroke="#0d9488" strokeWidth={2.5} dot={{ r: 3.5 }} />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    مقایسه جمع مزایا حقوق واحدهای سازمانی (میلیون ریال)
+                  </h2>
+                  <p className="text-[11px] text-slate-500 mt-0.5 persian-num">
+                    {currentPeriod ? getPeriodLabel(currentPeriod) : '—'} در برابر {hasBaseline ? getPeriodLabel(baselinePeriod) : 'بدون مبنا'}
+                  </p>
+                </div>
+                <SectionActionButtons
+                  canPrint={canPrint}
+                  canExportExcel={canExportExcel}
+                  onPrint={() => openPrintForSection('benefits', false)}
+                  onPdf={() => openPrintForSection('benefits', true)}
+                  onExcel={exportFullExcel}
+                />
+              </div>
+              {benefitsUnitSorted.length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                  واحدی در دوره انتخاب‌شده یافت نشد.
+                </div>
+              ) : (
+                <div className="h-[290px] w-full" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={benefitsUnitSorted.slice(0, 12)} margin={{ top: 10, right: 16, left: 8, bottom: 20 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <XAxis dataKey="unit" tick={{ fontSize: 10, fill: '#334155' }} />
+                      <YAxis tick={{ fontSize: 11, fill: '#334155' }} />
+                      <Tooltip formatter={(val: any) => `${toPersianDigits(Number(val).toLocaleString('en-US'))} م.ر`} />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      <Bar dataKey="currBenefitsM" name="جمع مزایا جاری (م.ر)" fill="#4338ca" radius={[4, 4, 0, 0]} />
+                      {hasBaseline && <Bar dataKey="prevBenefitsM" name="جمع مزایا مبنا (م.ر)" fill="#94a3b8" radius={[4, 4, 0, 0]} />}
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Unit Breakdown Table Based on Total Benefits */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold text-slate-900">
+                جدول گزارش جامع واحدهای سازمانی بر اساس «جمع مزایا حقوق»
+              </h2>
+              <SectionActionButtons
+                canPrint={canPrint}
+                canExportExcel={canExportExcel}
+                onPrint={() => openPrintForSection('benefits', false)}
+                onPdf={() => openPrintForSection('benefits', true)}
+                onExcel={exportFullExcel}
+              />
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse persian-num tabular-nums">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                    <th className="py-2.5 px-3 text-center w-12">ردیف</th>
+                    <th className="py-2.5 px-3 text-right">واحد سازمانی</th>
+                    <th className="py-2.5 px-3 text-center">نفر (جاری / مبنا)</th>
+                    <th className="py-2.5 px-3 text-right">جمع مزایا حقوق جاری</th>
+                    <th className="py-2.5 px-3 text-right">جمع مزایا حقوق مبنا</th>
+                    <th className="py-2.5 px-3 text-right">اختلاف ریالی</th>
+                    <th className="py-2.5 px-3 text-right">سرانه مزایا</th>
+                    <th className="py-2.5 px-3 text-center">سهم از کل</th>
+                    <th className="py-2.5 px-3 text-center">رشد</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {benefitsUnitSorted.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center text-slate-500">
+                        اطلاعات حقوقی برای دوره انتخاب‌شده ثبت نشده است.
+                      </td>
+                    </tr>
+                  ) : (
+                    <>
+                      {benefitsUnitSorted.map((u, idx) => (
+                        <tr key={u.unit} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3 text-center text-slate-500">{toPersianDigits(idx + 1)}</td>
+                          <td className="py-2.5 px-3 font-bold text-slate-900">{u.unit}</td>
+                          <td className="py-2.5 px-3 text-center">
+                            {toPersianDigits(u.currCount)} / {toPersianDigits(u.prevCount)}
+                          </td>
+                          <td className="py-2.5 px-3 font-extrabold text-indigo-900">{formatRial(u.currBenefits)}</td>
+                          <td className="py-2.5 px-3 text-slate-600">{formatRial(u.prevBenefits)}</td>
+                          <td className={`py-2.5 px-3 font-bold ${u.benefitsDiff >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                            {hasBaseline ? formatRial(u.benefitsDiff) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-teal-800 font-semibold">{formatRial(u.avgBenefits)}</td>
+                          <td className="py-2.5 px-3 text-center font-semibold text-slate-700">{formatPercent(u.benefitsSharePct)}</td>
+                          <td className="py-2.5 px-3 text-center">
+                            <DeltaBadge value={u.benefitsGrowthPct} hasBaseline={hasBaseline} />
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="bg-indigo-50/70 font-extrabold border-t-2 border-indigo-200 text-slate-900">
+                        <td className="py-2.5 px-3 text-center">—</td>
+                        <td className="py-2.5 px-3">جمع کل شرکت (محدوده انتخاب‌شده)</td>
+                        <td className="py-2.5 px-3 text-center">
+                          {toPersianDigits(periodStats.curr.payrollCount)} / {toPersianDigits(periodStats.prev.payrollCount)}
+                        </td>
+                        <td className="py-2.5 px-3 text-indigo-950">{formatRial(periodStats.curr.totalBenefits)}</td>
+                        <td className="py-2.5 px-3">{hasBaseline ? formatRial(periodStats.prev.totalBenefits) : '—'}</td>
+                        <td className="py-2.5 px-3">
+                          {hasBaseline ? formatRial(periodStats.curr.totalBenefits - periodStats.prev.totalBenefits) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-teal-900">{formatRial(periodStats.curr.avgBenefits)}</td>
+                        <td className="py-2.5 px-3 text-center">۱۰۰٪</td>
+                        <td className="py-2.5 px-3 text-center">
+                          <DeltaBadge
+                            value={calcGrowth(periodStats.curr.totalBenefits, periodStats.prev.totalBenefits)}
+                            hasBaseline={hasBaseline}
+                          />
+                        </td>
+                      </tr>
+                    </>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Role Tier Breakdown + Top 20 Employees by Total Benefits */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+            <div className="xl:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 className="text-sm font-extrabold text-slate-900">
+                توزیع جمع مزایا حقوق بر اساس رده سازمانی
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse persian-num tabular-nums">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                      <th className="py-2 px-2.5 text-right">رده</th>
+                      <th className="py-2 px-2.5 text-center">نفر</th>
+                      <th className="py-2 px-2.5 text-right">جمع مزایا جاری</th>
+                      <th className="py-2 px-2.5 text-right">سرانه مزایا</th>
+                      <th className="py-2 px-2.5 text-center">سهم</th>
+                      <th className="py-2 px-2.5 text-center">رشد</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {payrollRoleTierStats.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 text-center text-slate-500">
+                          داده‌ای یافت نشد.
+                        </td>
+                      </tr>
+                    ) : (
+                      payrollRoleTierStats.map((t) => (
+                        <tr key={t.tier} className="hover:bg-slate-50">
+                          <td className="py-2 px-2.5 font-bold text-slate-900">{t.tier}</td>
+                          <td className="py-2 px-2.5 text-center">{toPersianDigits(t.currCount)}</td>
+                          <td className="py-2 px-2.5 font-bold text-indigo-900">{formatRial(t.currBenefits)}</td>
+                          <td className="py-2 px-2.5">{formatRial(t.avgBenefits)}</td>
+                          <td className="py-2 px-2.5 text-center">{formatPercent(t.benefitsSharePct)}</td>
+                          <td className="py-2 px-2.5 text-center">
+                            <DeltaBadge value={t.benefitsGrowthPct} hasBaseline={hasBaseline} />
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="xl:col-span-7 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 className="text-sm font-extrabold text-slate-900">
+                فهرست ۲۰ نفر برتر بر اساس بیشترین جمع مزایا حقوق ({currentPeriod ? getPeriodLabel(currentPeriod) : '—'})
+              </h2>
+              <div className="overflow-x-auto max-h-[420px]">
+                <table className="w-full text-xs border-collapse persian-num tabular-nums">
+                  <thead className="sticky top-0 bg-slate-100 text-slate-700 border-b border-slate-200">
+                    <tr>
+                      <th className="py-2 px-2.5 text-center">کد</th>
+                      <th className="py-2 px-2.5 text-right">نام و نام خانوادگی</th>
+                      <th className="py-2 px-2.5 text-right">واحد سازمانی</th>
+                      <th className="py-2 px-2.5 text-right">جمع مزایا جاری</th>
+                      <th className="py-2 px-2.5 text-right">جمع مزایا مبنا</th>
+                      <th className="py-2 px-2.5 text-right">خالص پرداختی</th>
+                      <th className="py-2 px-2.5 text-center">رشد</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {topBenefitsEmployees.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-slate-500">
+                          رکورد حقوقی یافت نشد.
+                        </td>
+                      </tr>
+                    ) : (
+                      topBenefitsEmployees.map((emp) => (
+                        <tr key={emp.id} className="hover:bg-slate-50">
+                          <td className="py-2 px-2.5 text-center text-slate-600">{toPersianDigits(emp.personnelCode)}</td>
+                          <td className="py-2 px-2.5 font-bold text-slate-900">{emp.fullName}</td>
+                          <td className="py-2 px-2.5 text-slate-700">{emp.department}</td>
+                          <td className="py-2 px-2.5 font-extrabold text-indigo-900">{formatRial(emp.currBenefits)}</td>
+                          <td className="py-2 px-2.5 text-slate-600">{hasBaseline ? formatRial(emp.prevBenefits) : '—'}</td>
+                          <td className="py-2 px-2.5 text-teal-800">{formatRial(emp.netPayable)}</td>
+                          <td className="py-2 px-2.5 text-center">
+                            <DeltaBadge value={emp.benefitsGrowthPct} hasBaseline={hasBaseline} />
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
