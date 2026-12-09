@@ -68,6 +68,8 @@ export default function App() {
   // Core Data Lists
   const [personnelList, setPersonnelList] = useState<Personnel[]>([]);
   const [karanehUnitPersonnel, setKaranehUnitPersonnel] = useState<Personnel[]>([]);
+  const [commitmentsPersonnel, setCommitmentsPersonnel] = useState<Personnel[]>([]);
+  const [loadingCommitmentsPersonnel, setLoadingCommitmentsPersonnel] = useState<boolean>(false);
   const [karanehList, setKaranehList] = useState<KaranehRecord[]>([]);
   const [payrollList, setPayrollList] = useState<PayrollRecord[]>([]);
   const [jobGroups, setJobGroups] = useState<JobGroup[]>([]);
@@ -391,6 +393,8 @@ export default function App() {
     setSyncError(null);
     setPersonnelList([]);
     setKaranehUnitPersonnel([]);
+    setCommitmentsPersonnel([]);
+    setLoadingCommitmentsPersonnel(false);
     setKaranehList([]);
     setPayrollList([]);
     setJobGroups([]);
@@ -1036,6 +1040,40 @@ export default function App() {
       void refreshDomainData('karaneh', { silentBg: false });
     }
   }, [activeTab, currentUser?.id, karanehList.length, personnelList.length, karanehUnitPersonnel.length, dbStatus?.totalKaranehRecords]);
+
+  // Auto-load lightweight personnel directory from پرونده پرسنلی، مدارک هویتی و اطلاعات کارگزینی when opening Commitments
+  const handleReloadCommitmentsPersonnel = async () => {
+    const uid = currentUser?.id;
+    if (!uid || isBatchImportActive()) return;
+    setLoadingCommitmentsPersonnel(true);
+    try {
+      const cp = await api.getCommitmentsPersonnel();
+      if (loadedForUserIdRef.current === uid && Array.isArray(cp)) {
+        setCommitmentsPersonnel(cp);
+      }
+    } catch {
+      // ignore fallback error
+    } finally {
+      setLoadingCommitmentsPersonnel(false);
+    }
+  };
+
+  useEffect(() => {
+    const uid = currentUser?.id;
+    if (!uid || isBatchImportActive()) return;
+    if (activeTab !== 'commitments') return;
+    const isAdmin = currentUser.role === 'super_admin' || currentUser.username === 'javadabadiyan';
+    const isCeoExec = isCeoExecutiveUser(currentUser);
+    const perms = isAdmin ? getFullAdminPermissions() : normalizePermissions(currentUser.permissions);
+    if (!isAdmin && !isCeoExec && !perms.commitments?.view && !perms.commitments?.create && !perms.commitments?.edit) return;
+    const expectedTotal = Number(dbStatus?.totalPersonnel || 0);
+    if (
+      (personnelList.length === 0 || (expectedTotal > 0 && personnelList.length < expectedTotal)) &&
+      commitmentsPersonnel.length === 0
+    ) {
+      void handleReloadCommitmentsPersonnel();
+    }
+  }, [activeTab, currentUser?.id, personnelList.length, commitmentsPersonnel.length, dbStatus?.totalPersonnel]);
 
   useEffect(() => {
     const uid = currentUser?.id;
@@ -3503,7 +3541,7 @@ export default function App() {
               (isSuperAdmin || userPerms.commitments.view) ? (
                 <CommitmentsModule
                   commitments={commitments}
-                  personnelList={personnelList}
+                  personnelList={commitmentsPersonnel.length > personnelList.length ? commitmentsPersonnel : personnelList}
                   onSaveCommitment={handleSaveCommitment}
                   onDeleteCommitment={handleDeleteCommitment}
                   onBatchDeleteCommitments={handleBatchDeleteCommitments}
@@ -3513,6 +3551,8 @@ export default function App() {
                   granularPermissions={userPerms.commitments}
                   onRefreshData={() => handleManualRefreshData('commitments')}
                   isRefreshing={syncingData}
+                  isLoadingPersonnelDirectory={loadingCommitmentsPersonnel}
+                  onReloadPersonnelDirectory={handleReloadCommitmentsPersonnel}
                 />
               ) : (
                 <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-xs text-slate-600 space-y-2">

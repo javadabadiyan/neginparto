@@ -4814,6 +4814,97 @@ export default {
       }
 
       // ================= COMMITMENTS ROUTES =================
+      if (path === '/commitments/personnel' && method === 'GET') {
+        const canAccess =
+          isCeoExecutiveUser(authUser) ||
+          checkPermission(authUser, 'commitments', 'view') ||
+          checkPermission(authUser, 'commitments', 'create') ||
+          checkPermission(authUser, 'commitments', 'edit') ||
+          checkPermission(authUser, 'personnel', 'view');
+        if (!canAccess) {
+          return jsonRes(request, env, { success: true, data: [], total: 0, limit: 0, offset: 0, hasMore: false });
+        }
+
+        const pg = parsePagination(url);
+        const limit = pg.hasPagination ? pg.limit : 300;
+        const useCursorMode = !pg.hasPagination || pg.hasCursor || pg.offset === 0;
+
+        const mapCommitmentPersonnelRow = (r: any) => {
+          const p = JSON.parse(r.data_json);
+          return {
+            id: r.id,
+            employeeId: String(p?.employeeId || ''),
+            personnelCode: r.personnelCode || p?.personnelCode || '',
+            firstName: String(p?.firstName || ''),
+            lastName: String(p?.lastName || ''),
+            fullName: String(p?.fullName || `${p?.firstName || ''} ${p?.lastName || ''}`.trim()),
+            fatherName: String(p?.fatherName || ''),
+            nationalId: String(p?.nationalId || ''),
+            shenasnamehNumber: String(p?.shenasnamehNumber || ''),
+            gender: String(p?.gender || ''),
+            phone: String(p?.phone || ''),
+            department: String(p?.department || ''),
+            workLocation: String(p?.workLocation || ''),
+            jobTitle: String(p?.jobTitle || ''),
+            position: String(p?.position || ''),
+            employmentType: String(p?.employmentType || ''),
+            status: String(p?.status || ''),
+          };
+        };
+
+        if (useCursorMode) {
+          const whereSql = pg.cursorRowId > 0 ? 'WHERE rowid > ?' : '';
+          const binds = pg.cursorRowId > 0 ? [pg.cursorRowId, limit + 1] : [limit + 1];
+          const dataSql = `SELECT rowid as __rid, id, TRIM(personnel_code) as personnelCode, data_json FROM personnel ${whereSql} ORDER BY rowid ASC LIMIT ?`;
+          const { results } = await env.DB.prepare(dataSql).bind(...binds).all<any>();
+          const rawRows = results || [];
+          const hasMore = rawRows.length > limit;
+          const sliced = hasMore ? rawRows.slice(0, limit) : rawRows;
+          const rows: any[] = [];
+          for (const r of sliced) {
+            try {
+              rows.push(mapCommitmentPersonnelRow(r));
+            } catch {
+              // skip malformed row
+            }
+          }
+          const nextCursor = hasMore && sliced.length > 0 ? Number(sliced[sliced.length - 1].__rid) : null;
+          return jsonRes(request, env, {
+            success: true,
+            data: rows,
+            limit,
+            cursor: pg.cursorRowId,
+            nextCursor,
+            hasMore,
+          });
+        }
+
+        const offset = pg.offset;
+        const [countRow, { results }] = await Promise.all([
+          env.DB.prepare('SELECT COUNT(*) as total FROM personnel').first<{ total: number }>(),
+          env.DB.prepare('SELECT id, TRIM(personnel_code) as personnelCode, data_json FROM personnel ORDER BY rowid ASC LIMIT ? OFFSET ?')
+            .bind(limit, offset)
+            .all<any>(),
+        ]);
+        const rows: any[] = [];
+        for (const r of results || []) {
+          try {
+            rows.push(mapCommitmentPersonnelRow(r));
+          } catch {
+            // skip malformed row
+          }
+        }
+        const total = Number(countRow?.total || 0);
+        return jsonRes(request, env, {
+          success: true,
+          data: rows,
+          total,
+          limit,
+          offset,
+          hasMore: offset + rows.length < total,
+        });
+      }
+
       if (path === '/commitments' && method === 'GET') {
         if (!canReadAllCompanyData(authUser, 'commitments', 'view')) return jsonRes(request, env, { success: true, data: [] });
         const pg = parsePagination(url);

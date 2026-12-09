@@ -1543,6 +1543,20 @@ export const api = {
   },
 
   // Commitments
+  async getCommitmentsPersonnel(): Promise<Personnel[]> {
+    const engine = await detectStorageEngine();
+    if (engine === 'indexeddb') return embeddedDb.getCommitmentsPersonnel();
+    if (engine === 'cloudflare') {
+      return fetchPaginatedCloudflareList<Personnel>(
+        '/commitments/personnel',
+        300,
+        'خطا در دریافت لیست پرسنل از پرونده پرسنلی'
+      );
+    }
+    const json = await callBackend('/commitments/personnel');
+    return unwrapArrayResponse<Personnel>(json, 'خطا در دریافت لیست پرسنل از پرونده پرسنلی');
+  },
+
   async getCommitments(): Promise<PersonnelCommitment[]> {
     const engine = await detectStorageEngine();
     if (engine === 'indexeddb') return embeddedDb.getCommitments();

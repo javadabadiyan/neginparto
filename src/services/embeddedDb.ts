@@ -2340,6 +2340,25 @@ export const embeddedDb = {
     return { success: true, deletedCount, message: `کل جدول طبقه‌بندی مشاغل ۱۸ ستونی (${deletedCount} رکورد) پاکسازی شد.` };
   },
 
+  async getCommitmentsPersonnel(): Promise<Personnel[]> {
+    const db = await loadEmbeddedDb();
+    const auth = await getCurrentAuthUser(db);
+    const canAccess =
+      isCeoExecutiveUserEmb(auth) ||
+      hasPerm(auth, 'commitments', 'view') ||
+      hasPerm(auth, 'commitments', 'create') ||
+      hasPerm(auth, 'commitments', 'edit') ||
+      hasPerm(auth, 'personnel', 'view');
+    if (!canAccess) return [];
+    const canSal = canReadAllCompanyDataEmb(auth, 'personnel', 'viewSalary');
+    return db.personnel.map((p) => ({
+      ...p,
+      baseSalary: canSal ? p.baseSalary : 0,
+      documents: undefined,
+      relatives: undefined,
+    }));
+  },
+
   async getCommitments(): Promise<PersonnelCommitment[]> {
     const db = await loadEmbeddedDb();
     const auth = await getCurrentAuthUser(db);

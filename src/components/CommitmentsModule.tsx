@@ -55,6 +55,8 @@ interface CommitmentsModuleProps {
   granularPermissions?: GranularCommitmentsPermissions;
   onRefreshData?: () => Promise<void> | void;
   isRefreshing?: boolean;
+  isLoadingPersonnelDirectory?: boolean;
+  onReloadPersonnelDirectory?: () => Promise<void> | void;
 }
 
 export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
@@ -68,7 +70,9 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
   canManage = false,
   granularPermissions,
   onRefreshData,
-  isRefreshing = false
+  isRefreshing = false,
+  isLoadingPersonnelDirectory = false,
+  onReloadPersonnelDirectory
 }) => {
   const canCreate = granularPermissions ? Boolean(granularPermissions.create) : canManage;
   const canEdit = granularPermissions ? Boolean(granularPermissions.edit) : canManage;
@@ -324,7 +328,25 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
     const tokens = q.split(' ').filter(Boolean);
     return personnelList.filter((p) => {
       const haystack = normalizeForPersonnelSearch(
-        `${p.personnelCode || ''} ${p.fullName || ''} ${p.nationalId || ''} ${p.department || ''} ${p.position || ''}`
+        [
+          p.personnelCode,
+          p.employeeId,
+          p.fullName,
+          p.firstName,
+          p.lastName,
+          p.fatherName,
+          p.nationalId,
+          p.shenasnamehNumber,
+          p.phone,
+          p.department,
+          p.workLocation,
+          p.jobTitle,
+          p.position,
+          p.employmentType,
+          p.status,
+        ]
+          .filter(Boolean)
+          .join(' ')
       );
       return tokens.every((t) => haystack.includes(t));
     });
@@ -335,6 +357,9 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
     setFormError('');
     setPersonnelSearchQuery('');
     setIsPersonnelDropdownOpen(false);
+    if (personnelList.length === 0 && onReloadPersonnelDirectory) {
+      void onReloadPersonnelDirectory();
+    }
     setFormData({
       personnelCode: '',
       personnelName: '',
@@ -358,6 +383,9 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
     setFormError('');
     setPersonnelSearchQuery('');
     setIsPersonnelDropdownOpen(false);
+    if (personnelList.length === 0 && onReloadPersonnelDirectory) {
+      void onReloadPersonnelDirectory();
+    }
     setFormData({
       ...c,
       previouslyTakenAmount: c.previouslyTakenAmount ?? 0,
@@ -970,9 +998,23 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div ref={personnelPickerRef}>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    جستجو و انتخاب پرسنل *
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block font-semibold text-slate-700">
+                      جستجوی پرسنل (پرونده پرسنلی، مدارک هویتی و کارگزینی) *
+                    </label>
+                    {onReloadPersonnelDirectory && (
+                      <button
+                        type="button"
+                        onClick={() => onReloadPersonnelDirectory()}
+                        disabled={isLoadingPersonnelDirectory}
+                        title="دریافت و بروزرسانی لیست پرسنل از پرونده پرسنلی"
+                        className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isLoadingPersonnelDirectory ? 'animate-spin' : ''}`} />
+                        <span>بروزرسانی</span>
+                      </button>
+                    )}
+                  </div>
                   <div className="relative">
                     <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
@@ -992,9 +1034,11 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
                         }
                       }}
                       placeholder={
-                        selectedModalPersonnel || formData.personnelName
+                        isLoadingPersonnelDirectory && personnelList.length === 0
+                          ? 'در حال دریافت اطلاعات از پرونده پرسنلی...'
+                          : selectedModalPersonnel || formData.personnelName
                           ? `تغییر پرسنل (${formData.personnelName || selectedModalPersonnel?.fullName})...`
-                          : 'جستجو با نام، کد پرسنلی، کد ملی یا واحد...'
+                          : 'نام، نام پدر، کد پرسنلی، کد ملی، شناسنامه یا واحد...'
                       }
                       className="w-full pr-9 pl-14 py-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-400 rounded-lg text-slate-900 placeholder:text-slate-400 outline-none transition-colors persian-num"
                     />
@@ -1027,8 +1071,11 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
                       <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
                         <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[11px] text-slate-500 persian-num">
                           <span>
-                            {toPersianDigits(filteredModalPersonnel.length)} پرسنل یافت شد
-                            {filteredModalPersonnel.length > 80 ? ` (نمایش ۸۰ مورد اول)` : ''}
+                            {isLoadingPersonnelDirectory && personnelList.length === 0
+                              ? 'در حال دریافت از پرونده پرسنلی...'
+                              : `${toPersianDigits(filteredModalPersonnel.length)} پرسنل از پرونده پرسنلی یافت شد${
+                                  filteredModalPersonnel.length > 80 ? ' (نمایش ۸۰ مورد اول)' : ''
+                                }`}
                           </span>
                           <button
                             type="button"
@@ -1038,10 +1085,17 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
                             بستن
                           </button>
                         </div>
-                        <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
-                          {filteredModalPersonnel.length === 0 ? (
+                        <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                          {isLoadingPersonnelDirectory && personnelList.length === 0 ? (
+                            <div className="p-4 text-center text-indigo-600 text-xs flex items-center justify-center gap-2">
+                              <RefreshCw className="w-4 h-4 animate-spin" />
+                              <span>در حال دریافت لیست پرسنل از پرونده پرسنلی، مدارک هویتی و اطلاعات کارگزینی...</span>
+                            </div>
+                          ) : filteredModalPersonnel.length === 0 ? (
                             <div className="p-4 text-center text-slate-500 text-xs">
-                              پرسنلی با مشخصات «{personnelSearchQuery}» یافت نشد.
+                              {personnelList.length === 0
+                                ? 'هیچ پرسنلی در پرونده پرسنلی ثبت نشده یا هنوز دریافت نشده است.'
+                                : `پرسنلی با مشخصات «${personnelSearchQuery}» در پرونده پرسنلی یافت نشد.`}
                             </div>
                           ) : (
                             filteredModalPersonnel.slice(0, 80).map((p) => {
@@ -1053,23 +1107,31 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
                                   key={p.id || p.personnelCode}
                                   type="button"
                                   onClick={() => handleSelectPersonnel(p)}
-                                  className={`w-full text-right px-3 py-2 flex items-center justify-between gap-2 hover:bg-indigo-50 transition-colors cursor-pointer persian-num ${
+                                  className={`w-full text-right px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-indigo-50 transition-colors cursor-pointer persian-num ${
                                     isSelected ? 'bg-indigo-50/90 text-indigo-900' : 'text-slate-800'
                                   }`}
                                 >
                                   <div className="min-w-0">
-                                    <div className="font-bold text-xs truncate flex items-center gap-1.5">
+                                    <div className="font-bold text-xs truncate flex flex-wrap items-center gap-1.5">
                                       <span>{p.fullName}</span>
-                                      {p.department && (
+                                      {p.fatherName && (
                                         <span className="text-[10px] font-medium text-slate-500">
-                                          ({p.department})
+                                          (فرزند {p.fatherName})
+                                        </span>
+                                      )}
+                                      {p.department && (
+                                        <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                                          {p.department}
                                         </span>
                                       )}
                                     </div>
-                                    <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
+                                    <div className="text-[11px] text-slate-600 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                       <span>کد پرسنلی: {toPersianDigits(p.personnelCode)}</span>
                                       {p.nationalId && <span>· کدملی: {toPersianDigits(p.nationalId)}</span>}
-                                      {p.position && <span>· {p.position}</span>}
+                                      {p.shenasnamehNumber && <span>· شناسنامه: {toPersianDigits(p.shenasnamehNumber)}</span>}
+                                      {(p.position || p.jobTitle) && <span>· {p.position || p.jobTitle}</span>}
+                                      {p.workLocation && <span>· {p.workLocation}</span>}
+                                      {p.phone && <span>· همراه: {toPersianDigits(p.phone)}</span>}
                                     </div>
                                   </div>
                                   {isSelected && (
@@ -1084,21 +1146,43 @@ export const CommitmentsModule: React.FC<CommitmentsModuleProps> = ({
                     )}
                   </div>
 
-                  {/* Selected Personnel Pill */}
+                  {/* Selected Personnel Details Card from پرونده پرسنلی، مدارک هویتی و اطلاعات کارگزینی */}
                   {(selectedModalPersonnel || formData.personnelCode) && (
-                    <div className="mt-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between gap-2 text-[11px] text-emerald-950 persian-num">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <UserCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span className="font-bold truncate">
-                          {selectedModalPersonnel?.fullName || formData.personnelName}
-                        </span>
-                        <span className="text-emerald-700 shrink-0">
-                          (کد: {toPersianDigits(selectedModalPersonnel?.personnelCode || formData.personnelCode || '')})
-                        </span>
-                        {selectedModalPersonnel?.nationalId && (
-                          <span className="text-slate-500 hidden md:inline shrink-0">
-                            · کدملی: {toPersianDigits(selectedModalPersonnel.nationalId)}
+                    <div className="mt-1.5 px-2.5 py-2 bg-emerald-50 border border-emerald-200 rounded-lg flex items-start justify-between gap-2 text-[11px] text-emerald-950 persian-num">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <UserCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span className="font-bold">
+                            {selectedModalPersonnel?.fullName || formData.personnelName}
                           </span>
+                          {selectedModalPersonnel?.fatherName && (
+                            <span className="text-emerald-800">
+                              (فرزند {selectedModalPersonnel.fatherName})
+                            </span>
+                          )}
+                          <span className="text-emerald-700 font-semibold">
+                            · کد پرسنلی: {toPersianDigits(selectedModalPersonnel?.personnelCode || formData.personnelCode || '')}
+                          </span>
+                        </div>
+                        {(selectedModalPersonnel?.nationalId ||
+                          selectedModalPersonnel?.shenasnamehNumber ||
+                          selectedModalPersonnel?.department ||
+                          selectedModalPersonnel?.position ||
+                          selectedModalPersonnel?.jobTitle) && (
+                          <div className="text-[10px] text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5 pr-5">
+                            {selectedModalPersonnel?.nationalId && (
+                              <span>کدملی: {toPersianDigits(selectedModalPersonnel.nationalId)}</span>
+                            )}
+                            {selectedModalPersonnel?.shenasnamehNumber && (
+                              <span>· شناسنامه: {toPersianDigits(selectedModalPersonnel.shenasnamehNumber)}</span>
+                            )}
+                            {selectedModalPersonnel?.department && (
+                              <span>· واحد: {selectedModalPersonnel.department}</span>
+                            )}
+                            {(selectedModalPersonnel?.position || selectedModalPersonnel?.jobTitle) && (
+                              <span>· {selectedModalPersonnel.position || selectedModalPersonnel.jobTitle}</span>
+                            )}
+                          </div>
                         )}
                       </div>
                       {!editingCommitment && (
